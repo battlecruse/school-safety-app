@@ -1048,7 +1048,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
             <Button disabled={!parsed} onClick={() => {
               if (!parsed || !preview) return;
               const next = applyPlaceDiff(app.locations, parsed.items, preview, () => nid("L"));
-              void app.replaceLocations(next).then(() => {
+              void app.replaceLocations(next, { op: "placesApply", deactivate }).then(() => {
                 setPreview(null);
                 setParsed(null);
               });
@@ -1199,7 +1199,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <Field label="새 메일"><Input value={bulkMail} onChange={(event) => setBulkMail(event.target.value)} /></Field>
         <Button className="mt-2" disabled={!bulkFrom.trim() || !bulkTo.trim()} onClick={() => {
           const next = app.locations.map((loc) => loc.owner === bulkFrom.trim() ? { ...loc, owner: bulkTo.trim(), ownerEmail: bulkMail.trim().toLowerCase() || loc.ownerEmail } : loc);
-          void app.replaceLocations(next);
+          void app.replaceLocations(next, { op: "replaceOwner" });
         }}>장소 담당자 바꾸기</Button>
       </section>
       <section className="rounded-2xl bg-white p-4 shadow-sm">

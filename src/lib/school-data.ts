@@ -1,5 +1,5 @@
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
-import { hashPin, nid, publicPhotoUrl } from "./format";
+import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import {
   driveCopy,
   driveCreate,
@@ -12,6 +12,7 @@ import {
   photoQuery,
   sheetQuery,
   sheetsBatchUpdate,
+  sheetsGet,
   sheetsValuesAppend,
   sheetsValuesBatchUpdate,
   sheetsValuesClear,
@@ -27,6 +28,7 @@ import {
   PHOTO_FOLDER_NAME,
   REPORT_FOLDER_NAME,
   SHEET_FILE_NAME,
+  SHEET_AUDIT,
   SHEET_LEGAL,
   SHEET_LOCATIONS,
   SHEET_MENU,
@@ -67,6 +69,7 @@ const LOC_HEADERS = [
   "점검분야",
   "주기",
   "비고",
+  "등록일",
 ];
 const MENU_HEADERS = ["분야", "번호", "항목", "사용"];
 const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시"];
@@ -215,6 +218,7 @@ function locRow(loc: Location): string[] {
     loc.fields,
     loc.cycle || "월간",
     loc.note,
+    loc.created || "",
   ];
 }
 
@@ -238,6 +242,7 @@ function parseLocations(rows: string[][]): Location[] {
       fields: cell(row, 13),
       cycle: cell(row, 14) || "월간",
       note: cell(row, 15),
+      created: /^\d{4}-\d{2}-\d{2}/.test(cell(row, 16)) ? cell(row, 16).slice(0, 10) : "",
     }))
     .filter((loc) => loc.place || loc.building);
 }
@@ -368,7 +373,7 @@ function parseLegal(rows: string[][]): LegalItem[] {
 export async function loadSchool(api: Api, spreadsheetId: string): Promise<SchoolSnapshot> {
   const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [
     rangeFor(SHEET_SETTINGS, "A:C"),
-    rangeFor(SHEET_LOCATIONS, "A:P"),
+    rangeFor(SHEET_LOCATIONS, "A:Q"),
     rangeFor(SHEET_MENU, "A:D"),
     rangeFor(SHEET_PEOPLE, "A:G"),
     rangeFor(SHEET_RECORDS, "A:W"),
@@ -426,14 +431,14 @@ export async function saveSettings(api: Api, spreadsheetId: string, settings: Se
 }
 
 export async function saveLocations(api: Api, spreadsheetId: string, locations: Location[]) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A2:P"));
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A1:P1"), [LOC_HEADERS]);
+  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A2:Q"));
+  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A1:Q1"), [LOC_HEADERS]);
   if (locations.length) {
     await sheetsValuesUpdate(
       f(api),
       api.token,
       spreadsheetId,
-      rangeFor(SHEET_LOCATIONS, `A2:P${locations.length + 1}`),
+      rangeFor(SHEET_LOCATIONS, `A2:Q${locations.length + 1}`),
       locations.map(locRow),
     );
   }
@@ -464,6 +469,42 @@ export async function saveLegal(api: Api, spreadsheetId: string, legal: LegalIte
   await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_LEGAL, "A2:H"));
   const rows = [LEGAL_HEADERS, ...legal.map(legalRow)];
   await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_LEGAL, `A1:H${rows.length}`), rows);
+}
+
+const AUDIT_HEADERS = ["일시", "변경자", "작업", "내용"];
+
+function clipText(value: string, max: number) {
+  return String(value || "").slice(0, max);
+}
+
+export function auditCells(who: string, action: string, detail: string, now = new Date()) {
+  const text = String(detail || "").replace(/^[=+\-@]/, "'").slice(0, 400);
+  return [seoulStamp(now), clipText(who || "알 수 없음", 60), clipText(action, 40), text];
+}
+
+export async function appendAdminLog(api: Api, spreadsheetId: string, who: string, action: string, detail: string, now = new Date()) {
+  const fetchImpl = f(api);
+  const meta = await sheetsGet(fetchImpl, api.token, spreadsheetId);
+  const existing = (meta.sheets ?? []).find((sheet) => sheet.properties?.title === SHEET_AUDIT);
+  if (!existing) {
+    const added = await sheetsBatchUpdate(fetchImpl, api.token, spreadsheetId, [
+      { addSheet: { properties: { title: SHEET_AUDIT, gridProperties: { frozenRowCount: 1 } } } },
+    ]);
+    const sheetId = (added as { replies?: { addSheet?: { properties?: { sheetId?: number } } }[] }).replies?.[0]?.addSheet?.properties?.sheetId;
+    if (sheetId != null) {
+      await sheetsBatchUpdate(fetchImpl, api.token, spreadsheetId, [
+        {
+          repeatCell: {
+            range: { sheetId, startRowIndex: 0, endRowIndex: 1, startColumnIndex: 0, endColumnIndex: 4 },
+            cell: { userEnteredFormat: { textFormat: { bold: true } } },
+            fields: "userEnteredFormat.textFormat.bold",
+          },
+        },
+      ]);
+    }
+    await sheetsValuesUpdate(fetchImpl, api.token, spreadsheetId, rangeFor(SHEET_AUDIT, "A1:D1"), [AUDIT_HEADERS]);
+  }
+  await sheetsValuesAppend(fetchImpl, api.token, spreadsheetId, rangeFor(SHEET_AUDIT, "A1:D1"), [auditCells(who, action, detail, now)]);
 }
 
 export async function appendRecord(api: Api, spreadsheetId: string, record: Fault) {
@@ -566,12 +607,12 @@ export async function createSchoolBundle(
         pinHash: "",
       },
     ];
-    const locations = sampleLocations();
+    const locations = sampleLocations().map((loc) => ({ ...loc, created: loc.created || seoulDay() }));
     const menu = menuRows();
     const legal = sampleLegal();
     const batches: { range: string; values: string[][] }[] = [
       { range: rangeFor(SHEET_SETTINGS, `A1:C${settingsRows(settings).length}`), values: settingsRows(settings) },
-      { range: rangeFor(SHEET_LOCATIONS, `A1:P${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
+      { range: rangeFor(SHEET_LOCATIONS, `A1:Q${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
       { range: rangeFor(SHEET_MENU, `A1:D${menu.length + 1}`), values: [MENU_HEADERS, ...menu.map(menuRow)] },
       { range: rangeFor(SHEET_PEOPLE, "A1:G2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
       { range: rangeFor(SHEET_RECORDS, "A1:W1"), values: [RECORD_HEADERS] },
@@ -822,5 +863,6 @@ export function blankLocation(partial: Partial<Location> & { place: string }): L
     fields: partial.fields || "",
     cycle: partial.cycle || "월간",
     note: partial.note || "",
+    created: partial.created || seoulDay(),
   };
 }

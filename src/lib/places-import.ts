@@ -1,4 +1,4 @@
-import { normCycle } from "./format";
+import { normCycle, seoulDay } from "./format";
 import type { Location } from "./types";
 
 export type PlaceRow = {
@@ -200,6 +200,7 @@ export function applyPlaceDiff(locations: Location[], parsed: PlaceRow[], diff: 
       fields: item.row.fields,
       cycle: item.row.cycle,
       note: item.row.note,
+      created: seoulDay(),
     });
   }
   return next;

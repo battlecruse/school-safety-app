@@ -51,6 +51,7 @@ export type Location = {
   fields: string;
   cycle: string;
   note: string;
+  created: string;
 };
 
 export type MenuItem = {
@@ -147,6 +148,7 @@ export const SHEET_PEOPLE = "담당자";
 export const SHEET_RECORDS = "점검기록";
 export const SHEET_MONTH = "월별점검현황";
 export const SHEET_LEGAL = "법정점검일정";
+export const SHEET_AUDIT = "관리기록";
 
 export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "schoolName" | "adminEmail">): Settings {
   return {

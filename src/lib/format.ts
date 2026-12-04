@@ -194,6 +194,37 @@ export function periodOf(cycle: string, today: string, checkDay: number) {
   };
 }
 
+export const CYCLE_GRACE_DAYS = 7;
+
+export function addCalendarDays(ymd: string, days: number) {
+  return calendarDay(shiftDay(parseYmd(ymd), days));
+}
+
+export function seoulParts(now = new Date()) {
+  const parts = new Intl.DateTimeFormat("en-US", {
+    timeZone: "Asia/Seoul",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit",
+    hourCycle: "h23",
+  }).formatToParts(now);
+  const pick = (type: Intl.DateTimeFormatPartTypes) => parts.find((part) => part.type === type)?.value ?? "";
+  return { year: pick("year"), month: pick("month"), day: pick("day"), hour: pick("hour"), minute: pick("minute"), second: pick("second") };
+}
+
+export function seoulDay(now = new Date()) {
+  const parts = seoulParts(now);
+  return `${parts.year}-${parts.month}-${parts.day}`;
+}
+
+export function seoulStamp(now = new Date()) {
+  const parts = seoulParts(now);
+  return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
+}
+
 export function placeCycle(loc: Location, records: Fault[], checkDay: number, now = new Date()) {
   const today = calendarDay(now);
   const period = periodOf(loc.cycle, today, checkDay);
@@ -201,7 +232,13 @@ export function placeCycle(loc: Location, records: Fault[], checkDay: number, no
   const last = mine.slice().sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   const lastDay = last ? localDay(last.at) : "";
   const done = Boolean(lastDay && lastDay >= period.start);
-  const dday = Math.round((parseYmd(period.due).getTime() - parseYmd(today).getTime()) / 86400000);
+  let due = period.due;
+  const created = /^\d{4}-\d{2}-\d{2}/.test(loc.created || "") ? loc.created.slice(0, 10) : "";
+  if (!done && created && created > period.due) {
+    const extended = addCalendarDays(created, CYCLE_GRACE_DAYS);
+    if (extended > due) due = extended;
+  }
+  const dday = Math.round((parseYmd(due).getTime() - parseYmd(today).getTime()) / 86400000);
   const state: CycleState = done ? "done" : dday < 0 ? "over" : dday <= period.soon ? "soon" : "todo";
   return {
     state,
@@ -210,7 +247,7 @@ export function placeCycle(loc: Location, records: Fault[], checkDay: number, no
     last: last?.at ?? "",
     lastBy: last?.checker ?? "",
     period: period.label,
-    due: period.due,
+    due,
     cycle: normCycle(loc.cycle),
   };
 }

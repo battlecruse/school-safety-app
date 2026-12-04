@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withBase } from "../src/lib/base-path";
-import { hashPin, normCycle, periodOf, placeCycle } from "../src/lib/format";
+import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
+import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveList, explainGoogleError, GoogleApiError, needsDriveConsent, type Fetcher } from "../src/lib/google-rest";
@@ -404,6 +405,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     fields: "전기",
     cycle: "월간",
     note: "",
+    created: "",
   };
   const ok: Fault = {
     id: "a",
@@ -528,6 +530,7 @@ test("place cycle follows each place period", () => {
     fields: "",
     cycle: "월간",
     note: "",
+    created: "",
   };
   const friday = new Date(2026, 11, 4);
   assert.equal(normCycle("매주"), "주간");
@@ -556,4 +559,51 @@ test("place cycle follows each place period", () => {
   const diff = diffPlaces(parsed.items, [{ ...loc, place: "교무실" }], true, parsed.skipped);
   assert.equal(diff.add.length, 1);
   assert.equal(diff.off.length, 1);
+  const later = new Date(2026, 11, 12);
+  const late = placeCycle({ ...loc, created: "2026-12-10" }, [], 4, later);
+  assert.equal(late.due, "2026-12-17");
+  assert.equal(late.state, "todo");
+  const missed = placeCycle({ ...loc, created: "" }, [], 4, later);
+  assert.equal(missed.state, "over");
+  const finished = placeCycle(
+    { ...loc, created: "2026-12-10" },
+    [{ id: "ok", at: "2026-12-11T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: false }],
+    4,
+    later,
+  );
+  assert.equal(finished.state, "done");
+  assert.equal(finished.due, "2026-12-04");
+});
+
+test("관리기록 탭이 없으면 원본 머리글로 만들고 같은 칸에 한 줄을 붙인다", async () => {
+  const when = new Date("2026-12-04T15:00:00.000Z");
+  const row = auditCells("소유자 admin@school.kr", "학교 설정", "=수식", when);
+  assert.equal(seoulStamp(when), "2026-12-05 00:00:00");
+  assert.deepEqual(row, ["2026-12-05 00:00:00", "소유자 admin@school.kr", "학교 설정", "'수식"]);
+  assert.equal(auditCells("가".repeat(80), "작".repeat(50), "내용", when)[1].length, 60);
+  assert.equal(auditCells("가", "작".repeat(50), "내용", when)[2].length, 40);
+
+  const calls: { url: string; body: string }[] = [];
+  let created = false;
+  const fetchImpl: typeof fetch = async (input, init) => {
+    const url = String(input);
+    calls.push({ url, body: String(init?.body || "") });
+    if (url.includes("fields=sheets.properties") && !created) {
+      return new Response(JSON.stringify({ sheets: [{ properties: { sheetId: 0, title: "설정" } }] }), { status: 200 });
+    }
+    if (url.endsWith(":batchUpdate") && !created) {
+      created = true;
+      return new Response(JSON.stringify({ replies: [{ addSheet: { properties: { sheetId: 9, title: "관리기록" } } }] }), { status: 200 });
+    }
+    if (url.endsWith(":batchUpdate")) return new Response(JSON.stringify({ replies: [{}] }), { status: 200 });
+    return new Response(JSON.stringify({}), { status: 200 });
+  };
+  await appendAdminLog({ token: "tok", fetchImpl }, "sheet-1", "소유자 admin@school.kr", "학교 설정", "본문", when);
+  assert.equal(calls.some((call) => call.body.includes('"title":"관리기록"') && call.body.includes('"frozenRowCount":1')), true);
+  assert.equal(calls.some((call) => call.body.includes('"bold":true')), true);
+  assert.equal(calls.some((call) => call.body.includes("일시") && call.body.includes("변경자") && call.body.includes("작업") && call.body.includes("내용")), true);
+  const appended = calls.find((call) => call.url.includes(":append"));
+  assert.ok(appended);
+  assert.match(appended.body, /학교 설정/);
+  assert.match(decodeURIComponent(appended.url), /관리기록/);
 });

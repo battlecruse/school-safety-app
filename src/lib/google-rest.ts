@@ -186,6 +186,14 @@ export async function driveUpload(
   return parseJson<DriveFile>(res);
 }
 
+export function sheetsGet(fetchImpl: Fetcher, token: string, spreadsheetId: string) {
+  return request<{ sheets?: { properties?: { sheetId?: number; title?: string } }[] }>(
+    fetchImpl,
+    token,
+    `${SHEETS}/${encodeURIComponent(spreadsheetId)}?fields=sheets.properties(sheetId,title)`,
+  );
+}
+
 export function sheetsBatchUpdate(fetchImpl: Fetcher, token: string, spreadsheetId: string, requests: unknown[]) {
   return request(fetchImpl, token, `${SHEETS}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
     method: "POST",

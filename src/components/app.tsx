@@ -27,6 +27,7 @@ import {
   loadSchool,
   rememberStaff,
   resolvePhotoFolder,
+  appendAdminLog,
   saveLegal,
   saveLocations,
   saveReportPdf,
@@ -502,6 +503,18 @@ function useSchoolApp(): AppModel {
     if (patch.settings) setSettings(patch.settings);
   }, []);
 
+  const noteAdmin = useCallback(async (action: string, detail = "", who?: string) => {
+    const current = bag.current;
+    if (current.demo || !current.connection) return;
+    const email = current.user?.email.toLowerCase() || "";
+    const actor = who || (email && email === current.settings?.adminEmail.toLowerCase() ? `소유자 ${email}` : current.checkerName || current.user?.name || "알 수 없음");
+    try {
+      await appendAdminLog({ token: await apiToken(false) }, current.connection.spreadsheetId, actor, action, detail);
+    } catch {
+      /* 기록 실패가 원래 저장을 막지 않습니다. */
+    }
+  }, []);
+
   const saveSchoolSettings = useCallback(
     async (patch: Partial<Settings>) => {
       const saved = await guard("저장하는 중", async () => {
@@ -514,10 +527,21 @@ function useSchoolApp(): AppModel {
           await saveSettings({ token }, bag.current.connection.spreadsheetId, next);
         }
         setNotice("저장했습니다.");
+        const detail = (fields: Record<string, string | number | boolean | undefined>) =>
+          JSON.stringify(Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null).map(([key, value]) => [key, String(value).slice(0, 60)])));
+        if (["schoolName", "yearMode", "checkDay", "defaultDueDays", "followDays"].some((key) => key in patch)) {
+          await noteAdmin("학교 설정", detail({ school: patch.schoolName, yearMode: patch.yearMode, checkDay: patch.checkDay, followDays: patch.followDays, defaultDueDays: patch.defaultDueDays }));
+        }
+        if ("authMode" in patch) await noteAdmin("본인 확인 방식", detail({ mode: patch.authMode }));
+        if ("testMode" in patch) await noteAdmin("테스트 모드", patch.testMode ? "켬" : "끔");
+        if ("coMail" in patch) await noteAdmin("공동관리자 메일 설정", patch.coMail ? "켬" : "끔");
+        if (["photoQuality", "cleanupYears", "previewMode", "notify", "notifyHour", "weekendNotify", "manualUrl"].some((key) => key in patch)) {
+          await noteAdmin("설정 저장(기존 화면)", "");
+        }
       });
       if (!saved) throw new Error("저장하지 못했습니다.");
     },
-    [guard, persist],
+    [guard, noteAdmin, persist],
   );
 
   const salt = () => (bag.current.demo ? "demo" : bag.current.connection?.spreadsheetId || "");
@@ -587,6 +611,8 @@ function useSchoolApp(): AppModel {
       sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
       setAdminMode(true);
       setTab("admin");
+      const email = bag.current.user?.email.toLowerCase() || "";
+      void noteAdmin("관리자 모드 시작", "소유자", email ? `소유자 ${email}` : undefined);
     },
     leaveAdmin: () => {
       sessionStorage.removeItem(ADMIN_UNTIL);
@@ -599,14 +625,17 @@ function useSchoolApp(): AppModel {
       if (!person) return false;
       const ok = person.pinHash ? (await hashPin(pin, salt())) === person.pinHash : pin === "1234";
       if (!ok) return false;
+      const initial = !person.pinHash;
       sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
       setAdminMode(true);
       setTab("admin");
+      void noteAdmin("관리자 모드 시작", initial ? "공동관리자 초기 PIN" : "공동관리자 PIN", person.name);
       return true;
     },
     saveSchoolSettings,
     saveLocation: async (loc, linkText) => {
       await guard("장소를 저장하는 중", async () => {
+        const before = bag.current.locations;
         const nextLoc = loc.id ? loc : blankLocation(loc);
         const next = loc.id
           ? bag.current.locations.map((item) => (item.id === loc.id ? nextLoc : item))
@@ -622,26 +651,47 @@ function useSchoolApp(): AppModel {
           if (linkText) await saveRecords({ token }, bag.current.connection.spreadsheetId, records);
         }
         await persist({ locations: next, records });
+        if (linkText) await noteAdmin("직접입력 장소 추가", JSON.stringify({ name: linkText.slice(0, 60) }));
+        else {
+          const prev = before.find((item) => item.id === nextLoc.id);
+          const onlyActive = prev && prev.active !== nextLoc.active && prev.place === nextLoc.place && prev.owner === nextLoc.owner && prev.cycle === nextLoc.cycle;
+          await noteAdmin(onlyActive ? "장소 사용/사용 안 함" : "장소 저장", JSON.stringify({ id: nextLoc.id, place: nextLoc.place, on: nextLoc.active }));
+        }
         setNotice(linkText ? "장소를 목록에 넣고 지난 기록을 연결했습니다." : "장소를 저장했습니다.");
       });
     },
-    replaceLocations: async (next) => {
+    replaceLocations: async (next, audit) => {
       await guard("장소 목록을 저장하는 중", async () => {
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
         }
         await persist({ locations: next });
+        if (audit?.op === "placesApply") await noteAdmin("장소·담당자 엑셀 적용", JSON.stringify({ deactivate: audit.deactivate }));
+        if (audit?.op === "replaceOwner") await noteAdmin("기존 관리 기능: replaceOwner", "");
         setNotice("장소 목록을 반영했습니다.");
       });
     },
     savePeople: async (next) => {
       await guard("담당자를 저장하는 중", async () => {
+        const before = bag.current.people;
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);
         }
         await persist({ people: next });
+        for (const person of next) {
+          const prev = before.find((row) => row.name === person.name);
+          if (!prev) continue;
+          if (prev.coAdmin !== person.coAdmin) {
+            await noteAdmin("공동관리자 지정", `${person.name}${person.coAdmin ? " 지정" : " 해제"}`);
+          }
+          if (prev.pinHash && !person.pinHash) {
+            await noteAdmin("공동관리자 PIN 초기화", `${person.name} · 초기 비밀번호로 들어온 뒤 본인 PIN을 정할 수 있음`);
+          } else if (person.pinHash && person.pinHash !== prev.pinHash) {
+            await noteAdmin(prev.pinHash ? "공동관리자 PIN 변경" : "공동관리자 PIN 만들기", "본인", person.name);
+          }
+        }
         setNotice("담당자를 저장했습니다.");
       });
     },
@@ -652,6 +702,7 @@ function useSchoolApp(): AppModel {
           await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
         }
         await persist({ legal: next });
+        await noteAdmin("기존 관리 기능: saveLegalRow", "");
       });
     },
     saveReportFile: async (blob, filename) => {
@@ -705,6 +756,7 @@ function useSchoolApp(): AppModel {
           await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
         }
         await persist({ legal: next });
+        await noteAdmin("기존 관리 기능: uploadEvidence", "");
         const moved = item.months > 0 ? `. 다음 예정일을 ${item.months}개월 뒤로 옮겼습니다.` : ".";
         setNotice(`${name} 증빙을 올렸습니다${moved}${bag.current.demo ? " 체험 모드라 드라이브에는 올리지 않았습니다." : ""}`);
       });
@@ -904,6 +956,7 @@ function useSchoolApp(): AppModel {
           await saveRecords({ token }, current.connection.spreadsheetId, next);
         }
         await persist({ records: next });
+        if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));
         setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
       });
     },
