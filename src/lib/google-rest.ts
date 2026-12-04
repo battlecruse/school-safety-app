@@ -19,17 +19,40 @@ const DRIVE = "https://www.googleapis.com/drive/v3";
 const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
 const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
 
+export const DRIVE_SCOPE_HINT =
+  '드라이브 사용 권한이 필요해요. 다시 로그인할 때 "이 앱에서 사용하는 특정 Google Drive 파일" 항목에 꼭 체크해 주세요.';
+
 export class GoogleApiError extends Error {
   status: number;
-  constructor(status: number, message: string) {
+  insufficientScope: boolean;
+  constructor(status: number, message: string, insufficientScope = false) {
     super(message);
     this.status = status;
+    this.insufficientScope = insufficientScope;
   }
 }
 
+export class MissingDriveScopeError extends Error {
+  constructor() {
+    super(DRIVE_SCOPE_HINT);
+    this.name = "MissingDriveScopeError";
+  }
+}
+
+export function isInsufficientScopeMessage(message: string) {
+  return /insufficient authentication scopes|ACCESS_TOKEN_SCOPE_INSUFFICIENT/i.test(message);
+}
+
+export function needsDriveConsent(error: unknown) {
+  if (error instanceof MissingDriveScopeError) return true;
+  return error instanceof GoogleApiError && error.insufficientScope;
+}
+
 export function explainGoogleError(error: unknown) {
+  if (error instanceof MissingDriveScopeError) return DRIVE_SCOPE_HINT;
   if (error instanceof GoogleApiError) {
     if (error.status === 401) return "로그인이 만료되었습니다. 다시 로그인해 주세요.";
+    if (error.status === 403 && error.insufficientScope) return DRIVE_SCOPE_HINT;
     if (error.status === 403) {
       return "이 계정으로는 파일을 열거나 수정할 수 없습니다. 관리자가 이메일을 편집자로 공유했는지, 학교 관리자가 이 앱을 허용했는지 확인해 주세요.";
     }
@@ -43,9 +66,19 @@ export function explainGoogleError(error: unknown) {
 
 async function parseJson<T>(res: Response): Promise<T> {
   const text = await res.text();
-  const data = text ? (JSON.parse(text) as { error?: { message?: string } }) : {};
+  const data = text
+    ? (JSON.parse(text) as {
+        error?: { message?: string; status?: string; errors?: { reason?: string; message?: string }[] };
+      })
+    : {};
   if (!res.ok) {
-    throw new GoogleApiError(res.status, data.error?.message || res.statusText || "요청 실패");
+    const message = data.error?.message || res.statusText || "요청 실패";
+    const details = [
+      data.error?.status || "",
+      ...(data.error?.errors ?? []).map((item) => `${item.reason || ""} ${item.message || ""}`),
+    ].join(" ");
+    const insufficientScope = res.status === 403 && isInsufficientScopeMessage(`${message} ${details}`);
+    throw new GoogleApiError(res.status, message, insufficientScope);
   }
   return data as T;
 }

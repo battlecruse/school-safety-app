@@ -3,7 +3,7 @@
 import { createContext, useContext, type ReactNode } from "react";
 import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, PhotoQuality, Settings, User } from "@/lib/types";
 
-export type Phase = "loading" | "offline" | "welcome" | "choose" | "setup" | "join" | "handover" | "ready";
+export type Phase = "loading" | "offline" | "welcome" | "consent" | "choose" | "setup" | "join" | "handover" | "ready";
 export type Tab = "home" | "check" | "report" | "open" | "dash" | "admin";
 export type ReportBoot = "menu" | "photo" | null;
 

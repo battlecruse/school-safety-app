@@ -38,6 +38,22 @@ export function OfflineView() {
   );
 }
 
+export function DriveScopeView() {
+  const app = useApp();
+  return (
+    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
+      <Logo />
+      <h1 className="mt-5 text-2xl font-semibold">드라이브 사용 권한이 필요해요</h1>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">
+        다시 로그인할 때 &quot;이 앱에서 사용하는 특정 Google Drive 파일&quot; 항목에 꼭 체크해 주세요.
+      </p>
+      <Button className="mt-8 w-full" size="lg" onClick={() => void app.login()} disabled={Boolean(app.busy)}>
+        다시 권한 주기
+      </Button>
+    </div>
+  );
+}
+
 export function WelcomeView() {
   const app = useApp();
   return (

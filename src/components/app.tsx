@@ -1,12 +1,22 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
-import { clearToken, CONNECTION_KEY, fetchProfile, getToken, pickDriveFile } from "@/lib/auth";
+import {
+  beginConsent,
+  clearToken,
+  CONNECTION_KEY,
+  fetchProfile,
+  getToken,
+  hasDriveScopeGrant,
+  listingFailureAction,
+  nextLoginScreen,
+  pickDriveFile,
+} from "@/lib/auth";
 import { withBase } from "@/lib/base-path";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
-import { explainGoogleError, GoogleApiError } from "@/lib/google-rest";
+import { explainGoogleError, GoogleApiError, needsDriveConsent } from "@/lib/google-rest";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
   canAccess,
@@ -32,7 +42,7 @@ import {
 import { blankLocation } from "@/lib/school-data";
 import type { Connection, Fault, FoundSchool, LegalItem, Location, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
-import { ChooseView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
+import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Facility } from "./facility";
 
 const CHECKER_KEY = "safety.checker";
@@ -117,6 +127,7 @@ function Frame() {
   if (model.phase === "loading") return <LoadingView />;
   if (model.phase === "offline") return <OfflineView />;
   if (model.phase === "welcome") return <WelcomeView />;
+  if (model.phase === "consent") return <DriveScopeView />;
   if (model.phase === "choose") return <PageWrap choose={<ChooseView />} />;
   if (model.phase === "setup") return <PageWrap choose={<SetupView />} />;
   if (model.phase === "join") return <PageWrap choose={<JoinView />} />;
@@ -212,6 +223,12 @@ function useSchoolApp(): AppModel {
       await task();
       return true;
     } catch (error) {
+      if (needsDriveConsent(error)) {
+        clearToken();
+        setPhase("consent");
+        setError(null);
+        return false;
+      }
       const message = error instanceof GoogleApiError ? explainGoogleError(error) : error instanceof Error ? error.message : "저장하지 못했습니다.";
       setError(message);
       return false;
@@ -296,7 +313,7 @@ function useSchoolApp(): AppModel {
 
   const login = useCallback(async () => {
     await guard("구글에 로그인하는 중", async () => {
-      const token = await getToken(true);
+      const token = await beginConsent();
       const profile = await fetchProfile(token);
       bag.current.user = profile;
       setUser(profile);
@@ -306,19 +323,34 @@ function useSchoolApp(): AppModel {
           await openSnapshot(saved, profile, true);
           setPhase("ready");
           return;
-        } catch {
+        } catch (error) {
+          if (needsDriveConsent(error)) throw error;
           /* 새로 찾습니다 */
         }
       }
       setBusy("드라이브에서 학교 데이터를 찾는 중");
-      const schools = await findSchools({ token: await apiToken(true) });
+      let schools: FoundSchool[] = [];
+      const freshAdmin = bag.current.linkKind == null && !readConnection();
+      try {
+        schools = await findSchools({ token: await apiToken(true) });
+      } catch (error) {
+        const action = listingFailureAction({
+          driveScopeGranted: hasDriveScopeGrant(),
+          freshAdmin,
+          insufficientScope: needsDriveConsent(error),
+        });
+        if (action === "consent") throw error;
+        if (action === "empty") schools = [];
+        else throw error;
+      }
       setFound(schools);
-      if (bag.current.linkKind === "handover") setPhase("handover");
-      else if (bag.current.linkKind === "join") setPhase("join");
-      else if (schools.length === 1) {
+      const screen = nextLoginScreen(schools.length, bag.current.linkKind, freshAdmin);
+      if (screen === "ready") {
         await openSnapshot(schools[0].connection, profile, true);
         setPhase("ready");
-      } else setPhase("choose");
+        return;
+      }
+      setPhase(screen);
     });
   }, [guard, openSnapshot]);
 

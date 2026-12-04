@@ -1,11 +1,11 @@
 import type { User } from "./types";
-import { GoogleApiError } from "./google-rest";
+import { GoogleApiError, MissingDriveScopeError } from "./google-rest";
 
-const SCOPES = [
-  "https://www.googleapis.com/auth/userinfo.email",
-  "https://www.googleapis.com/auth/userinfo.profile",
-  "https://www.googleapis.com/auth/drive.file",
-].join(" ");
+export const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
+export const PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile";
+export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
+
+const SCOPES = [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE].join(" ");
 
 const GIS = "https://accounts.google.com/gsi/client";
 const GAPI = "https://apis.google.com/js/api.js";
@@ -14,8 +14,58 @@ export const CONNECTION_KEY = "safety.connection.v1";
 
 let accessToken = "";
 let expiry = 0;
+let driveScopeGranted = false;
 let client: { requestAccessToken: (options: { prompt: "" | "consent" }) => void } | null = null;
 let pending: { resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
+
+type ScopeResponse = { scope?: string };
+
+type ScopeChecker = (tokenResponse: ScopeResponse, firstScope: string, ...restScopes: string[]) => boolean;
+
+/** `unknown` means the token response did not say which scopes were granted. */
+export function requiredScopeStatus(
+  response: ScopeResponse,
+  hasGrantedAllScopes?: ScopeChecker,
+): "ok" | "drive" | "profile" | "unknown" {
+  if (hasGrantedAllScopes) {
+    if (!hasGrantedAllScopes(response, DRIVE_FILE_SCOPE)) return "drive";
+    if (!hasGrantedAllScopes(response, EMAIL_SCOPE, PROFILE_SCOPE)) return "profile";
+    return "ok";
+  }
+  const granted = grantedSet(response);
+  if (granted.size === 0) return "unknown";
+  if (!granted.has(DRIVE_FILE_SCOPE)) return "drive";
+  if (!granted.has(EMAIL_SCOPE) || !granted.has(PROFILE_SCOPE)) return "profile";
+  return "ok";
+}
+
+function grantedSet(response: ScopeResponse) {
+  return new Set((response.scope ?? "").split(/\s+/).filter(Boolean));
+}
+
+export function hasDriveScopeGrant() {
+  return driveScopeGranted;
+}
+
+/** A brand-new admin has no saved sheet. Listing must not block the first-run screen once drive.file is granted. */
+export function listingFailureAction(input: {
+  driveScopeGranted: boolean;
+  freshAdmin: boolean;
+  insufficientScope: boolean;
+}): "consent" | "empty" | "error" {
+  if (input.insufficientScope && !input.driveScopeGranted) return "consent";
+  if (input.freshAdmin) return "empty";
+  if (input.insufficientScope) return "consent";
+  return "error";
+}
+
+export function nextLoginScreen(schoolCount: number, linkKind: "join" | "handover" | null, freshAdmin = false) {
+  if (linkKind === "handover") return "handover" as const;
+  if (linkKind === "join") return "join" as const;
+  if (schoolCount === 1) return "ready" as const;
+  if (freshAdmin && schoolCount === 0) return "setup" as const;
+  return "choose" as const;
+}
 
 export function getClientConfig() {
   const cfg = typeof window === "undefined" ? undefined : window.APP_CONFIG;
@@ -52,17 +102,33 @@ export async function ensureGoogle() {
     throw new Error("구글 로그인을 시작하지 못했습니다.");
   }
   if (!client) {
-    client = window.google.accounts.oauth2.initTokenClient({
+    const oauth2 = window.google.accounts.oauth2;
+    client = oauth2.initTokenClient({
       client_id: clientId,
       scope: SCOPES,
+      include_granted_scopes: true,
       callback: (response) => {
         if (response.error || !response.access_token) {
           pending?.reject(new Error(response.error || "로그인 실패"));
           pending = null;
           return;
         }
+        const status = requiredScopeStatus(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
+        if (status === "drive" || status === "profile") {
+          accessToken = "";
+          expiry = 0;
+          driveScopeGranted = false;
+          pending?.reject(
+            status === "drive"
+              ? new MissingDriveScopeError()
+              : new Error("이름과 이메일 권한이 필요해요. 다시 로그인할 때 계정 정보에 체크해 주세요."),
+          );
+          pending = null;
+          return;
+        }
         accessToken = response.access_token;
         expiry = Date.now() + (response.expires_in ?? 3600) * 1000;
+        driveScopeGranted = status === "ok";
         pending?.resolve(accessToken);
         pending = null;
       },
@@ -75,9 +141,16 @@ export function clearToken() {
   const current = accessToken;
   accessToken = "";
   expiry = 0;
+  driveScopeGranted = false;
   if (current && window.google?.accounts?.oauth2?.revoke) {
     window.google.accounts.oauth2.revoke(current);
   }
+}
+
+/** Drop any cached token and ask again with the consent screen, so an unchecked Drive box can be granted. */
+export function beginConsent() {
+  clearToken();
+  return getToken(true);
 }
 
 export function getToken(interactive: boolean) {

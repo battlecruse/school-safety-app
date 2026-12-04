@@ -21,8 +21,19 @@ declare global {
           initTokenClient: (config: {
             client_id: string;
             scope: string;
-            callback: (response: { access_token?: string; error?: string; expires_in?: number }) => void;
+            include_granted_scopes?: boolean;
+            callback: (response: {
+              access_token?: string;
+              error?: string;
+              expires_in?: number;
+              scope?: string;
+            }) => void;
           }) => { requestAccessToken: (options: { prompt: "" | "consent" }) => void };
+          hasGrantedAllScopes?: (
+            tokenResponse: { access_token?: string; scope?: string },
+            firstScope: string,
+            ...restScopes: string[]
+          ) => boolean;
           revoke?: (token: string) => void;
         };
       };

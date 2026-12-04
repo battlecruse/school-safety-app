@@ -3,7 +3,15 @@ import { test } from "node:test";
 import { withBase } from "../src/lib/base-path";
 import { hashPin } from "../src/lib/format";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
-import type { Fetcher } from "../src/lib/google-rest";
+import { driveList, explainGoogleError, GoogleApiError, needsDriveConsent, type Fetcher } from "../src/lib/google-rest";
+import {
+  DRIVE_FILE_SCOPE,
+  EMAIL_SCOPE,
+  listingFailureAction,
+  nextLoginScreen,
+  PROFILE_SCOPE,
+  requiredScopeStatus,
+} from "../src/lib/auth";
 import {
   appendRecord,
   copySchool,
@@ -455,4 +463,41 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.equal(nextEvidenceDate("2026-01-31", 1), "2026-02-28");
   assert.equal(nextEvidenceDate("2026-12-04", 12), "2027-12-04");
   assert.equal(nextEvidenceDate("2026-12-04", 0), "");
+});
+
+test("드라이브 범위가 없으면 편집 권한 안내 대신 권한 화면으로 가고, 새 관리자는 처음 설정으로 간다", async () => {
+  const denied: Fetcher = async () =>
+    json(403, {
+      error: {
+        message: "Request had insufficient authentication scopes.",
+        status: "PERMISSION_DENIED",
+        errors: [{ reason: "insufficientPermissions", message: "Insufficient Permission" }],
+      },
+    });
+  await assert.rejects(driveList(denied, "token", "trashed = false"), (error: unknown) => {
+    assert.equal(needsDriveConsent(error), true);
+    assert.match(explainGoogleError(error), /드라이브 사용 권한이 필요해요/);
+    assert.equal(explainGoogleError(error).includes("편집자"), false);
+    return true;
+  });
+
+  const sharing = new GoogleApiError(403, "The user does not have sufficient permissions for this file.");
+  assert.equal(needsDriveConsent(sharing), false);
+  assert.match(explainGoogleError(sharing), /편집자/);
+
+  const granted = [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE].join(" ");
+  const hasGrantedAllScopes = (_response: { scope?: string }, first: string, ...rest: string[]) =>
+    [first, ...rest].every((scope) => scope !== DRIVE_FILE_SCOPE);
+  assert.equal(requiredScopeStatus({ scope: granted }, hasGrantedAllScopes), "drive");
+  assert.equal(requiredScopeStatus({ scope: granted }), "ok");
+  assert.equal(requiredScopeStatus({ scope: "" }), "unknown");
+  assert.equal(requiredScopeStatus({ scope: EMAIL_SCOPE }), "drive");
+
+  assert.equal(listingFailureAction({ driveScopeGranted: false, freshAdmin: true, insufficientScope: true }), "consent");
+  assert.equal(listingFailureAction({ driveScopeGranted: true, freshAdmin: true, insufficientScope: true }), "empty");
+  assert.equal(listingFailureAction({ driveScopeGranted: true, freshAdmin: false, insufficientScope: true }), "consent");
+  assert.equal(nextLoginScreen(0, null, true), "setup");
+  assert.equal(nextLoginScreen(2, null, true), "choose");
+  assert.equal(nextLoginScreen(0, "join", true), "join");
+  assert.equal(nextLoginScreen(1, null, true), "ready");
 });
