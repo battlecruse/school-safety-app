@@ -24,6 +24,19 @@ export function manualHref(settings: SchoolSettings | null) {
   return custom || withBase("/manual/");
 }
 
+export function LegalLinks({ className }: { className?: string }) {
+  return (
+    <nav className={cn("flex flex-wrap justify-center gap-x-3 gap-y-1 text-center text-xs leading-5", className)} aria-label="안내">
+      <a className="text-primary" href={withBase("/privacy.html")}>
+        개인정보처리방침
+      </a>
+      <a className="text-primary" href={withBase("/terms.html")}>
+        이용약관
+      </a>
+    </nav>
+  );
+}
+
 export function QrImage({ text, label }: { text: string; label: string }) {
   const [src, setSrc] = useState("");
   useEffect(() => {

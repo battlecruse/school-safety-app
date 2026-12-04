@@ -19,7 +19,7 @@ import {
 } from "@/lib/format";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
-import { ModeNote, QrImage, manualHref } from "./bits";
+import { LegalLinks, ModeNote, QrImage, manualHref } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type FaultDraft, type Tab } from "./context";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
@@ -924,9 +924,10 @@ function Admin({
       ) : null}
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
       {adm === "set" ? <SettingsAdmin /> : null}
-      <p className="mt-4 text-center text-sm">
+      <div className="mt-4 space-y-2 text-center text-sm">
         <a className="text-primary" href={manualHref(app.settings)}>📖 사용설명서</a>
-      </p>
+        <LegalLinks />
+      </div>
     </div>
   );
 }

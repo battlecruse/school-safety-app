@@ -4,7 +4,7 @@ import { useState } from "react";
 import { WifiOff } from "lucide-react";
 import { isPin } from "@/lib/format";
 import { Button, Field, Input } from "./ui";
-import { Logo, ModeNote } from "./bits";
+import { LegalLinks, Logo, ModeNote } from "./bits";
 import { useApp } from "./context";
 
 export function LoadingView() {
@@ -70,6 +70,7 @@ export function WelcomeView() {
           컴퓨터는 크롬 주소창의 설치 버튼으로, 휴대폰은 홈 화면에 추가하면 앱처럼 열립니다. 아이폰은 Safari 공유에서 홈 화면에 추가를 고르세요.
         </p>
       )}
+      <LegalLinks className="mt-6" />
     </div>
   );
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import Link from "next/link";
+import { withBase } from "@/lib/base-path";
 
 export const metadata: Metadata = {
   title: "사용 설명서 · 학교 시설 안전점검",
@@ -45,6 +46,15 @@ export default function ManualPage() {
         <p>로그인이 거절되면 학교 구글 관리자가 이 앱을 허용했는지 확인합니다. 파일 선택이 안 되면 관리자가 그 이메일로 편집자 초대를 보냈는지 확인합니다.</p>
         <p>화면만 먼저 보려면 첫 화면의 체험하기를 누릅니다. 체험 기록은 구글 드라이브에 올라가지 않습니다.</p>
       </Section>
+      <p className="mt-10 text-sm">
+        <a className="text-primary" href={withBase("/privacy.html")}>
+          개인정보처리방침
+        </a>
+        <span className="mx-2 text-muted-foreground">·</span>
+        <a className="text-primary" href={withBase("/terms.html")}>
+          이용약관
+        </a>
+      </p>
     </main>
   );
 }
