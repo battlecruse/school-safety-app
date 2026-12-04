@@ -111,24 +111,107 @@ export function deputyActive(loc: Location, today = localDay(new Date().toISOStr
 
 export type CycleState = "done" | "over" | "soon" | "todo";
 
+export const CYCLES = ["매일", "주간", "월간", "분기", "반기", "연간"] as const;
+
+export function normCycle(value: string) {
+  const text = String(value || "").replace(/\s/g, "");
+  if (!text) return "월간";
+  if (/매일|일일|daily|^일$|날마다/i.test(text)) return "매일";
+  if (/주|week/i.test(text)) return "주간";
+  if (/분기|quarter|3개월/i.test(text)) return "분기";
+  if (/반기|6개월|학기/i.test(text)) return "반기";
+  if (/연|년|year|12개월/i.test(text)) return "연간";
+  return "월간";
+}
+
+function calendarDay(date: Date) {
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+function parseYmd(value: string) {
+  const [year, month, day] = value.split("-").map(Number);
+  return new Date(year, (month || 1) - 1, day || 1);
+}
+
+function shiftDay(date: Date, days: number) {
+  const next = new Date(date);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function mondayBased(date: Date) {
+  return date.getDay() || 7;
+}
+
+function nextWeekday(date: Date) {
+  let cursor = new Date(date);
+  while (mondayBased(cursor) >= 6) cursor = shiftDay(cursor, 1);
+  return cursor;
+}
+
+function monthLast(year: number, month: number) {
+  return new Date(year, month, 0);
+}
+
+export function periodOf(cycle: string, today: string, checkDay: number) {
+  const year = Number(today.slice(0, 4));
+  const month = Number(today.slice(5, 7));
+  const kind = normCycle(cycle);
+  if (kind === "매일") return { start: today, due: today, soon: 0, label: "오늘" };
+  if (kind === "주간") {
+    const monday = shiftDay(parseYmd(today), 1 - mondayBased(parseYmd(today)));
+    return { start: calendarDay(monday), due: calendarDay(shiftDay(monday, 4)), soon: 2, label: "이번 주" };
+  }
+  if (kind === "월간") {
+    const day = Math.min(28, Math.max(1, checkDay || 4));
+    const due = nextWeekday(parseYmd(`${today.slice(0, 7)}-${pad(day)}`));
+    return { start: `${today.slice(0, 7)}-01`, due: calendarDay(due), soon: 3, label: `${month}월` };
+  }
+  if (kind === "분기") {
+    const startMonth = Math.floor((month - 1) / 3) * 3 + 1;
+    return {
+      start: `${year}-${pad(startMonth)}-01`,
+      due: calendarDay(monthLast(year, startMonth + 2)),
+      soon: 14,
+      label: `${Math.floor((month - 1) / 3) + 1}분기`,
+    };
+  }
+  if (kind === "반기") {
+    const startMonth = month <= 6 ? 1 : 7;
+    return {
+      start: `${year}-${pad(startMonth)}-01`,
+      due: calendarDay(monthLast(year, startMonth + 5)),
+      soon: 21,
+      label: month <= 6 ? "상반기" : "하반기",
+    };
+  }
+  const schoolYear = month >= 3 ? year : year - 1;
+  return {
+    start: `${schoolYear}-03-01`,
+    due: calendarDay(monthLast(schoolYear + 1, 2)),
+    soon: 30,
+    label: `${schoolYear}학년도`,
+  };
+}
+
 export function placeCycle(loc: Location, records: Fault[], checkDay: number, now = new Date()) {
-  const ym = monthKey(now);
-  const mine = records.filter((row) => row.locId === loc.id && row.at.slice(0, 7) === ym && !row.test);
-  const last = mine[mine.length - 1];
-  const lastBad = mine.some((row) => row.status !== "양호");
-  const day = now.getDate();
-  let state: CycleState = "todo";
-  const dday = checkDay - day;
-  if (mine.length) state = "done";
-  else if (day > checkDay) state = "over";
-  else if (day === checkDay) state = "soon";
+  const today = calendarDay(now);
+  const period = periodOf(loc.cycle, today, checkDay);
+  const mine = records.filter((row) => row.locId === loc.id && !row.test);
+  const last = mine.slice().sort((a, b) => a.at.localeCompare(b.at)).at(-1);
+  const lastDay = last ? localDay(last.at) : "";
+  const done = Boolean(lastDay && lastDay >= period.start);
+  const dday = Math.round((parseYmd(period.due).getTime() - parseYmd(today).getTime()) / 86400000);
+  const state: CycleState = done ? "done" : dday < 0 ? "over" : dday <= period.soon ? "soon" : "todo";
   return {
     state,
     dday,
-    lastBad,
+    lastBad: Boolean(done && last && last.status !== "양호"),
     last: last?.at ?? "",
     lastBy: last?.checker ?? "",
-    period: `${now.getFullYear()}/${pad(now.getMonth() + 1)}`,
+    period: period.label,
+    due: period.due,
+    cycle: normCycle(loc.cycle),
   };
 }
 

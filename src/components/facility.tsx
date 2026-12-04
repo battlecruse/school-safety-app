@@ -2,53 +2,18 @@
 
 import { useState } from "react";
 import { FIELD_ICON } from "@/lib/catalog";
+import { CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, nid, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel } from "@/lib/format";
+import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
-import {
-  addDays,
-  deputyActive,
-  formatWhen,
-  handoverUrl,
-  inviteUrl,
-  localDay,
-  locText,
-  phoneTail,
-  placeCycle,
-  todayStamp,
-  validEmail,
-  yearLabel,
-} from "@/lib/format";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
 import { LegalLinks, ModeNote, QrImage, manualHref } from "./bits";
 import { AdminReports } from "./reports";
-import { qualityOf, useApp, type FaultDraft, type Tab } from "./context";
+import { qualityOf, useApp, type Tab } from "./context";
+import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
 
-type Detail = {
-  photo?: Blob;
-  thumb: string;
-  memo: string;
-  due: string;
-  owner: number;
-  urgent: boolean;
-  method: string;
-};
-
-type Wizard = {
-  step: number;
-  loc: { id: string; type: "교내" | "교외"; text: string } | null;
-  field: string;
-  checked: string[];
-  etc: string;
-  q: string;
-  iq: string;
-  details: Record<string, Detail>;
-  done: boolean;
-};
-
-function emptyWizard(): Wizard {
-  return { step: 1, loc: null, field: "", checked: [], etc: "", q: "", iq: "", details: {}, done: false };
-}
+type OpenFilter = "all" | "mine" | "over" | "new" | "rep" | "urg";
 
 export function Facility() {
   const app = useApp();
@@ -57,9 +22,13 @@ export function Facility() {
   const [nameOpen, setNameOpen] = useState(false);
   const [locEdit, setLocEdit] = useState<Location | null>(null);
   const [adm, setAdm] = useState<"dash" | "places" | "set">("dash");
-  const [filter, setFilter] = useState<"all" | "mine" | "over">("all");
+  const [filter, setFilter] = useState<OpenFilter>("all");
+  const [method, setMethod] = useState("");
   const [compressing, setCompressing] = useState(false);
   const [wizard, setWizard] = useState<Wizard>(() => bootWizard(app.reportBoot, app.locations));
+  const [recent, setRecent] = useState<string[]>([]);
+  const [qrOpen, setQrOpen] = useState(false);
+  const [viewAs, setViewAs] = useState("");
 
   if (!app.settings || !app.user) return null;
   const settings = app.settings;
@@ -74,15 +43,26 @@ export function Facility() {
   return (
     <div className="min-h-dvh bg-[#f4f6fb] pb-24 text-[#151a2d]">
       <header className="bg-[linear-gradient(160deg,#1e2a5e,#3b4cca)] px-4 pb-4 pt-5 text-white">
-        <div className="mx-auto flex max-w-5xl items-start justify-between gap-3">
-          <div className="min-w-0">
-            <p className="text-xs text-white/80">
-              <span className="mr-1 rounded bg-white/15 px-1.5 py-0.5">{yearLabel(settings.yearMode)}</span>
-              시설 안전점검
-            </p>
-            <h1 className="mt-1 text-lg font-bold leading-snug">🛡️ {settings.schoolName}<br />안전점검</h1>
+        <div className="mx-auto flex max-w-5xl items-center justify-between gap-3">
+          <div className="flex min-w-0 items-center gap-2">
+            {app.tab !== "home" ? (
+              <button
+                className="rounded-full bg-white/15 px-2 py-1 text-sm"
+                aria-label="뒤로"
+                onClick={() => {
+                  if (app.tab === "report" && wizard.step > 1 && !wizard.done) setWizard({ ...wizard, step: wizard.step - 1 });
+                  else app.setTab("home");
+                }}
+              >
+                ←
+              </button>
+            ) : null}
+            <h1 className={`truncate font-bold ${settings.schoolName.length > 7 ? "text-base" : "text-lg"}`}>🛡️ {settings.schoolName} 안전점검</h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            {app.adminMode ? (
+              <button className="rounded-full bg-white/15 px-2 py-1 text-sm" onClick={() => setQrOpen(true)}>QR</button>
+            ) : null}
             <span className="whitespace-nowrap rounded-full bg-white/15 px-2 py-1 text-xs">{app.adminMode ? "관리자 모드" : "담당자 모드"}</span>
             <button className="rounded-full bg-white/15 px-2 py-1 text-lg" aria-label={app.adminMode ? "담당자 모드로 돌아가기" : "관리자 모드로 전환"} onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>
               🔐
@@ -126,6 +106,11 @@ export function Facility() {
           <NameGate onPick={() => setNameOpen(true)} />
         ) : app.tab === "home" ? (
           <Home
+            viewAs={viewAs}
+            onEndView={() => {
+              setViewAs("");
+              app.enterAdmin();
+            }}
             onCheck={() => app.setTab("check")}
             onReport={() => {
               setWizard(emptyWizard());
@@ -168,6 +153,8 @@ export function Facility() {
           <Report
             wizard={wizard}
             setWizard={setWizard}
+            recent={recent}
+            remember={(id) => setRecent((prev) => [id, ...prev.filter((item) => item !== id)].slice(0, 4))}
             compressing={compressing}
             setCompressing={setCompressing}
             onHome={() => app.setTab("home")}
@@ -175,7 +162,7 @@ export function Facility() {
         ) : null}
 
         {app.tab === "open" ? (
-          <OpenList filter={filter} setFilter={setFilter} compressing={compressing} setCompressing={setCompressing} />
+          <OpenList filter={filter} setFilter={setFilter} method={method} setMethod={setMethod} compressing={compressing} setCompressing={setCompressing} />
         ) : null}
 
         {app.tab === "dash" ? <Dash /> : null}
@@ -195,12 +182,17 @@ export function Facility() {
             setAdm={setAdm}
             onEdit={setLocEdit}
             onAdd={() => setLocEdit(blankLocation({ place: "" }))}
+            onViewAs={(name) => {
+              app.setChecker(name);
+              setViewAs(name);
+              app.leaveAdmin();
+            }}
           />
         ) : null}
       </main>
 
       <nav className="fixed inset-x-0 bottom-0 z-20 border-t border-border bg-white">
-        <div className="mx-auto grid max-w-5xl grid-cols-5">
+        <div className={`mx-auto grid max-w-5xl ${app.adminMode ? "grid-cols-5" : "grid-cols-3"}`}>
           {(
             [
               ["home", "🏠", "홈"],
@@ -209,7 +201,7 @@ export function Facility() {
               ["dash", "📊", "통계"],
               ["admin", "⚙️", "관리"],
             ] as const
-          ).map(([id, icon, label]) => (
+          ).filter(([id]) => app.adminMode || (id !== "dash" && id !== "admin")).map(([id, icon, label]) => (
             <button
               key={id}
               className={`flex flex-col items-center gap-0.5 py-2 text-[11px] ${app.tab === id ? "font-bold text-primary" : "text-muted-foreground"} ${id === "dash" || id === "admin" ? "" : ""}`}
@@ -242,6 +234,17 @@ export function Facility() {
         </div>
       </Modal>
 
+      <Modal open={qrOpen} title="선생님 초대 QR" onClose={() => setQrOpen(false)}>
+        {app.connection ? (
+          <div className="space-y-2 text-sm">
+            <QrImage text={inviteUrl(app.connection)} label="초대 QR" />
+            <Button className="w-full" variant="outline" onClick={() => void navigator.clipboard.writeText(inviteUrl(app.connection!))}>초대 링크 복사</Button>
+            <Button className="w-full" variant="outline" onClick={() => void navigator.clipboard.writeText(`${settings.schoolName} 안전점검\n${inviteUrl(app.connection!)}`)}>안내문 복사</Button>
+          </div>
+        ) : (
+          <p>연결된 학교 데이터가 없어요.</p>
+        )}
+      </Modal>
       <Modal open={pinOpen} title={app.adminMode ? "관리자 모드" : "관리자 모드로 전환"} onClose={() => setPinOpen(false)}>
         <PinBox
           owner={owner}
@@ -292,18 +295,6 @@ function pct(locations: Location[], records: Fault[], checkDay: number, mine: st
   if (!scope.length) return 0;
   const done = scope.filter((loc) => placeCycle(loc, records, checkDay).state === "done").length;
   return Math.round((done * 100) / scope.length);
-}
-
-function bootWizard(boot: "menu" | "photo" | null, locations: Location[]): Wizard {
-  if (!boot) return emptyWizard();
-  const loc = locations.find((item) => item.id === "L005") || locations[0];
-  if (!loc) return emptyWizard();
-  const picked = { id: loc.id, type: loc.type, text: locText(loc) };
-  if (boot === "photo") {
-    const key = "전기::콘센트 파손·탄 자국";
-    return { step: 3, loc: picked, field: "전기", checked: [key], etc: "", q: "", iq: "", details: {}, done: false };
-  }
-  return { step: 2, loc: picked, field: "전기", checked: [], etc: "", q: "", iq: "", details: {}, done: false };
 }
 
 function NameGate({ onPick }: { onPick: () => void }) {
@@ -371,6 +362,8 @@ async function verifyPin(person: Person, code: string, salt: string) {
 }
 
 function Home({
+  viewAs,
+  onEndView,
   onCheck,
   onReport,
   onMine,
@@ -379,6 +372,8 @@ function Home({
   onBad,
   onAll,
 }: {
+  viewAs: string;
+  onEndView: () => void;
   onCheck: () => void;
   onReport: () => void;
   onMine: () => void;
@@ -392,8 +387,28 @@ function Home({
   const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.checkerName, app.user?.email || "").includes(loc.id));
   const left = mine.filter((loc) => placeCycle(loc, app.records, settings.checkDay).state !== "done");
   const openMine = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test && (r.owner === app.checkerName || r.ownerEmail === app.user?.email)).length;
+  const banned = app.locations.filter((loc) => app.records.some((row) => row.locId === loc.id && row.urgent && !row.test && (row.status === "접수" || row.status === "수리중")));
+  const link = app.connection ? inviteUrl(app.connection) : "";
   return (
     <div className="grid gap-4 md:grid-cols-2">
+      {viewAs ? (
+        <div className="flex items-center justify-between rounded-2xl bg-amber-50 px-4 py-3 text-sm md:col-span-2">
+          <span>선생님 화면으로 보는 중 · {viewAs}</span>
+          <button className="font-semibold text-primary" onClick={onEndView}>관리자로 돌아가기</button>
+        </div>
+      ) : null}
+      {banned.length ? (
+        <div className="rounded-2xl bg-red-50 px-4 py-3 text-sm md:col-span-2">🚫 사용 금지 장소: {banned.map((loc) => locText(loc)).join(", ")}</div>
+      ) : null}
+      {app.adminMode && link ? (
+        <section className="rounded-2xl bg-white p-4 text-sm shadow-sm md:col-span-2">
+          <b>선생님 초대</b>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(link)}>링크 복사</Button>
+            <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(`${settings.schoolName} 안전점검\n${link}`)}>안내문 복사</Button>
+          </div>
+        </section>
+      ) : null}
       <div className="space-y-3">
         <button className="flex w-full items-center gap-3 rounded-2xl bg-white p-4 text-left shadow-sm" onClick={onCheck}>
           <span className="text-2xl">✅</span>
@@ -430,6 +445,7 @@ function Home({
             ✅ 내 장소 {left.length}곳 모두 이상 없음
           </Button>
         ) : null}
+        <a className="mt-3 inline-block text-sm text-primary" href={manualHref(settings)}>📖 사용 설명서</a>
       </div>
     </div>
   );
@@ -443,7 +459,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
     <div className="flex items-center gap-2 border-b border-border px-2 py-3 last:border-0">
       <div className="min-w-0 flex-1">
         <p className="font-semibold">{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}</p>
-        <p className="text-xs text-muted-foreground">{done ? `${formatWhen(st.last)} ${st.lastBy}` : "아직 기록 없음"}</p>
+        <p className="text-xs text-muted-foreground">{st.cycle}{loc.fields ? ` · ${loc.fields}` : ""}{done ? ` · ${formatWhen(st.last)} ${st.lastBy}` : " · 아직 기록 없음"}</p>
         <p className="mt-1 text-xs">{done ? (st.lastBad ? "✅ 점검·이상있음" : "✅ 완료") : st.state === "over" ? `⏰ ${-st.dday}일 지남` : st.state === "soon" ? "🔔 오늘까지" : `D-${st.dday}`}</p>
       </div>
       <div className="flex flex-col gap-1">
@@ -480,244 +496,88 @@ function CheckList({ onOk, onBad, onAll }: { onOk: (id: string) => void; onBad: 
           <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />
         ))}
       </div>
+      {app.adminMode ? <OtherPlaces onOk={onOk} onBad={onBad} /> : null}
     </div>
   );
 }
 
-function Report({
-  wizard,
-  setWizard,
-  compressing,
-  setCompressing,
-  onHome,
-}: {
-  wizard: Wizard;
-  setWizard: (w: Wizard) => void;
-  compressing: boolean;
-  setCompressing: (v: boolean) => void;
-  onHome: () => void;
-}) {
+function OtherPlaces({ onOk, onBad }: { onOk: (id: string) => void; onBad: (id: string) => void }) {
   const app = useApp();
-  const locations = app.locations.filter((loc) => loc.active);
-  const fav = locations.filter((loc) => loc.fav);
-  const q = wizard.q.trim();
-  const shown = locations.filter((loc) => !q || locText(loc).includes(q) || loc.owner.includes(q));
-  const items = app.menu.filter((item) => item.on && item.field === wizard.field && (!wizard.iq || item.item.includes(wizard.iq)));
-
-  if (wizard.done) {
-    return (
-      <section className="rounded-2xl bg-white p-6 text-center shadow-sm">
-        <p className="text-3xl">🎉</p>
-        <h2 className="mt-2 text-lg font-semibold">신고 완료</h2>
-        <p className="mt-2 text-sm text-muted-foreground">처리 현황에서 접수 상태를 볼 수 있어요.</p>
-        <Button className="mt-4" onClick={onHome}>홈으로</Button>
-      </section>
-    );
-  }
-
-  if (wizard.step === 1) {
-    return (
-      <div>
-        <h2 className="text-lg font-semibold">어디인가요?</h2>
-        <p className="text-xs text-muted-foreground">고장 신고 · 1/3단계</p>
-        <Input className="mt-3" type="search" placeholder="장소 검색 (예: 과학실, 2층)" value={wizard.q} aria-label="장소 검색" onChange={(e) => setWizard({ ...wizard, q: e.target.value })} />
-        {fav.length && !q ? (
-          <div className="mt-4">
-            <p className="text-sm font-semibold">⭐ 자주 쓰는 장소</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {fav.map((loc) => (
-                <button key={loc.id} className="rounded-full border bg-white px-3 py-1 text-sm" onClick={() => setWizard({ ...wizard, loc: { id: loc.id, type: loc.type, text: locText(loc) }, field: loc.type === "교외" ? "교외시설" : wizard.field })}>
-                  {loc.type === "교외" ? "🌳 " : ""}{locText(loc)}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        <div className="mt-4 flex flex-wrap gap-2">
-          {shown.map((loc) => (
-            <button key={loc.id} className={`rounded-full border px-3 py-1 text-sm ${wizard.loc?.id === loc.id ? "border-primary bg-accent" : "bg-white"}`} onClick={() => setWizard({ ...wizard, loc: { id: loc.id, type: loc.type, text: locText(loc) }, field: loc.type === "교외" ? "교외시설" : wizard.field })}>
-              {locText(loc)}
-            </button>
-          ))}
-        </div>
-        {wizard.loc ? (
-          <div className="mt-4 rounded-2xl bg-white p-4 shadow-sm">
-            <p className="font-semibold">📍 {wizard.loc.text}</p>
-            <p className="mt-1 text-xs text-muted-foreground">“이상 없어요”를 누르면 이번 달 점검 완료로 기록돼요.</p>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <Button className="bg-green-600 hover:bg-green-700" disabled={!wizard.loc.id} onClick={() => void app.saveOk([wizard.loc!.id]).then(onHome)}>✅ 이상 없어요</Button>
-              <Button className="bg-[#e5484d] hover:bg-[#e5484d]/90" onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || "소방" })}>⚠️ 고장 있어요</Button>
-            </div>
-          </div>
-        ) : null}
-      </div>
-    );
-  }
-
-  if (wizard.step === 2) {
-    return (
-      <div>
-        <h2 className="text-lg font-semibold">무엇이 문제인가요?</h2>
-        <p className="text-xs text-muted-foreground">고장 신고 · 2/3단계 · 📍 {wizard.loc?.text}</p>
-        <div className="mt-3 grid grid-cols-3 gap-2">
-          {FIELDS.map((field) => (
-            <button key={field} className={`rounded-2xl border bg-white p-3 text-sm ${wizard.field === field ? "border-primary ring-2 ring-primary" : ""}`} data-field={field} onClick={() => setWizard({ ...wizard, field })}>
-              <span className="block text-xl">{FIELD_ICON[field]}</span>
-              {field}
-            </button>
-          ))}
-        </div>
-        {items.length > 8 ? (
-          <Input className="mt-3" type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(e) => setWizard({ ...wizard, iq: e.target.value })} />
-        ) : null}
-        <div className="mt-3 space-y-2">
-          {items.map((item) => {
-            const key = `${item.field}::${item.item}`;
-            const on = wizard.checked.includes(key);
-            return (
-              <button key={key} className={`flex w-full items-center gap-2 rounded-xl border bg-white px-3 py-2 text-left text-sm ${on ? "border-primary bg-accent" : ""}`} onClick={() => setWizard({ ...wizard, checked: on ? wizard.checked.filter((k) => k !== key) : [...wizard.checked, key] })}>
-                <span className="grid size-5 place-items-center rounded border text-xs">{on ? "✓" : ""}</span>
-                {item.item}
-              </button>
-            );
-          })}
-          <button className={`flex w-full items-center gap-2 rounded-xl border bg-white px-3 py-2 text-left text-sm ${wizard.etc ? "border-primary" : ""}`} onClick={() => setWizard({ ...wizard, etc: wizard.etc ? "" : " " })}>
-            <span className="grid size-5 place-items-center rounded border text-xs">{wizard.etc.trim() ? "✓" : ""}</span>
-            ✏️ 기타 직접 입력
-          </button>
-          {wizard.etc ? <Input placeholder="메뉴에 없는 고장 내용을 적어 주세요" aria-label="기타 고장 내용" value={wizard.etc.trim()} onChange={(e) => setWizard({ ...wizard, etc: e.target.value || " " })} /> : null}
-        </div>
-        <div className="mt-4 flex gap-2">
-          <Button variant="outline" onClick={() => setWizard({ ...wizard, step: 1 })}>← 이전</Button>
-          <Button disabled={!wizard.checked.length && !wizard.etc.trim()} onClick={() => setWizard({ ...wizard, step: 3 })}>
-            {wizard.checked.length + (wizard.etc.trim() ? 1 : 0) ? `${wizard.checked.length + (wizard.etc.trim() ? 1 : 0)}건 선택 · 다음 →` : "문제를 골라 주세요"}
-          </Button>
-        </div>
-      </div>
-    );
-  }
-
-  const keys = [...wizard.checked, ...(wizard.etc.trim() ? [`${wizard.field || "기타"}::기타`] : [])];
+  const [query, setQuery] = useState("");
+  const [kind, setKind] = useState<"all" | "todo" | "over">("all");
+  const [free, setFree] = useState("");
+  const checkDay = app.settings?.checkDay || 4;
+  const rows = app.locations.filter((loc) => loc.active).filter((loc) => {
+    const status = placeCycle(loc, app.records, checkDay);
+    if (kind === "todo" && status.state === "done") return false;
+    if (kind === "over" && status.state !== "over") return false;
+    const text = `${locText(loc)} ${loc.owner}`;
+    return !query.trim() || text.includes(query.trim());
+  });
+  const buildings = [...new Set(rows.map((loc) => (loc.type === "교외" ? "교외" : loc.building || "기타")))];
   return (
-    <div>
-      <h2 className="text-lg font-semibold">사진·긴급 여부</h2>
-      <p className="text-xs text-muted-foreground">고장 신고 · 3/3단계 · 📍 {wizard.loc?.text} · {keys.length}건</p>
-      {keys.map((key) => {
-        const [field, item] = key.split("::");
-        const d = wizard.details[key] || {
-          thumb: "",
-          memo: "",
-          due: addDays(localDay(new Date().toISOString()), app.settings?.defaultDueDays || 7),
-          owner: ownerIndex(app.people, field, wizard.loc?.id || "", app.locations),
-          urgent: false,
-          method: "",
-        };
-        const patch = (next: Partial<Detail>) => setWizard({ ...wizard, details: { ...wizard.details, [key]: { ...d, ...next } } });
-        return (
-          <article key={key} className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
-            <h3 className="font-semibold">{FIELD_ICON[field] || "📌"} {item === "기타" ? wizard.etc.trim() : item}</h3>
-            <p className="text-xs text-muted-foreground">{field}{item === "기타" ? " · 기타" : ""}</p>
-            <label className="mt-3 flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed bg-[#f4f6fb] text-sm">
-              <input
-                className="sr-only"
-                type="file"
-                accept="image/*"
-                capture="environment"
-                aria-label="사진 찍기"
-                onChange={(e) => {
-                  const file = e.target.files?.[0];
-                  if (!file) return;
-                  setCompressing(true);
-                  const stamp = `점검 · ${todayStamp()} · ${wizard.loc?.text || ""} · ${app.checkerName || "점검자"}`;
-                  void compressPhoto(file, qualityOf(app.settings), stamp)
-                    .then(({ blob }) => patch({ photo: blob, thumb: URL.createObjectURL(blob) }))
-                    .finally(() => setCompressing(false));
-                }}
-              />
-              {d.thumb ? <img src={d.thumb} alt="찍은 사진" className="max-h-40 rounded-xl" /> : <span>📷 사진 찍기<br />또는 앨범에서 고르기</span>}
-            </label>
-            <label className="mt-3 flex items-center justify-between gap-3 text-sm">
-              <span>🚨 긴급 (사고 위험 · 사용 금지)<small className="block text-muted-foreground">{d.urgent ? "저장하면 관리자 화면에 바로 표시돼요. 메일은 이 앱이 보내지 않아요." : "학생이 다칠 수 있으면 켜 주세요"}</small></span>
-              <input type="checkbox" checked={d.urgent} onChange={(e) => patch({ urgent: e.target.checked, due: e.target.checked ? localDay(new Date().toISOString()) : d.due })} />
-            </label>
-            <Field label="메모 (선택)">
-              <TextArea placeholder="예: 3층 동쪽 계단 옆" value={d.memo} onChange={(e) => patch({ memo: e.target.value })} />
-            </Field>
-            <div className="mt-2 grid grid-cols-2 gap-2">
-              <Field label="조치기한">
-                <Input type="date" value={d.due} onChange={(e) => patch({ due: e.target.value })} />
-              </Field>
-              <Field label="조치방법">
-                <select className="h-11 w-full rounded-xl border border-border bg-card px-3" value={d.method} onChange={(e) => patch({ method: e.target.value })}>
-                  <option value="">선택 안 함</option>
-                  {METHODS.map((m) => <option key={m}>{m}</option>)}
-                </select>
-              </Field>
-            </div>
-            <Field label="조치 담당자 (장소 담당자가 기본)">
-              <select className="h-11 w-full rounded-xl border border-border bg-card px-3" value={d.owner} onChange={(e) => patch({ owner: Number(e.target.value) })}>
-                {app.people.map((p, i) => <option key={p.name} value={i}>{p.name}</option>)}
-              </select>
-            </Field>
-          </article>
-        );
-      })}
-      <div className="mt-4 flex gap-2">
-        <Button variant="outline" onClick={() => setWizard({ ...wizard, step: 2 })}>← 이전</Button>
+    <section className="rounded-2xl bg-white p-4 shadow-sm">
+      <h2 className="font-semibold">다른 장소도 점검</h2>
+      <Input className="mt-2" type="search" value={query} placeholder="장소·담당자 검색" aria-label="다른 장소 검색" onChange={(event) => setQuery(event.target.value)} />
+      <div className="mt-2 flex flex-wrap gap-2 text-sm">
+        {(
+          [
+            ["all", "전체"],
+            ["todo", "이번 주기 미점검"],
+            ["over", "지연"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} className={`rounded-full px-3 py-1 ${kind === id ? "bg-primary text-white" : "bg-[#f4f6fb]"}`} onClick={() => setKind(id)}>{label}</button>
+        ))}
+      </div>
+      {buildings.map((building) => (
+        <div key={building} className="mt-3">
+          <p className="text-sm font-semibold">{building}</p>
+          {rows.filter((loc) => (loc.type === "교외" ? "교외" : loc.building || "기타") === building).map((loc) => (
+            <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />
+          ))}
+        </div>
+      ))}
+      <div className="mt-3 flex gap-2">
+        <Input value={free} placeholder="목록에 없는 장소" aria-label="다른 장소 직접 입력" onChange={(event) => setFree(event.target.value)} />
         <Button
-          disabled={compressing || Boolean(app.busy)}
+          variant="outline"
+          disabled={!free.trim()}
           onClick={() => {
-            const drafts: FaultDraft[] = keys.map((key) => {
-              const [field, item] = key.split("::");
-              const d = wizard.details[key];
-              const person = app.people[d?.owner ?? 0];
-              return {
-                locId: wizard.loc?.id || "",
-                locType: wizard.loc?.type || "교내",
-                location: wizard.loc?.text || "",
-                field,
-                item: item === "기타" ? "기타(직접 입력)" : item,
-                etc: item === "기타" ? wizard.etc.trim() : "",
-                memo: d?.memo || "",
-                urgent: Boolean(d?.urgent),
-                due: d?.due || "",
-                owner: person?.name || "",
-                ownerEmail: person?.email || "",
-                method: d?.method || "",
-                photo: d?.photo,
-                stamp: `점검 · ${todayStamp()} · ${wizard.loc?.text || ""} · ${app.checkerName || "점검자"}`,
-              };
-            });
-            void app.saveFaults(drafts).then(() => setWizard({ ...wizard, done: true }));
+            const text = free.trim();
+            const type = /운동장|놀이|담장|울타리|통학로|교문|화단|주차/.test(text) ? "교외" : "교내";
+            void app.saveOk([], [{ text, type }]);
+            setFree("");
           }}
         >
-          🚀 {keys.length}건 신고하기
+          이상없음
         </Button>
       </div>
-    </div>
+    </section>
   );
 }
 
-function ownerIndex(people: Person[], field: string, locId: string, locations: Location[]) {
-  const loc = locations.find((item) => item.id === locId);
-  if (loc) {
-    const email = (deputyActive(loc) ? loc.deputyEmail : loc.ownerEmail).toLowerCase();
-    const i = people.findIndex((p) => p.email && p.email.toLowerCase() === email);
-    if (i >= 0) return i;
-  }
-  const byField = people.findIndex((p) => p.fields.split(/[,·/\s]+/).includes(field));
-  if (byField >= 0) return byField;
-  return Math.max(0, people.findIndex((p) => p.fields.includes("전체")));
+function statusBadge(status: string, urgent = false) {
+  if (urgent && status !== "완료" && status !== "양호") return "🚨 긴급";
+  if (status === "수리중") return "🔧 조치중";
+  if (status === "접수") return "📥 접수";
+  if (status === "완료") return "✅ 완료";
+  if (status === "양호") return "✅ 이상없음";
+  return status;
 }
 
 function OpenList({
   filter,
   setFilter,
+  method,
+  setMethod,
   compressing,
   setCompressing,
 }: {
-  filter: "all" | "mine" | "over";
-  setFilter: (f: "all" | "mine" | "over") => void;
+  filter: OpenFilter;
+  setFilter: (f: OpenFilter) => void;
+  method: string;
+  setMethod: (value: string) => void;
   compressing: boolean;
   setCompressing: (v: boolean) => void;
 }) {
@@ -727,31 +587,48 @@ function OpenList({
   const today = localDay(new Date().toISOString());
   const list = rows.filter((r) => {
     if (r.test) return false;
+    if (method && r.method !== method) return false;
     if (filter === "mine") return r.owner === app.checkerName || r.ownerEmail === app.user?.email;
-    if (filter === "over") return r.due && r.due < today;
+    if (filter === "over") return Boolean(r.due && r.due < today);
+    if (filter === "new") return r.status === "접수";
+    if (filter === "rep") return r.status === "수리중";
+    if (filter === "urg") return r.urgent;
     return true;
   });
   const current = rows.find((r) => r.id === openId);
   return (
     <div>
-      <div className="flex gap-2 text-sm">
+      <div className="flex flex-wrap gap-2 text-sm">
         {(
           [
             ["all", "전체"],
             ["mine", "내 담당"],
             ["over", "기한 지남"],
+            ["new", "접수"],
+            ["rep", "조치중"],
+            ["urg", "긴급"],
           ] as const
         ).map(([id, label]) => (
           <button key={id} className={`rounded-full px-3 py-1 ${filter === id ? "bg-primary text-white" : "bg-white"}`} onClick={() => setFilter(id)}>{label}</button>
         ))}
       </div>
+      <div className="mt-2 flex flex-wrap gap-2 text-xs">
+        <button className={`rounded-full px-3 py-1 ${method === "" ? "bg-slate-800 text-white" : "bg-white"}`} onClick={() => setMethod("")}>조치방법 전체</button>
+        {METHODS.map((item) => (
+          <button key={item} className={`rounded-full px-3 py-1 ${method === item ? "bg-slate-800 text-white" : "bg-white"}`} onClick={() => setMethod(item)}>{item}</button>
+        ))}
+      </div>
       <div className="mt-3 space-y-2">
         {list.map((r) => (
           <button key={r.id} className="flex w-full gap-3 rounded-2xl bg-white p-3 text-left shadow-sm" onClick={() => setOpenId(r.id)}>
-            <span className="text-2xl">{FIELD_ICON[r.field] || "📌"}</span>
-            <span>
-              <b className="block">{r.urgent ? "🚨 " : ""}{r.etc || r.item}</b>
-              <small className="text-muted-foreground">📍 {r.location} · 담당 {r.owner || "-"} · {r.status}</small>
+            {r.beforeUrl ? <img src={r.beforeUrl} alt="" className="size-14 rounded-lg object-cover" /> : <span className="grid size-14 place-items-center rounded-lg bg-[#f4f6fb] text-2xl">{FIELD_ICON[r.field] || "📌"}</span>}
+            <span className="min-w-0">
+              <b className="block">{r.etc || r.item}</b>
+              <small className="text-muted-foreground">📍 {r.location} · 담당 {r.owner || "-"}</small>
+              <span className="mt-1 flex flex-wrap gap-1 text-[11px]">
+                <span className="rounded-full bg-[#f4f6fb] px-2 py-0.5">{statusBadge(r.status, r.urgent)}</span>
+                {r.due && r.due < today ? <span className="rounded-full bg-red-50 px-2 py-0.5 text-red-700">기한 지남</span> : r.due ? <span className="rounded-full bg-[#f4f6fb] px-2 py-0.5">{r.due}</span> : null}
+              </span>
             </span>
           </button>
         ))}
@@ -781,6 +658,7 @@ function FaultDetail({
   const [thumb, setThumb] = useState(row.afterUrl);
   return (
     <div>
+      <p className="mb-2"><span className="rounded-full bg-[#f4f6fb] px-2 py-0.5 text-sm">{statusBadge(row.status, row.urgent)}</span></p>
       <p>위치 {row.location}</p>
       <p>분야 {row.field}</p>
       <p>담당자 {row.owner || "-"}</p>
@@ -838,6 +716,18 @@ function Dash() {
   const done = states.filter((row) => row.st.state === "done").length;
   const over = states.filter((row) => row.st.state === "over").length;
   const open = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test);
+  const month = localDay(new Date().toISOString()).slice(0, 7);
+  const doneMonth = app.records.filter((row) => !row.test && row.status === "완료" && localDay(row.at).slice(0, 7) === month).length;
+  const rate = active.length ? Math.round((done * 100) / active.length) : 0;
+  const fields = FIELDS.map((field) => ({ field, n: open.filter((row) => row.field === field).length })).filter((row) => row.n);
+  const maxField = Math.max(1, ...fields.map((row) => row.n));
+  const since = localDay(new Date(Date.now() - 183 * 86400000).toISOString());
+  const repeats = new Map<string, number>();
+  for (const row of app.records) {
+    if (row.test || row.status === "양호" || localDay(row.at) < since) continue;
+    repeats.set(row.location, (repeats.get(row.location) || 0) + 1);
+  }
+  const repeatRows = [...repeats.entries()].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1]);
   const order = { 미점검: 0, 이상발견: 1, 이상없음: 2 };
   const monthRows = states
     .map(({ loc, st }) => ({
@@ -849,11 +739,39 @@ function Dash() {
     .sort((a, b) => order[a.result as keyof typeof order] - order[b.result as keyof typeof order]);
   return (
     <div className="space-y-3">
+      <section className="flex items-center gap-4 rounded-2xl bg-white p-4 shadow-sm">
+        <div className="grid size-24 place-items-center rounded-full text-sm font-bold" style={{ background: `conic-gradient(#3b4cca ${rate * 3.6}deg, #e8ecf7 0)` }}>
+          <span className="grid size-16 place-items-center rounded-full bg-white">{rate}%</span>
+        </div>
+        <div>
+          <b>점검률</b>
+          <p className="text-sm text-muted-foreground">이번 주기 {done}/{active.length}곳</p>
+        </div>
+      </section>
       <div className="grid grid-cols-3 gap-2">
         <Stat n={open.length} label="미처리" />
-        <Stat n={over} label="기한·지연" />
-        <Stat n={`${active.length ? Math.round((done * 100) / active.length) : 0}%`} label="이번 달 점검" />
+        <Stat n={over} label="지연" />
+        <Stat n={doneMonth} label="이번 달 완료" />
       </div>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">분야별 미처리</h2>
+        {fields.length ? fields.map((row) => (
+          <div key={row.field} className="mt-2 text-sm">
+            <div className="flex justify-between"><span>{row.field}</span><span>{row.n}</span></div>
+            <div className="mt-1 h-2 rounded-full bg-[#f4f6fb]"><div className="h-full rounded-full bg-primary" style={{ width: `${(row.n / maxField) * 100}%` }} /></div>
+          </div>
+        )) : <p className="mt-2 text-sm text-muted-foreground">미처리 고장이 없어요.</p>}
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">최근 6개월 반복</h2>
+        {repeatRows.length ? repeatRows.map(([name, count]) => (
+          <p key={name} className="border-b py-2 text-sm last:border-0">{name} · {count}건</p>
+        )) : <p className="mt-2 text-sm text-muted-foreground">같은 장소에서 두 번 이상 난 고장이 없어요.</p>}
+      </section>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" disabled={!app.connection || app.demo} onClick={() => app.connection && window.open(`https://docs.google.com/spreadsheets/d/${app.connection.spreadsheetId}`, "_blank", "noopener")}>시트 열기</Button>
+      </div>
+      <AdminReports />
       <section className="rounded-2xl bg-white p-4 shadow-sm">
         <h2 className="font-semibold">장소별 점검 현황 <small className="font-normal text-muted-foreground">미점검 먼저</small></h2>
         <p className="text-sm text-muted-foreground">이번 달 점검 {done}/{active.length}곳 · 안전점검일 {settings.checkDay}일</p>
@@ -887,16 +805,91 @@ function Stat({ n, label }: { n: number | string; label: string }) {
   );
 }
 
+function OpsDash() {
+  const app = useApp();
+  const [byOwner, setByOwner] = useState(false);
+  const [note, setNote] = useState("");
+  const settings = app.settings!;
+  const active = app.locations.filter((loc) => loc.active);
+  const states = active.map((loc) => ({ loc, st: placeCycle(loc, app.records, settings.checkDay) }));
+  const done = states.filter((row) => row.st.state === "done").length;
+  const open = app.records.filter((row) => (row.status === "접수" || row.status === "수리중") && !row.test);
+  const urgent = open.filter((row) => row.urgent);
+  const unchecked = states.filter((row) => row.st.state !== "done");
+  const reminder = [`${settings.schoolName} 안전점검`, "이번 주기에 아직 점검하지 않은 장소예요.", ...unchecked.map((row) => `• ${locText(row.loc)} (${row.loc.owner || "미지정"})`)].join("\n");
+  const groups = byOwner
+    ? [...new Set(states.map((row) => row.loc.owner || "미지정"))].map((owner) => ({ title: owner, rows: states.filter((row) => (row.loc.owner || "미지정") === owner) }))
+    : [{ title: "장소", rows: states }];
+  const free = [...new Set(app.records.filter((row) => !row.locId && row.location).map((row) => row.location))];
+  const tests = app.records.filter((row) => row.test);
+  return (
+    <div className="space-y-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <Stat n={`${active.length ? Math.round((done * 100) / active.length) : 0}%`} label="점검률" />
+        <Stat n={unchecked.length} label="미점검" />
+        <Stat n={open.length} label="미조치" />
+        <Stat n={urgent.length} label="긴급" />
+      </div>
+      <div className="flex gap-2 text-sm">
+        <button className={`rounded-full px-3 py-1 ${byOwner ? "bg-white" : "bg-primary text-white"}`} onClick={() => setByOwner(false)}>장소별</button>
+        <button className={`rounded-full px-3 py-1 ${byOwner ? "bg-primary text-white" : "bg-white"}`} onClick={() => setByOwner(true)}>담당자별</button>
+        <Button size="sm" variant="outline" onClick={() => void navigator.clipboard.writeText(reminder).then(() => setNote("안내문을 복사했어요."))}>미점검 안내문 복사</Button>
+      </div>
+      {note ? <p className="text-sm text-muted-foreground">{note}</p> : null}
+      {groups.map((group) => (
+        <section key={group.title} className="rounded-2xl bg-white p-4 shadow-sm">
+          {byOwner ? <h2 className="font-semibold">{group.title}</h2> : null}
+          {group.rows.map(({ loc, st }) => (
+            <div key={loc.id} className="flex items-center justify-between border-b py-2 text-sm last:border-0">
+              <span>{locText(loc)}<small className="block text-muted-foreground">{st.cycle} · {loc.owner || "미지정"}</small></span>
+              <b>{st.state === "done" ? (st.lastBad ? "⚠️ 이상" : "✅ 완료") : st.state === "over" ? "⏰ 지연" : "⬜ 미점검"}</b>
+            </div>
+          ))}
+        </section>
+      ))}
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">조치 흐름</h2>
+        {open.length ? open.map((row) => (
+          <div key={row.id} className="flex items-center justify-between gap-2 border-b py-2 text-sm last:border-0">
+            <span>{row.urgent ? "🚨 " : ""}{row.location} · {row.etc || row.item}<small className="block text-muted-foreground">{statusBadge(row.status, row.urgent)}</small></span>
+            <span className="flex gap-1">
+              {row.status === "접수" ? <Button size="sm" variant="outline" onClick={() => void app.updateFault(row.id, { status: "수리중", note: row.doneNote, stamp: "" })}>조치중</Button> : null}
+              <Button size="sm" onClick={() => void app.updateFault(row.id, { status: "완료", note: row.doneNote || "관리자 화면에서 완료", stamp: "" })}>완료</Button>
+            </span>
+          </div>
+        )) : <p className="mt-2 text-sm text-muted-foreground">진행 중인 고장이 없어요.</p>}
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">직접 입력한 장소</h2>
+        {free.length ? free.map((text) => (
+          <div key={text} className="flex items-center justify-between gap-2 border-b py-2 text-sm last:border-0">
+            <span>{text}</span>
+            <Button size="sm" variant="outline" onClick={() => void app.saveLocation(blankLocation({ place: text }), text)}>목록에 추가</Button>
+          </div>
+        )) : <p className="mt-2 text-sm text-muted-foreground">직접 입력한 장소가 없어요.</p>}
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">테스트 기록</h2>
+        {tests.length ? tests.map((row) => (
+          <p key={row.id} className="border-b py-2 text-sm last:border-0">{row.location} · {row.item} · {statusBadge(row.status)}</p>
+        )) : <p className="mt-2 text-sm text-muted-foreground">테스트 기록이 없어요. 설정에서 테스트 모드를 켜면 새 기록에 표시돼요.</p>}
+      </section>
+    </div>
+  );
+}
+
 function Admin({
   adm,
   setAdm,
   onEdit,
   onAdd,
+  onViewAs,
 }: {
   adm: "dash" | "places" | "set";
   setAdm: (v: "dash" | "places" | "set") => void;
   onEdit: (loc: Location) => void;
   onAdd: () => void;
+  onViewAs: (name: string) => void;
 }) {
   const app = useApp();
   return (
@@ -916,14 +909,9 @@ function Admin({
           <button key={id} className={`rounded-full px-3 py-1 ${adm === id ? "bg-primary text-white" : "bg-white"}`} onClick={() => setAdm(id)}>{label}</button>
         ))}
       </div>
-      {adm === "dash" ? (
-        <div className="space-y-3">
-          <AdminReports />
-          <Dash />
-        </div>
-      ) : null}
+      {adm === "dash" ? <OpsDash /> : null}
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
-      {adm === "set" ? <SettingsAdmin /> : null}
+      {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
       <div className="mt-4 space-y-2 text-center text-sm">
         <a className="text-primary" href={manualHref(app.settings)}>📖 사용설명서</a>
         <LegalLinks />
@@ -935,6 +923,16 @@ function Admin({
 function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd: () => void }) {
   const app = useApp();
   const [coMail, setCoMail] = useState(Boolean(app.settings?.coMail));
+  const [query, setQuery] = useState("");
+  const [activeTab, setActiveTab] = useState<"on" | "off">("on");
+  const [preview, setPreview] = useState<ReturnType<typeof diffPlaces> | null>(null);
+  const [parsed, setParsed] = useState<ReturnType<typeof parsePlaceRows> | null>(null);
+  const [deactivate, setDeactivate] = useState(true);
+  const [importError, setImportError] = useState("");
+  const [fileName, setFileName] = useState("");
+  const shown = app.locations.filter((loc) => (activeTab === "on" ? loc.active : !loc.active) && (!query.trim() || `${locText(loc)} ${loc.owner}`.includes(query.trim())));
+  const buildings = [...new Set(shown.map((loc) => (loc.type === "교외" ? "교외" : loc.building || "기타")))];
+  const free = [...new Set(app.records.filter((row) => !row.locId && row.location).map((row) => row.location))];
   return (
     <div className="space-y-3">
       <section className="rounded-2xl bg-white p-4 shadow-sm">
@@ -964,19 +962,109 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         ))}
       </section>
       <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <div className="flex items-center justify-between">
+        <div className="flex items-center justify-between gap-2">
           <h2 className="font-semibold">장소</h2>
           <Button size="sm" onClick={onAdd}>장소 추가</Button>
         </div>
-        {app.locations.map((loc) => (
-          <button key={loc.id} className="flex w-full items-center justify-between border-b py-2 text-left text-sm last:border-0" onClick={() => onEdit(loc)}>
-            <span>{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}<small className="block text-muted-foreground">{loc.owner || "담당 미지정"} · {loc.cycle}</small></span>
-            <span className="text-muted-foreground">수정</span>
-          </button>
+        <Input className="mt-2" type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} />
+        <div className="mt-2 flex gap-2 text-sm">
+          <button className={`rounded-full px-3 py-1 ${activeTab === "on" ? "bg-primary text-white" : "bg-[#f4f6fb]"}`} onClick={() => setActiveTab("on")}>사용 중</button>
+          <button className={`rounded-full px-3 py-1 ${activeTab === "off" ? "bg-primary text-white" : "bg-[#f4f6fb]"}`} onClick={() => setActiveTab("off")}>사용 안 함</button>
+        </div>
+        {buildings.map((building) => (
+          <div key={building} className="mt-3">
+            <p className="text-sm font-semibold">{building}</p>
+            {shown.filter((loc) => (loc.type === "교외" ? "교외" : loc.building || "기타") === building).map((loc) => (
+              <button key={loc.id} className="flex w-full items-center justify-between border-b py-2 text-left text-sm last:border-0" onClick={() => onEdit(loc)}>
+                <span>{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}<small className="block text-muted-foreground">{loc.owner || "담당 미지정"} · {loc.cycle}{loc.fields ? ` · ${loc.fields}` : ""}</small></span>
+                <span className="text-muted-foreground">수정</span>
+              </button>
+            ))}
+          </div>
         ))}
+        {free.length ? (
+          <div className="mt-3">
+            <p className="text-sm font-semibold">직접 입력된 장소</p>
+            {free.map((text) => (
+              <div key={text} className="flex items-center justify-between gap-2 border-b py-2 text-sm">
+                <span>{text}</span>
+                <Button size="sm" variant="outline" onClick={() => void app.saveLocation(blankLocation({ place: text }), text)}>목록에 추가</Button>
+              </div>
+            ))}
+          </div>
+        ) : null}
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">엑셀·CSV로 한꺼번에</h2>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">구역/건물, 층, 장소명, 점검분야, 점검주기, 담당자, 연락/메일, 비고 칸이 있는 파일을 올리면 추가·변경·사용 안 함을 미리 보여 줘요.</p>
+        <Button className="mt-2" size="sm" variant="outline" onClick={() => {
+          const blob = new Blob([PLACE_TEMPLATE], { type: "text/csv;charset=utf-8" });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement("a");
+          link.href = url;
+          link.download = "점검장소_양식.csv";
+          link.click();
+          URL.revokeObjectURL(url);
+        }}>양식 받기</Button>
+        <label className="mt-2 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={deactivate} onChange={(event) => {
+            const next = event.target.checked;
+            setDeactivate(next);
+            if (parsed) setPreview(diffPlaces(parsed.items, app.locations, next, parsed.skipped));
+          }} />
+          파일에 없는 장소는 사용 안 함
+        </label>
+        <label className="mt-2 inline-flex h-11 cursor-pointer items-center rounded-xl border border-border bg-card px-4 text-sm font-semibold">
+          파일 고르기
+          <input className="sr-only" type="file" accept=".csv,.xlsx,.xls,text/csv" aria-label="장소 파일" onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (!file) return;
+          setFileName(file.name);
+          setImportError("");
+          void (async () => {
+            try {
+              const rows = /\.csv$/i.test(file.name) || file.type.includes("csv")
+                ? parseCsv(await file.text())
+                : await rowsFromWorkbook(file);
+              const next = parsePlaceRows(rows);
+              setParsed(next);
+              setPreview(diffPlaces(next.items, app.locations, deactivate, next.skipped));
+            } catch (error) {
+              setPreview(null);
+              setImportError(error instanceof Error ? error.message : "파일을 읽지 못했어요.");
+            }
+          })();
+        }} />
+        </label>
+        {fileName ? <p className="mt-1 text-xs text-muted-foreground">{fileName}</p> : null}
+        {importError ? <p className="mt-2 text-sm text-destructive">{importError}</p> : null}
+        {preview ? (
+          <div className="mt-3 space-y-2 text-sm">
+            <p>추가 {preview.add.length} · 변경 {preview.change.length} · 사용 안 함 {preview.off.length} · 그대로 {preview.same}</p>
+            {preview.add.slice(0, 8).map((row) => <p key={row.name}>＋ {row.name}</p>)}
+            {preview.change.slice(0, 8).map((row) => <p key={row.id}>✎ {row.name}: {row.diffs.join(", ")}</p>)}
+            {preview.off.slice(0, 8).map((row) => <p key={row.id}>－ {row.name}</p>)}
+            {preview.skipped.slice(0, 5).map((row) => <p key={`${row.line}-${row.name}`}>{row.line}행 {row.name}: {row.why}</p>)}
+            <Button disabled={!parsed} onClick={() => {
+              if (!parsed || !preview) return;
+              const next = applyPlaceDiff(app.locations, parsed.items, preview, () => nid("L"));
+              void app.replaceLocations(next).then(() => {
+                setPreview(null);
+                setParsed(null);
+              });
+            }}>이대로 반영</Button>
+          </div>
+        ) : null}
       </section>
     </div>
   );
+}
+
+async function rowsFromWorkbook(file: File) {
+  const XLSX = await import("xlsx");
+  const book = XLSX.read(await file.arrayBuffer(), { type: "array" });
+  const sheet = book.Sheets[book.SheetNames[0]];
+  return XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }) as string[][];
 }
 
 function LocForm({ initial, onClose }: { initial: Location; onClose: () => void }) {
@@ -993,6 +1081,26 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
       <Field label="장소명"><Input value={loc.place} placeholder="예: 과학실" onChange={(e) => setLoc({ ...loc, place: e.target.value })} /></Field>
       <Field label="담당자"><Input value={loc.owner} onChange={(e) => setLoc({ ...loc, owner: e.target.value })} /></Field>
       <Field label="연락처/메일"><Input value={loc.ownerEmail} onChange={(e) => setLoc({ ...loc, ownerEmail: e.target.value })} /></Field>
+      <Field label="점검분야 (여러 개는 · 로)">
+        <div className="flex flex-wrap gap-2 text-sm">
+          {FIELDS.map((field) => {
+            const on = loc.fields.split(/[·,/\s]+/).includes(field);
+            return (
+              <button key={field} type="button" className={`rounded-full px-3 py-1 ${on ? "bg-primary text-white" : "bg-muted"}`} onClick={() => {
+                const current = loc.fields.split(/[·,/\s]+/).filter(Boolean);
+                const next = on ? current.filter((item) => item !== field) : [...current, field];
+                setLoc({ ...loc, fields: next.join("·") });
+              }}>{field}</button>
+            );
+          })}
+        </div>
+      </Field>
+      <Field label="점검주기">
+        <select className="h-11 w-full rounded-xl border border-border bg-card px-3" value={CYCLES.includes(loc.cycle as (typeof CYCLES)[number]) ? loc.cycle : "월간"} onChange={(event) => setLoc({ ...loc, cycle: event.target.value })}>
+          {CYCLES.map((cycle) => <option key={cycle}>{cycle}</option>)}
+        </select>
+      </Field>
+      <Field label="비고"><Input value={loc.note} onChange={(event) => setLoc({ ...loc, note: event.target.value })} /></Field>
       <Field label="대리 담당자"><Input value={loc.deputy} onChange={(e) => setLoc({ ...loc, deputy: e.target.value })} /></Field>
       <Field label="대리 이메일"><Input value={loc.deputyEmail} onChange={(e) => setLoc({ ...loc, deputyEmail: e.target.value })} /></Field>
       <div className="grid grid-cols-2 gap-2">
@@ -1010,14 +1118,18 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
   );
 }
 
-function SettingsAdmin() {
+function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const app = useApp();
   const settings = app.settings!;
   const [school, setSchool] = useState(settings.schoolName);
   const [yearMode, setYearMode] = useState(settings.yearMode);
   const [checkDay, setCheckDay] = useState(String(settings.checkDay));
   const [due, setDue] = useState(String(settings.defaultDueDays));
-  const [hour, setHour] = useState(String(settings.notifyHour));
+  const [follow, setFollow] = useState(String(settings.followDays || 2));
+  const [bulkFrom, setBulkFrom] = useState("");
+  const [bulkTo, setBulkTo] = useState("");
+  const [bulkMail, setBulkMail] = useState("");
+  const [issued, setIssued] = useState("");
   const [emails, setEmails] = useState("");
   const [quality, setQuality] = useState(settings.photoQuality);
   const [years, setYears] = useState(settings.cleanupYears ? String(settings.cleanupYears) : "3");
@@ -1040,9 +1152,13 @@ function SettingsAdmin() {
         <div className="mt-2 grid grid-cols-3 gap-2">
           <Field label="안전점검의 날"><Input inputMode="numeric" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          <Field label="알림 시각(시)"><Input inputMode="numeric" value={hour} onChange={(e) => setHour(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+          <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
         </div>
-        <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), notifyHour: clamp(hour, 0, 23, 8) })}>학교 설정 저장</Button>
+        <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</Button>
+        <label className="mt-3 flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={settings.testMode} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
+          테스트 모드 (새 기록은 통계에서 빠지고 현황의 테스트 기록에만 보여요)
+        </label>
       </section>
       <section className="rounded-2xl bg-white p-4 shadow-sm">
         <h2 className="font-semibold">👤 담당자 본인 확인</h2>
@@ -1051,6 +1167,59 @@ function SettingsAdmin() {
           <button className={`rounded-full px-3 py-1 ${settings.authMode === "pin" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => void app.saveSchoolSettings({ authMode: "pin" })}>담당자별 PIN</button>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">연락처 뒤 4자리: 명단의 연락처로 확인해요(번호는 화면에 보이지 않아요). 담당자별 PIN: 관리자가 발급한 번호로만 확인해요. 공동관리자 처음 비밀번호는 1234입니다.</p>
+        <div className="mt-3 space-y-2">
+          {app.people.filter((person) => person.coAdmin).map((person) => (
+            <div key={person.name} className="flex items-center justify-between text-sm">
+              <span>{person.name} · {person.pinHash ? "PIN 있음" : "미발급"}</span>
+              <button className="text-primary" onClick={() => {
+                const pin = String(1000 + Math.floor(Math.random() * 9000));
+                const salt = app.demo ? "demo" : app.connection?.spreadsheetId || "";
+                void hashPin(pin, salt).then((pinHash) => {
+                  setIssued(`${person.name} PIN ${pin}`);
+                  return app.savePeople(app.people.map((row) => row.name === person.name ? { ...row, pinHash } : row));
+                });
+              }}>PIN 발급</button>
+            </div>
+          ))}
+          {issued ? <p className="text-sm">발급한 번호는 지금만 보여요. {issued}</p> : null}
+        </div>
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">선생님 화면으로 보기</h2>
+        <div className="mt-2 flex flex-wrap gap-2">
+          {app.people.filter((person) => person.name).map((person) => (
+            <Button key={person.name} size="sm" variant="outline" onClick={() => onViewAs(person.name)}>{person.name}</Button>
+          ))}
+        </div>
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">담당자 한꺼번에 바꾸기</h2>
+        <Field label="지금 담당자"><Input value={bulkFrom} onChange={(event) => setBulkFrom(event.target.value)} /></Field>
+        <Field label="새 담당자"><Input value={bulkTo} onChange={(event) => setBulkTo(event.target.value)} /></Field>
+        <Field label="새 메일"><Input value={bulkMail} onChange={(event) => setBulkMail(event.target.value)} /></Field>
+        <Button className="mt-2" disabled={!bulkFrom.trim() || !bulkTo.trim()} onClick={() => {
+          const next = app.locations.map((loc) => loc.owner === bulkFrom.trim() ? { ...loc, owner: bulkTo.trim(), ownerEmail: bulkMail.trim().toLowerCase() || loc.ownerEmail } : loc);
+          void app.replaceLocations(next);
+        }}>장소 담당자 바꾸기</Button>
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">법정점검 다음 예정일</h2>
+        {app.legal.map((item) => (
+          <label key={item.name} className="mt-2 block text-sm">
+            {item.name}
+            <Input type="date" className="mt-1" value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />
+          </label>
+        ))}
+      </section>
+      <section className="rounded-2xl bg-white p-4 shadow-sm">
+        <h2 className="font-semibold">장소별 QR</h2>
+        {app.connection ? app.locations.filter((loc) => loc.active).slice(0, 12).map((loc) => (
+          <details key={loc.id} className="border-b py-2 text-sm">
+            <summary>{locText(loc)}</summary>
+            <QrImage text={placeUrl(app.connection!, loc.id)} label={`${locText(loc)} QR`} />
+          </details>
+        )) : <p className="mt-2 text-sm text-muted-foreground">연결된 학교 데이터가 있어야 QR을 만들 수 있어요.</p>}
+        <Button className="mt-3" variant="outline" disabled={!app.connection || app.demo} onClick={() => app.connection && window.open(`https://docs.google.com/spreadsheets/d/${app.connection.spreadsheetId}`, "_blank", "noopener")}>점검 시트 열기</Button>
       </section>
       <section className="rounded-2xl bg-white p-4 shadow-sm">
         <h2 className="font-semibold">사진</h2>

@@ -289,6 +289,7 @@ function useSchoolApp(): AppModel {
         else if (view === "welcome") setPhase("welcome");
         else if (view === "month") {
           setTab("dash");
+          setAdminMode(true);
           setPhase("ready");
         } else if (view === "admin") {
           setTab("admin");
@@ -604,18 +605,34 @@ function useSchoolApp(): AppModel {
       return true;
     },
     saveSchoolSettings,
-    saveLocation: async (loc) => {
+    saveLocation: async (loc, linkText) => {
       await guard("장소를 저장하는 중", async () => {
         const nextLoc = loc.id ? loc : blankLocation(loc);
         const next = loc.id
           ? bag.current.locations.map((item) => (item.id === loc.id ? nextLoc : item))
           : [...bag.current.locations, nextLoc];
+        const records = linkText
+          ? bag.current.records.map((row) =>
+              !row.locId && row.location === linkText ? { ...row, locId: nextLoc.id, location: locText(nextLoc) } : row,
+            )
+          : bag.current.records;
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
+          if (linkText) await saveRecords({ token }, bag.current.connection.spreadsheetId, records);
+        }
+        await persist({ locations: next, records });
+        setNotice(linkText ? "장소를 목록에 넣고 지난 기록을 연결했습니다." : "장소를 저장했습니다.");
+      });
+    },
+    replaceLocations: async (next) => {
+      await guard("장소 목록을 저장하는 중", async () => {
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
         }
         await persist({ locations: next });
-        setNotice("장소를 저장했습니다.");
+        setNotice("장소 목록을 반영했습니다.");
       });
     },
     savePeople: async (next) => {
@@ -723,7 +740,7 @@ function useSchoolApp(): AppModel {
         setNotice(`${domain} 전체와 공유했습니다. 선생님은 링크로 들어와 시트를 한 번 고릅니다.`);
       });
     },
-    saveOk: async (ids) => {
+    saveOk: async (ids, free = []) => {
       await guard("저장 중…", async () => {
         const current = bag.current;
         const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
@@ -757,6 +774,33 @@ function useSchoolApp(): AppModel {
           };
           return [record];
         });
+        for (const item of free) {
+          added.push({
+            id: nid("r"),
+            at: nowIso(),
+            checker: name,
+            locType: item.type,
+            location: item.text,
+            field: "전체",
+            item: "이상 없음",
+            etc: "",
+            memo: "",
+            status: "양호",
+            due: "",
+            owner: "",
+            ownerEmail: "",
+            beforeId: "",
+            beforeUrl: "",
+            afterId: "",
+            afterUrl: "",
+            doneAt: "",
+            doneNote: "",
+            locId: "",
+            urgent: false,
+            method: "",
+            test: Boolean(current.settings?.testMode),
+          });
+        }
         const next = [...current.records, ...added];
         if (!current.demo && current.connection) {
           const token = await apiToken(false);

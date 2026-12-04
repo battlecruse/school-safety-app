@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { withBase } from "../src/lib/base-path";
-import { hashPin } from "../src/lib/format";
+import { hashPin, normCycle, periodOf, placeCycle } from "../src/lib/format";
+import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveList, explainGoogleError, GoogleApiError, needsDriveConsent, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -442,6 +443,13 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     author: "safety.admin@gmail.com",
   });
   assert.match(built.html, /2026학년도 행복초등학교 시설 안전점검 보고서/);
+  assert.match(built.html, /점검 장소/);
+  assert.match(built.html, /점검한 장소/);
+  assert.match(built.html, /이상 없음/);
+  assert.match(built.html, /이상 발견/);
+  assert.match(built.html, /조치 완료/);
+  assert.match(built.html, /현재 미조치/);
+  assert.match(built.html, /담당자별 점검 현황/);
   assert.match(built.html, /2026년 12월 \(2026-12-01 ~ 2026-12-31\)/);
   assert.match(built.html, /장소별 점검 현황/);
   assert.match(built.html, /이상발견 1/);
@@ -500,4 +508,52 @@ test("드라이브 범위가 없으면 편집 권한 안내 대신 권한 화면
   assert.equal(nextLoginScreen(2, null, true), "choose");
   assert.equal(nextLoginScreen(0, "join", true), "join");
   assert.equal(nextLoginScreen(1, null, true), "ready");
+});
+
+test("place cycle follows each place period", () => {
+  const loc = {
+    id: "L1",
+    type: "교내" as const,
+    building: "본관",
+    floor: "1층",
+    place: "교무실",
+    owner: "",
+    ownerEmail: "",
+    fav: false,
+    active: true,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "",
+    cycle: "월간",
+    note: "",
+  };
+  const friday = new Date(2026, 11, 4);
+  assert.equal(normCycle("매주"), "주간");
+  assert.equal(periodOf("매일", "2026-12-04", 4).due, "2026-12-04");
+  assert.equal(periodOf("주간", "2026-12-04", 4).start, "2026-11-30");
+  assert.equal(periodOf("주간", "2026-12-04", 4).due, "2026-12-04");
+  assert.equal(periodOf("월간", "2026-12-04", 4).due, "2026-12-04");
+  assert.equal(periodOf("분기", "2026-12-04", 4).start, "2026-10-01");
+  assert.equal(periodOf("연간", "2026-12-04", 4).start, "2026-03-01");
+  assert.equal(placeCycle({ ...loc, cycle: "매일" }, [], 4, friday).state, "soon");
+  const checked = placeCycle(
+    { ...loc, cycle: "매일" },
+    [{ id: "r", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: false }],
+    4,
+    friday,
+  );
+  assert.equal(checked.state, "done");
+  const hidden = placeCycle(
+    { ...loc, cycle: "매일" },
+    [{ id: "t", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: true }],
+    4,
+    friday,
+  );
+  assert.equal(hidden.state, "soon");
+  const parsed = parsePlaceRows([["구역/건물", "층", "장소명", "점검주기"], ["본관", "2층", "음악실", "주간"]]);
+  const diff = diffPlaces(parsed.items, [{ ...loc, place: "교무실" }], true, parsed.skipped);
+  assert.equal(diff.add.length, 1);
+  assert.equal(diff.off.length, 1);
 });

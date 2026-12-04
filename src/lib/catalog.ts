@@ -136,7 +136,7 @@ export function sampleLocations(): Location[] {
     deputyStart: "",
     deputyEnd: "",
     fields: row[1] === "교외" ? "교외시설" : "소방·건축·전기",
-    cycle: "월간",
+    cycle: row[0] === "L006" ? "주간" : row[0] === "L007" ? "매일" : row[0] === "L009" ? "분기" : "월간",
     note: "",
   }));
 }

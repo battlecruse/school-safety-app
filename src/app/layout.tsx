@@ -31,6 +31,7 @@ export default function RootLayout({ children }: LayoutProps<"/">) {
   return (
     <html lang="ko" className="h-full">
       <head>
+        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
         <style>{`@font-face{font-family:"Noto Sans KR";src:url("${regular}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${bold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}`}</style>
       </head>
       <body className="min-h-full bg-background text-foreground antialiased">
