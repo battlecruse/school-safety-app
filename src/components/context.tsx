@@ -1,0 +1,98 @@
+"use client";
+
+import { createContext, useContext, type ReactNode } from "react";
+import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, PhotoQuality, Settings, User } from "@/lib/types";
+
+export type Phase = "loading" | "offline" | "welcome" | "choose" | "setup" | "join" | "handover" | "ready";
+export type Tab = "home" | "check" | "report" | "open" | "dash" | "admin";
+export type ReportBoot = "menu" | "photo" | null;
+
+export type FaultDraft = {
+  locId: string;
+  locType: string;
+  location: string;
+  field: string;
+  item: string;
+  etc: string;
+  memo: string;
+  urgent: boolean;
+  due: string;
+  owner: string;
+  ownerEmail: string;
+  method: string;
+  photo?: Blob;
+  stamp: string;
+};
+
+export type InstallPrompt = { prompt: () => Promise<void> };
+
+export type AppModel = {
+  phase: Phase;
+  demo: boolean;
+  busy: string | null;
+  error: string | null;
+  notice: string | null;
+  user: User | null;
+  settings: Settings | null;
+  locations: Location[];
+  menu: MenuItem[];
+  people: Person[];
+  records: Fault[];
+  legal: LegalItem[];
+  connection: Connection | null;
+  found: FoundSchool[];
+  tab: Tab;
+  reportBoot: ReportBoot;
+  checkerName: string;
+  adminMode: boolean;
+  installEvent: InstallPrompt | null;
+  hasInvite: boolean;
+  hasHandover: boolean;
+  clearError: () => void;
+  clearNotice: () => void;
+  login: () => Promise<void>;
+  enterDemo: (kind: "gmail" | "workspace") => Promise<void>;
+  leaveDemo: () => void;
+  logout: () => void;
+  disconnect: () => void;
+  createSchool: (schoolName: string, pin: string) => Promise<void>;
+  openFound: (school: FoundSchool) => Promise<void>;
+  connectJoin: () => Promise<void>;
+  runHandover: (pin: string) => Promise<void>;
+  go: (phase: Phase) => void;
+  setTab: (tab: Tab) => void;
+  setChecker: (name: string) => void;
+  enterAdmin: () => void;
+  leaveAdmin: () => void;
+  unlockPin: (pin: string) => Promise<boolean>;
+  saveSchoolSettings: (patch: Partial<Settings>) => Promise<void>;
+  saveLocation: (loc: Location) => Promise<void>;
+  savePeople: (people: Person[]) => Promise<void>;
+  saveLegal: (legal: LegalItem[]) => Promise<void>;
+  saveReportFile: (blob: Blob, filename: string) => Promise<void>;
+  uploadEvidence: (name: string, file: File, done: string) => Promise<boolean>;
+  shareEmails: (emails: string[]) => Promise<void>;
+  shareDomain: () => Promise<void>;
+  saveOk: (ids: string[]) => Promise<void>;
+  saveFaults: (drafts: FaultDraft[]) => Promise<void>;
+  updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string }) => Promise<void>;
+  trashOld: () => Promise<string>;
+  install: () => Promise<void>;
+  refresh: () => Promise<void>;
+};
+
+const AppContext = createContext<AppModel | null>(null);
+
+export function AppProvider({ value, children }: { value: AppModel; children: ReactNode }) {
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp() {
+  const value = useContext(AppContext);
+  if (!value) throw new Error("앱 화면 밖에 있습니다.");
+  return value;
+}
+
+export function qualityOf(settings: Settings | null): PhotoQuality {
+  return settings?.photoQuality === "선명하게" ? "선명하게" : "기본";
+}

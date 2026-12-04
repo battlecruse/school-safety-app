@@ -1,0 +1,13 @@
+{
+  "sample": "4032x3024 JPEG, EXIF orientation 6, phone-like detail",
+  "beforeBytes": 8313171,
+  "after": {
+    "before": 8313171,
+    "after": 284213,
+    "width": 960,
+    "height": 1280,
+    "quality": 0.7,
+    "type": "image/jpeg"
+  },
+  "reportPdfBytes": 378086
+}

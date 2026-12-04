@@ -1,0 +1,173 @@
+export type PhotoQuality = "기본" | "선명하게";
+export type AccountKind = "gmail" | "workspace";
+export type FaultStatus = "접수" | "수리중" | "완료" | "양호";
+export type YearMode = "school" | "cal";
+export type AuthMode = "phone4" | "pin";
+export type PreviewMode = "셀이미지" | "링크";
+
+export type User = {
+  email: string;
+  name: string;
+  picture?: string;
+};
+
+export type Settings = {
+  schoolName: string;
+  adminEmail: string;
+  pinHash: string;
+  photoFolderId: string;
+  checkDay: number;
+  followDays: number;
+  defaultDueDays: number;
+  notify: boolean;
+  notifyHour: number;
+  weekendNotify: boolean;
+  previewMode: PreviewMode;
+  etcPromote: number;
+  yearMode: YearMode;
+  authMode: AuthMode;
+  testMode: boolean;
+  photoQuality: PhotoQuality;
+  cleanupYears: number;
+  coMail: boolean;
+  manualUrl: string;
+  version: string;
+};
+
+export type Location = {
+  id: string;
+  type: "교내" | "교외";
+  building: string;
+  floor: string;
+  place: string;
+  owner: string;
+  ownerEmail: string;
+  fav: boolean;
+  active: boolean;
+  deputy: string;
+  deputyEmail: string;
+  deputyStart: string;
+  deputyEnd: string;
+  fields: string;
+  cycle: string;
+  note: string;
+};
+
+export type MenuItem = {
+  field: string;
+  no: number;
+  item: string;
+  on: boolean;
+};
+
+export type Person = {
+  name: string;
+  email: string;
+  fields: string;
+  notify: boolean;
+  phone: string;
+  coAdmin: boolean;
+  pinHash: string;
+};
+
+export type Fault = {
+  id: string;
+  at: string;
+  checker: string;
+  locType: string;
+  location: string;
+  field: string;
+  item: string;
+  etc: string;
+  memo: string;
+  status: FaultStatus;
+  due: string;
+  owner: string;
+  ownerEmail: string;
+  beforeId: string;
+  beforeUrl: string;
+  afterId: string;
+  afterUrl: string;
+  doneAt: string;
+  doneNote: string;
+  locId: string;
+  urgent: boolean;
+  method: string;
+  test: boolean;
+};
+
+export type LegalItem = {
+  name: string;
+  months: number;
+  last: string;
+  next: string;
+  owner: string;
+  ownerEmail: string;
+  evidence: string;
+  note: string;
+};
+
+export type Connection = {
+  spreadsheetId: string;
+  rootFolderId: string;
+  photoFolderId: string;
+};
+
+export type FoundSchool = {
+  connection: Connection;
+  schoolName: string;
+  adminEmail: string;
+};
+
+export type SchoolSnapshot = {
+  settings: Settings;
+  locations: Location[];
+  menu: MenuItem[];
+  people: Person[];
+  records: Fault[];
+  legal: LegalItem[];
+};
+
+export const FIELDS = ["소방", "건축", "전기", "가스", "설비", "교외시설"] as const;
+export const METHODS = ["자체 조치", "업체 수리", "예산 필요"] as const;
+export const OK_ITEM = "이상 없음";
+
+export const APP_MARKER = "학교안전점검";
+export const DATA_VERSION = "6.16.3";
+export const DATA_FOLDER_NAME = "학교안전점검_데이터";
+export const PHOTO_FOLDER_NAME = "안전점검사진";
+export const EVIDENCE_FOLDER_NAME = "증빙서류";
+export const REPORT_FOLDER_NAME = "안전점검보고서PDF_그록";
+export const SHEET_FILE_NAME = "학교안전점검";
+
+export const SHEET_SETTINGS = "설정";
+export const SHEET_MENU = "메뉴";
+export const SHEET_LOCATIONS = "위치";
+export const SHEET_PEOPLE = "담당자";
+export const SHEET_RECORDS = "점검기록";
+export const SHEET_MONTH = "월별점검현황";
+export const SHEET_LEGAL = "법정점검일정";
+
+export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "schoolName" | "adminEmail">): Settings {
+  return {
+    pinHash: "",
+    photoFolderId: "",
+    checkDay: 4,
+    followDays: 2,
+    defaultDueDays: 7,
+    notify: true,
+    notifyHour: 8,
+    weekendNotify: false,
+    previewMode: "셀이미지",
+    etcPromote: 2,
+    yearMode: "school",
+    authMode: "phone4",
+    testMode: false,
+    photoQuality: "기본",
+    cleanupYears: 0,
+    coMail: false,
+    manualUrl: "",
+    version: DATA_VERSION,
+    ...partial,
+  };
+}

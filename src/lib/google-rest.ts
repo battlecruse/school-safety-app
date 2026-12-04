@@ -1,0 +1,220 @@
+export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
+
+export type DriveFile = {
+  id: string;
+  name?: string;
+  mimeType?: string;
+  parents?: string[];
+  appProperties?: Record<string, string>;
+};
+
+export type DriveFileBody = {
+  name: string;
+  mimeType: string;
+  parents?: string[];
+  appProperties?: Record<string, string>;
+};
+
+const DRIVE = "https://www.googleapis.com/drive/v3";
+const UPLOAD = "https://www.googleapis.com/upload/drive/v3/files";
+const SHEETS = "https://sheets.googleapis.com/v4/spreadsheets";
+
+export class GoogleApiError extends Error {
+  status: number;
+  constructor(status: number, message: string) {
+    super(message);
+    this.status = status;
+  }
+}
+
+export function explainGoogleError(error: unknown) {
+  if (error instanceof GoogleApiError) {
+    if (error.status === 401) return "로그인이 만료되었습니다. 다시 로그인해 주세요.";
+    if (error.status === 403) {
+      return "이 계정으로는 파일을 열거나 수정할 수 없습니다. 관리자가 이메일을 편집자로 공유했는지, 학교 관리자가 이 앱을 허용했는지 확인해 주세요.";
+    }
+    if (error.status === 404) return "파일을 찾지 못했습니다. 초대된 파일을 한 번 선택해 주세요.";
+    return error.message || "구글 드라이브에 연결하지 못했습니다.";
+  }
+  const raw = error instanceof Error ? error.message : "알 수 없는 오류";
+  if (/popup_closed|access_denied|취소/i.test(raw)) return "로그인이 취소되었습니다.";
+  return raw;
+}
+
+async function parseJson<T>(res: Response): Promise<T> {
+  const text = await res.text();
+  const data = text ? (JSON.parse(text) as { error?: { message?: string } }) : {};
+  if (!res.ok) {
+    throw new GoogleApiError(res.status, data.error?.message || res.statusText || "요청 실패");
+  }
+  return data as T;
+}
+
+async function request<T>(fetchImpl: Fetcher, token: string, url: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers);
+  headers.set("Authorization", `Bearer ${token}`);
+  if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+    headers.set("Content-Type", "application/json");
+  }
+  const res = await fetchImpl(url, { ...init, headers });
+  return parseJson<T>(res);
+}
+
+export function driveCreate(fetchImpl: Fetcher, token: string, body: DriveFileBody) {
+  return request<DriveFile>(fetchImpl, token, `${DRIVE}/files?fields=id,name,parents,mimeType`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export function driveGet(fetchImpl: Fetcher, token: string, fileId: string) {
+  return request<DriveFile>(
+    fetchImpl,
+    token,
+    `${DRIVE}/files/${encodeURIComponent(fileId)}?fields=id,name,parents,mimeType,appProperties`,
+  );
+}
+
+export function driveList(fetchImpl: Fetcher, token: string, q: string) {
+  const url = new URL(`${DRIVE}/files`);
+  url.searchParams.set("q", q);
+  url.searchParams.set("fields", "files(id,name,parents,mimeType,appProperties)");
+  url.searchParams.set("pageSize", "20");
+  url.searchParams.set("spaces", "drive");
+  return request<{ files?: DriveFile[] }>(fetchImpl, token, url.toString());
+}
+
+export function driveTrash(fetchImpl: Fetcher, token: string, fileId: string) {
+  return request<DriveFile>(fetchImpl, token, `${DRIVE}/files/${encodeURIComponent(fileId)}`, {
+    method: "PATCH",
+    body: JSON.stringify({ trashed: true }),
+  });
+}
+
+export function driveCopy(
+  fetchImpl: Fetcher,
+  token: string,
+  fileId: string,
+  body: { name: string; parents: string[] },
+) {
+  return request<DriveFile>(
+    fetchImpl,
+    token,
+    `${DRIVE}/files/${encodeURIComponent(fileId)}/copy?fields=id,name`,
+    { method: "POST", body: JSON.stringify(body) },
+  );
+}
+
+export function drivePermission(
+  fetchImpl: Fetcher,
+  token: string,
+  fileId: string,
+  body: Record<string, unknown>,
+  notify: boolean,
+) {
+  const url = `${DRIVE}/files/${encodeURIComponent(fileId)}/permissions?sendNotificationEmail=${notify ? "true" : "false"}`;
+  return request<{ id?: string }>(fetchImpl, token, url, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function driveDownload(fetchImpl: Fetcher, token: string, fileId: string) {
+  const res = await fetchImpl(`${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) {
+    const text = await res.text();
+    throw new GoogleApiError(res.status, text || res.statusText);
+  }
+  return res.blob();
+}
+
+export async function driveUpload(
+  fetchImpl: Fetcher,
+  token: string,
+  meta: { name: string; parents: string[]; mimeType: string; appProperties?: Record<string, string> },
+  bytes: Blob,
+) {
+  const boundary = `safety_${Math.random().toString(16).slice(2)}`;
+  const head =
+    `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n` +
+    `--${boundary}\r\nContent-Type: ${bytes.type || "image/jpeg"}\r\n\r\n`;
+  const tail = `\r\n--${boundary}--`;
+  const body = new Blob([head, bytes, tail]);
+  const res = await fetchImpl(`${UPLOAD}?uploadType=multipart&fields=id,name`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": `multipart/related; boundary=${boundary}`,
+    },
+    body,
+  });
+  return parseJson<DriveFile>(res);
+}
+
+export function sheetsBatchUpdate(fetchImpl: Fetcher, token: string, spreadsheetId: string, requests: unknown[]) {
+  return request(fetchImpl, token, `${SHEETS}/${encodeURIComponent(spreadsheetId)}:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ requests }),
+  });
+}
+
+export function sheetsValuesBatchUpdate(
+  fetchImpl: Fetcher,
+  token: string,
+  spreadsheetId: string,
+  data: { range: string; values: string[][] }[],
+) {
+  return request(fetchImpl, token, `${SHEETS}/${encodeURIComponent(spreadsheetId)}/values:batchUpdate`, {
+    method: "POST",
+    body: JSON.stringify({ valueInputOption: "RAW", data }),
+  });
+}
+
+export function sheetsValuesGet(fetchImpl: Fetcher, token: string, spreadsheetId: string, ranges: string[]) {
+  const url = new URL(`${SHEETS}/${encodeURIComponent(spreadsheetId)}/values:batchGet`);
+  ranges.forEach((range) => url.searchParams.append("ranges", range));
+  return request<{ valueRanges?: { range?: string; values?: string[][] }[] }>(fetchImpl, token, url.toString());
+}
+
+export function sheetsValuesUpdate(
+  fetchImpl: Fetcher,
+  token: string,
+  spreadsheetId: string,
+  range: string,
+  values: string[][],
+) {
+  const url = `${SHEETS}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}?valueInputOption=RAW`;
+  return request(fetchImpl, token, url, {
+    method: "PUT",
+    body: JSON.stringify({ range, values }),
+  });
+}
+
+export function sheetsValuesAppend(
+  fetchImpl: Fetcher,
+  token: string,
+  spreadsheetId: string,
+  range: string,
+  values: string[][],
+) {
+  const url = `${SHEETS}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS`;
+  return request(fetchImpl, token, url, {
+    method: "POST",
+    body: JSON.stringify({ values }),
+  });
+}
+
+export function sheetsValuesClear(fetchImpl: Fetcher, token: string, spreadsheetId: string, range: string) {
+  const url = `${SHEETS}/${encodeURIComponent(spreadsheetId)}/values/${encodeURIComponent(range)}:clear`;
+  return request(fetchImpl, token, url, { method: "POST", body: JSON.stringify({}) });
+}
+
+export function sheetQuery() {
+  return "mimeType = 'application/vnd.google-apps.spreadsheet' and trashed = false and appProperties has { key='role' and value='sheet' }";
+}
+
+export function photoQuery(parentId: string) {
+  return `name = '안전점검사진' and '${parentId}' in parents and trashed = false and appProperties has { key='role' and value='photos' }`;
+}

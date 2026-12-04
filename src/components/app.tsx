@@ -1,0 +1,879 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { clearToken, CONNECTION_KEY, fetchProfile, getToken, pickDriveFile } from "@/lib/auth";
+import { withBase } from "@/lib/base-path";
+import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso } from "@/lib/format";
+import { nextEvidenceDate } from "@/lib/report";
+import { compressPhoto } from "@/lib/photo";
+import { explainGoogleError, GoogleApiError } from "@/lib/google-rest";
+import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
+import {
+  canAccess,
+  copySchool,
+  createSchoolBundle,
+  ensureOwnPhotoFolder,
+  findSchools,
+  loadSchool,
+  rememberStaff,
+  resolvePhotoFolder,
+  saveLegal,
+  saveLocations,
+  saveReportPdf,
+  savePeople,
+  saveRecords,
+  saveSettings,
+  shareWithDomain,
+  shareWithEmails,
+  trashOldPhotos,
+  uploadEvidenceFile,
+  uploadPhoto,
+} from "@/lib/school-data";
+import { blankLocation } from "@/lib/school-data";
+import type { Connection, Fault, FoundSchool, LegalItem, Location, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
+import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
+import { ChooseView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
+import { Facility } from "./facility";
+
+const CHECKER_KEY = "safety.checker";
+const ADMIN_UNTIL = "safety.adminUntil";
+
+type Bag = {
+  demo: boolean;
+  user: User | null;
+  settings: Settings | null;
+  locations: Location[];
+  people: Person[];
+  records: Fault[];
+  legal: LegalItem[];
+  connection: Connection | null;
+  checkerName: string;
+  link: Partial<Connection> | null;
+  linkKind: "join" | "handover" | null;
+};
+
+function readConnection(): Connection | null {
+  try {
+    const raw = localStorage.getItem(CONNECTION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Connection;
+    if (!parsed.spreadsheetId) return null;
+    return {
+      spreadsheetId: parsed.spreadsheetId,
+      rootFolderId: parsed.rootFolderId || "",
+      photoFolderId: parsed.photoFolderId || "",
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeConnection(connection: Connection | null) {
+  if (!connection || connection.spreadsheetId.startsWith("demo")) localStorage.removeItem(CONNECTION_KEY);
+  else localStorage.setItem(CONNECTION_KEY, JSON.stringify(connection));
+}
+
+function readQuery() {
+  const params = new URLSearchParams(window.location.search);
+  const kind = params.get("handover") ? "handover" : params.get("join") ? "join" : null;
+  const link = kind ? { spreadsheetId: params.get(kind) || undefined, rootFolderId: params.get("root") || undefined } : null;
+  return { params, kind: kind as Bag["linkKind"], link };
+}
+
+function blobToDataUrl(blob: Blob) {
+  return new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(new Error("사진을 읽지 못했습니다."));
+    reader.readAsDataURL(blob);
+  });
+}
+
+function photoName(place: string, index: number) {
+  const safe = place.replace(/[\\/:*?"<>|]/g, "").slice(0, 20) || "점검";
+  return `${safe}-${localDay(new Date().toISOString())}-${index + 1}.jpg`;
+}
+
+async function apiToken(interactive: boolean) {
+  try {
+    return await getToken(interactive);
+  } catch (error) {
+    if (!interactive) return getToken(true);
+    throw error;
+  }
+}
+
+export function App() {
+  const model = useSchoolApp();
+  return (
+    <AppProvider value={model}>
+      <Frame />
+    </AppProvider>
+  );
+}
+
+function Frame() {
+  const model = useApp();
+  if (model.phase === "loading") return <LoadingView />;
+  if (model.phase === "offline") return <OfflineView />;
+  if (model.phase === "welcome") return <WelcomeView />;
+  if (model.phase === "choose") return <PageWrap choose={<ChooseView />} />;
+  if (model.phase === "setup") return <PageWrap choose={<SetupView />} />;
+  if (model.phase === "join") return <PageWrap choose={<JoinView />} />;
+  if (model.phase === "handover") return <PageWrap choose={<HandoverView />} />;
+  return <Facility />;
+}
+
+function PageWrap({ choose }: { choose: ReactNode }) {
+  const model = useApp();
+  return (
+    <div className="min-h-dvh">
+      {model.busy ? <p className="px-5 pt-4 text-sm text-primary">{model.busy}</p> : null}
+      {model.error ? (
+        <p className="mx-5 mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-destructive" role="alert">
+          {model.error}
+        </p>
+      ) : null}
+      {model.notice ? <p className="mx-5 mt-3 rounded-xl bg-accent px-3 py-2 text-sm">{model.notice}</p> : null}
+      {choose}
+    </div>
+  );
+}
+
+function useSchoolApp(): AppModel {
+  const [phase, setPhase] = useState<Phase>("loading");
+  const [demo, setDemo] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+  const [user, setUser] = useState<User | null>(null);
+  const [settings, setSettings] = useState<Settings | null>(null);
+  const [locations, setLocations] = useState<Location[]>([]);
+  const [menu, setMenu] = useState<AppModel["menu"]>([]);
+  const [people, setPeople] = useState<Person[]>([]);
+  const [records, setRecords] = useState<Fault[]>([]);
+  const [legal, setLegal] = useState<LegalItem[]>([]);
+  const [connection, setConnection] = useState<Connection | null>(null);
+  const [found, setFound] = useState<FoundSchool[]>([]);
+  const [tab, setTab] = useState<Tab>("home");
+  const [reportBoot, setReportBoot] = useState<ReportBoot>(null);
+  const [checkerName, setCheckerName] = useState("");
+  const [adminMode, setAdminMode] = useState(false);
+  const [installEvent, setInstallEvent] = useState<InstallPrompt | null>(null);
+  const [linkKind, setLinkKind] = useState<Bag["linkKind"]>(null);
+  const bag = useRef<Bag>({
+    demo: false,
+    user: null,
+    settings: null,
+    locations: [],
+    people: [],
+    records: [],
+    legal: [],
+    connection: null,
+    checkerName: "",
+    link: null,
+    linkKind: null,
+  });
+
+  const apply = useCallback((snapshot: SchoolSnapshot, profile: User, next: Connection, isDemo: boolean) => {
+    const matched = snapshot.people.find((p) => p.email && p.email === profile.email.toLowerCase());
+    const checker = matched?.name || snapshot.people.find((p) => p.name && p.email === snapshot.settings.adminEmail)?.name || "";
+    bag.current = {
+      ...bag.current,
+      user: profile,
+      settings: snapshot.settings,
+      locations: snapshot.locations,
+      people: snapshot.people,
+      records: snapshot.records,
+      legal: snapshot.legal,
+      connection: next,
+      demo: isDemo,
+      checkerName: checker,
+    };
+    setUser(profile);
+    setSettings(snapshot.settings);
+    setLocations(snapshot.locations);
+    setMenu(snapshot.menu);
+    setPeople(snapshot.people);
+    setRecords(snapshot.records);
+    setLegal(snapshot.legal);
+    setConnection(next);
+    setDemo(isDemo);
+    setCheckerName(checker);
+    if (!isDemo) writeConnection(next);
+    else localStorage.removeItem(CONNECTION_KEY);
+    if (checker) localStorage.setItem(CHECKER_KEY, checker);
+  }, []);
+
+  const guard = useCallback(async (label: string, task: () => Promise<void>) => {
+    setBusy(label);
+    setError(null);
+    try {
+      await task();
+      return true;
+    } catch (error) {
+      const message = error instanceof GoogleApiError ? explainGoogleError(error) : error instanceof Error ? error.message : "저장하지 못했습니다.";
+      setError(message);
+      return false;
+    } finally {
+      setBusy(null);
+    }
+  }, []);
+
+  const openSnapshot = useCallback(
+    async (next: Connection, profile: User, interactive: boolean) => {
+      const token = await apiToken(interactive);
+      try {
+        const snapshot = await loadSchool({ token }, next.spreadsheetId);
+        apply(snapshot, profile, next, false);
+      } catch (error) {
+        if (!(error instanceof GoogleApiError) || error.status !== 401) throw error;
+        const again = await apiToken(true);
+        const snapshot = await loadSchool({ token: again }, next.spreadsheetId);
+        apply(snapshot, profile, next, false);
+      }
+    },
+    [apply],
+  );
+
+  useEffect(() => {
+    const onInstall = (event: Event) => {
+      event.preventDefault();
+      const promptEvent = event as Event & { prompt: () => Promise<void> };
+      setInstallEvent({ prompt: () => promptEvent.prompt() });
+    };
+    window.addEventListener("beforeinstallprompt", onInstall);
+    const { params, kind, link: queryLink } = readQuery();
+    // The URL and localStorage exist only in the browser, after the server render.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setLinkKind(kind);
+    bag.current.link = queryLink;
+    bag.current.linkKind = kind;
+    void (async () => {
+      if (!navigator.onLine) {
+        setPhase("offline");
+        return;
+      }
+      if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
+        const hadController = Boolean(navigator.serviceWorker.controller);
+        let reloaded = false;
+        navigator.serviceWorker.addEventListener("controllerchange", () => {
+          if (!hadController || reloaded) return;
+          reloaded = true;
+          window.location.reload();
+        });
+        await navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }).catch(() => undefined);
+      }
+      if (params.get("demo") === "1") {
+        const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
+        apply(built.snapshot, built.user, DEMO_CONNECTION, true);
+        const view = params.get("view");
+        if (view === "setup") setPhase("setup");
+        else if (view === "welcome") setPhase("welcome");
+        else if (view === "month") {
+          setTab("dash");
+          setPhase("ready");
+        } else if (view === "admin") {
+          setTab("admin");
+          setAdminMode(true);
+          setPhase("ready");
+        } else if (view === "inspect" || view === "photo") {
+          setTab("report");
+          setReportBoot(view === "photo" ? "photo" : "menu");
+          setPhase("ready");
+        } else setPhase("ready");
+        return;
+      }
+      const saved = readConnection();
+      if (saved && kind == null) {
+        setPhase("welcome");
+        return;
+      }
+      setPhase("welcome");
+    })();
+    return () => window.removeEventListener("beforeinstallprompt", onInstall);
+  }, [apply]);
+
+  const login = useCallback(async () => {
+    await guard("구글에 로그인하는 중", async () => {
+      const token = await getToken(true);
+      const profile = await fetchProfile(token);
+      bag.current.user = profile;
+      setUser(profile);
+      const saved = readConnection();
+      if (saved && bag.current.linkKind == null) {
+        try {
+          await openSnapshot(saved, profile, true);
+          setPhase("ready");
+          return;
+        } catch {
+          /* 새로 찾습니다 */
+        }
+      }
+      setBusy("드라이브에서 학교 데이터를 찾는 중");
+      const schools = await findSchools({ token: await apiToken(true) });
+      setFound(schools);
+      if (bag.current.linkKind === "handover") setPhase("handover");
+      else if (bag.current.linkKind === "join") setPhase("join");
+      else if (schools.length === 1) {
+        await openSnapshot(schools[0].connection, profile, true);
+        setPhase("ready");
+      } else setPhase("choose");
+    });
+  }, [guard, openSnapshot]);
+
+  const enterDemo = useCallback(
+    async (kind: "gmail" | "workspace") => {
+      const built = await buildDemo(kind);
+      apply(built.snapshot, built.user, DEMO_CONNECTION, true);
+      setPhase("ready");
+      setTab("home");
+      setNotice(null);
+      setError(null);
+    },
+    [apply],
+  );
+
+  const leaveDemo = useCallback(() => {
+    bag.current.demo = false;
+    setDemo(false);
+    setPhase("welcome");
+    setAdminMode(false);
+    setTab("home");
+  }, []);
+
+  const createSchool = useCallback(
+    async (schoolName: string, pin: string) => {
+      if (!isPin(pin)) return;
+      await guard("드라이브에 학교 데이터를 만드는 중", async () => {
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+        if (bag.current.demo) {
+          if (bag.current.settings) {
+            const next = { ...bag.current.settings, schoolName, adminEmail: profile.email, pinHash: await hashPin(pin, "demo") };
+            bag.current.settings = next;
+            setSettings(next);
+          }
+          setPhase("ready");
+          setAdminMode(true);
+          setTab("admin");
+          setNotice("체험 모드라 구글 드라이브에는 저장되지 않습니다.");
+          return;
+        }
+        const token = await apiToken(true);
+        const created = await createSchoolBundle({ token }, { schoolName, admin: profile, pin });
+        await openSnapshot(created, profile, true);
+        setPhase("ready");
+        setAdminMode(true);
+        setTab("home");
+        setNotice("드라이브에 학교안전점검_데이터 폴더와 안전점검사진 폴더를 만들었습니다.");
+      });
+    },
+    [guard, openSnapshot],
+  );
+
+  const openFound = useCallback(
+    async (school: FoundSchool) => {
+      await guard("기록을 불러오는 중", async () => {
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 로그인해 주세요.");
+        await openSnapshot(school.connection, profile, true);
+        setPhase("ready");
+      });
+    },
+    [guard, openSnapshot],
+  );
+
+  const connectJoin = useCallback(async () => {
+    await guard("점검 시트를 연결하는 중", async () => {
+      if (bag.current.demo) {
+        setPhase("ready");
+        setNotice("체험 모드에서는 샘플 학교에 그대로 있습니다.");
+        return;
+      }
+      const profile = bag.current.user;
+      if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+      const token = await apiToken(true);
+      const hint = bag.current.link;
+      let sheetId = hint?.spreadsheetId || "";
+      if (!sheetId || !(await canAccess({ token }, sheetId))) {
+        const picked = await pickDriveFile(token, "sheet");
+        if (hint?.spreadsheetId && picked !== hint.spreadsheetId) {
+          throw new Error("고른 파일이 초대 링크의 점검 시트와 다릅니다.");
+        }
+        sheetId = picked;
+      }
+      const resolved = await resolvePhotoFolder({ token }, sheetId).catch(() => ({ rootFolderId: "", photoFolderId: "" }));
+      const next: Connection = {
+        spreadsheetId: sheetId,
+        photoFolderId: "",
+        rootFolderId: hint?.rootFolderId || resolved.rootFolderId,
+      };
+      await openSnapshot(next, profile, true);
+      const peopleNext = await rememberStaff({ token }, sheetId, {
+        name: profile.name,
+        email: profile.email,
+        fields: "",
+        notify: true,
+        phone: "",
+        coAdmin: false,
+        pinHash: "",
+      });
+      bag.current.people = peopleNext;
+      setPeople(peopleNext);
+      setPhase("ready");
+      setNotice("시트를 연결했습니다. 사진은 선생님 드라이브의 안전점검사진 폴더에 저장됩니다.");
+    });
+  }, [guard, openSnapshot]);
+
+  const runHandover = useCallback(
+    async (pin: string) => {
+      if (!isPin(pin)) return;
+      await guard("내 드라이브로 복사하는 중", async () => {
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+        if (bag.current.demo) {
+          setNotice("체험 모드에서는 드라이브를 바꾸지 않습니다. 실제로는 장소·점검 기록·사진을 새 관리자 드라이브로 복사합니다. 개인 Gmail과 학교 계정이 달라도 같습니다.");
+          setPhase("ready");
+          setTab("admin");
+          setAdminMode(true);
+          return;
+        }
+        const token = await apiToken(true);
+        const hint = bag.current.link;
+        let sheetId = hint?.spreadsheetId || "";
+        if (!sheetId || !(await canAccess({ token }, sheetId))) {
+          const picked = await pickDriveFile(token, "sheet");
+          if (hint?.spreadsheetId && picked !== hint.spreadsheetId) {
+            throw new Error("고른 파일이 넘겨받기 링크의 시트와 다릅니다.");
+          }
+          sheetId = picked;
+        }
+        const result = await copySchool({ token }, sheetId, profile, pin);
+        await openSnapshot(result.connection, profile, true);
+        setPhase("ready");
+        setTab("admin");
+        setAdminMode(true);
+        setNotice(`기록 ${result.records}건을 복사했습니다. 사진 ${result.photosCopied}장을 새 폴더로 옮겼고, ${result.photosLinked}장은 원래 링크로 남겨 두었습니다. 옛 폴더는 지우지 마세요. 선생님 초대는 다시 해 주세요.`);
+      });
+    },
+    [guard, openSnapshot],
+  );
+
+  const persist = useCallback(async (patch: Partial<Bag>) => {
+    Object.assign(bag.current, patch);
+    if (patch.locations) setLocations(patch.locations);
+    if (patch.people) setPeople(patch.people);
+    if (patch.records) setRecords(patch.records);
+    if (patch.legal) setLegal(patch.legal);
+    if (patch.settings) setSettings(patch.settings);
+  }, []);
+
+  const saveSchoolSettings = useCallback(
+    async (patch: Partial<Settings>) => {
+      const saved = await guard("저장하는 중", async () => {
+        const current = bag.current.settings;
+        if (!current) return;
+        const next = { ...current, ...patch };
+        await persist({ settings: next });
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await saveSettings({ token }, bag.current.connection.spreadsheetId, next);
+        }
+        setNotice("저장했습니다.");
+      });
+      if (!saved) throw new Error("저장하지 못했습니다.");
+    },
+    [guard, persist],
+  );
+
+  const salt = () => (bag.current.demo ? "demo" : bag.current.connection?.spreadsheetId || "");
+
+  const model: AppModel = {
+    phase,
+    demo,
+    busy,
+    error,
+    notice,
+    user,
+    settings,
+    locations,
+    menu,
+    people,
+    records,
+    legal,
+    connection,
+    found,
+    tab,
+    reportBoot,
+    checkerName,
+    adminMode,
+    installEvent,
+    hasInvite: linkKind === "join",
+    hasHandover: linkKind === "handover",
+    clearError: () => setError(null),
+    clearNotice: () => setNotice(null),
+    login,
+    enterDemo,
+    leaveDemo,
+    logout: () => {
+      clearToken();
+      bag.current.user = null;
+      setUser(null);
+      setAdminMode(false);
+      setPhase("welcome");
+    },
+    disconnect: () => {
+      if (!window.confirm("이 브라우저에서만 연결을 끊습니다. 드라이브의 기록은 지우지 않습니다.")) return;
+      if (bag.current.demo) {
+        leaveDemo();
+        return;
+      }
+      writeConnection(null);
+      bag.current.connection = null;
+      setConnection(null);
+      setAdminMode(false);
+      setPhase(bag.current.user ? "choose" : "welcome");
+    },
+    createSchool,
+    openFound,
+    connectJoin,
+    runHandover,
+    go: (next) => {
+      setError(null);
+      setPhase(next);
+    },
+    setTab,
+    setChecker: (name) => {
+      bag.current.checkerName = name;
+      setCheckerName(name);
+      localStorage.setItem(CHECKER_KEY, name);
+      localStorage.setItem("safety.checkerUntil", String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+    },
+    enterAdmin: () => {
+      sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
+      setAdminMode(true);
+      setTab("admin");
+    },
+    leaveAdmin: () => {
+      sessionStorage.removeItem(ADMIN_UNTIL);
+      setAdminMode(false);
+      setTab("home");
+    },
+    unlockPin: async (pin) => {
+      if (!isStaffPin(pin)) return false;
+      const person = bag.current.people.find((p) => p.coAdmin && p.name === bag.current.checkerName);
+      if (!person) return false;
+      const ok = person.pinHash ? (await hashPin(pin, salt())) === person.pinHash : pin === "1234";
+      if (!ok) return false;
+      sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
+      setAdminMode(true);
+      setTab("admin");
+      return true;
+    },
+    saveSchoolSettings,
+    saveLocation: async (loc) => {
+      await guard("장소를 저장하는 중", async () => {
+        const nextLoc = loc.id ? loc : blankLocation(loc);
+        const next = loc.id
+          ? bag.current.locations.map((item) => (item.id === loc.id ? nextLoc : item))
+          : [...bag.current.locations, nextLoc];
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
+        }
+        await persist({ locations: next });
+        setNotice("장소를 저장했습니다.");
+      });
+    },
+    savePeople: async (next) => {
+      await guard("담당자를 저장하는 중", async () => {
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await savePeople({ token }, bag.current.connection.spreadsheetId, next);
+        }
+        await persist({ people: next });
+        setNotice("담당자를 저장했습니다.");
+      });
+    },
+    saveLegal: async (next) => {
+      await guard("법정점검을 저장하는 중", async () => {
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
+        }
+        await persist({ legal: next });
+      });
+    },
+    saveReportFile: async (blob, filename) => {
+      await guard("드라이브에 저장하는 중", async () => {
+        if (bag.current.demo) {
+          setNotice("체험 모드에서는 드라이브에 저장하지 않습니다. 이 기기에 받기로 PDF를 받을 수 있습니다.");
+          return;
+        }
+        if (!bag.current.connection?.rootFolderId) throw new Error("데이터 폴더가 없습니다.");
+        const token = await apiToken(false);
+        await saveReportPdf({ token }, bag.current.connection.rootFolderId, blob, filename);
+        setNotice("안전점검보고서PDF_그록 폴더에 보고서를 저장했습니다.");
+      });
+    },
+    uploadEvidence: async (name, file, done) => {
+      return guard("증빙을 올리는 중", async () => {
+        if (file.size > 10 * 1024 * 1024) throw new Error("파일이 너무 큽니다(약 10MB까지).");
+        const pdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
+        const image = file.type.startsWith("image/");
+        if (!pdf && !image) throw new Error("PDF 또는 사진 파일만 올릴 수 있습니다.");
+        const item = bag.current.legal.find((row) => row.name === name);
+        if (!item) throw new Error("일정을 찾을 수 없습니다.");
+        const day = done || localDay(new Date().toISOString());
+        let evidence = item.evidence;
+        if (!bag.current.demo && bag.current.connection?.rootFolderId) {
+          const token = await apiToken(false);
+          let blob: Blob = file;
+          let mime = "application/pdf";
+          if (image) {
+            blob = (await compressPhoto(file, bag.current.settings?.photoQuality === "선명하게" ? "선명하게" : "기본")).blob;
+            mime = "image/jpeg";
+          }
+          const safe = file.name.replace(/\.[^.]+$/, "").replace(/[\\/]/g, "_").slice(0, 60) || "증빙";
+          const uploaded = await uploadEvidenceFile(
+            { token },
+            bag.current.connection.rootFolderId,
+            name,
+            blob,
+            `${day}_${safe}${pdf ? ".pdf" : ".jpg"}`,
+            mime,
+          );
+          evidence = uploaded.folderUrl;
+        } else if (bag.current.demo) {
+          evidence = "체험";
+        }
+        const next = bag.current.legal.map((row) =>
+          row.name === name ? { ...row, last: day, next: item.months > 0 ? nextEvidenceDate(day, item.months) : row.next, evidence } : row,
+        );
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
+        }
+        await persist({ legal: next });
+        const moved = item.months > 0 ? `. 다음 예정일을 ${item.months}개월 뒤로 옮겼습니다.` : ".";
+        setNotice(`${name} 증빙을 올렸습니다${moved}${bag.current.demo ? " 체험 모드라 드라이브에는 올리지 않았습니다." : ""}`);
+      });
+    },
+    shareEmails: async (emails) => {
+      await guard("초대하는 중", async () => {
+        const current = bag.current;
+        if (current.demo) {
+          setNotice("체험 모드에서는 메일을 보내지 않습니다. 링크만 복사해 볼 수 있습니다.");
+          return;
+        }
+        if (!current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
+        const token = await apiToken(false);
+        const errors = await shareWithEmails({ token }, current.connection, emails);
+        if (errors.length) setError(errors.slice(0, 2).join(" "));
+        else setNotice("초대 메일을 보냈습니다. 선생님은 링크를 열고 점검 시트를 한 번만 고르면 됩니다.");
+      });
+    },
+    shareDomain: async () => {
+      await guard("학교 계정과 공유하는 중", async () => {
+        const email = bag.current.settings?.adminEmail || "";
+        const domain = email.split("@")[1] || "";
+        if (!domain || domain === "gmail.com" || domain === "googlemail.com") {
+          throw new Error("개인 Gmail은 학교 전체 공유를 쓸 수 없습니다. 이메일로 초대해 주세요.");
+        }
+        if (bag.current.demo) {
+          setNotice(`체험 모드에서는 ${domain}에 실제로 공유하지 않습니다.`);
+          return;
+        }
+        if (!bag.current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
+        const token = await apiToken(false);
+        await shareWithDomain({ token }, bag.current.connection, domain);
+        setNotice(`${domain} 전체와 공유했습니다. 선생님은 링크로 들어와 시트를 한 번 고릅니다.`);
+      });
+    },
+    saveOk: async (ids) => {
+      await guard("저장 중…", async () => {
+        const current = bag.current;
+        const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const added: Fault[] = ids.flatMap((id) => {
+          const loc = current.locations.find((item) => item.id === id);
+          if (!loc) return [];
+          const record: Fault = {
+            id: nid("r"),
+            at: nowIso(),
+            checker: name,
+            locType: loc.type,
+            location: locText(loc),
+            field: "전체",
+            item: "이상 없음",
+            etc: "",
+            memo: "",
+            status: "양호",
+            due: "",
+            owner: loc.owner,
+            ownerEmail: loc.ownerEmail,
+            beforeId: "",
+            beforeUrl: "",
+            afterId: "",
+            afterUrl: "",
+            doneAt: "",
+            doneNote: "",
+            locId: loc.id,
+            urgent: false,
+            method: "",
+            test: Boolean(current.settings?.testMode),
+          };
+          return [record];
+        });
+        const next = [...current.records, ...added];
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
+          await saveRecords({ token }, current.connection.spreadsheetId, next);
+        }
+        await persist({ records: next });
+        setNotice(added.length === 1 ? `✅ ${added[0].location} 점검 완료!` : `✅ ${added.length}곳을 이상 없음으로 기록했어요`);
+      });
+    },
+    saveFaults: async (drafts: FaultDraft[]) => {
+      await guard("신고를 저장하는 중", async () => {
+        const current = bag.current;
+        const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const added: Fault[] = [];
+        for (let index = 0; index < drafts.length; index += 1) {
+          const draft = drafts[index];
+          let beforeId = "";
+          let beforeUrl = "";
+          if (draft.photo) {
+            setBusy("사진을 올리는 중");
+            if (current.demo) {
+              beforeId = nid("ph");
+              beforeUrl = await blobToDataUrl(draft.photo);
+            } else if (current.connection) {
+              const token = await apiToken(false);
+              const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+              const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
+              const uploaded = await uploadPhoto({ token }, folder, draft.photo, photoName(draft.location, index));
+              beforeId = uploaded.id;
+              beforeUrl = uploaded.url;
+            }
+          }
+          added.push({
+            id: nid("r"),
+            at: nowIso(),
+            checker: name,
+            locType: draft.locType,
+            location: draft.location,
+            field: draft.field,
+            item: draft.item,
+            etc: draft.etc,
+            memo: draft.memo,
+            status: "접수",
+            due: draft.due,
+            owner: draft.owner,
+            ownerEmail: draft.ownerEmail,
+            beforeId,
+            beforeUrl,
+            afterId: "",
+            afterUrl: "",
+            doneAt: "",
+            doneNote: "",
+            locId: draft.locId,
+            urgent: draft.urgent,
+            method: draft.method,
+            test: Boolean(current.settings?.testMode),
+          });
+        }
+        const next = [...current.records, ...added];
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
+          await saveRecords({ token }, current.connection.spreadsheetId, next);
+        }
+        await persist({ records: next });
+        setNotice(added.some((row) => row.urgent) ? "긴급 신고를 저장했습니다. 관리자 화면에 바로 표시됩니다." : "신고를 저장했습니다.");
+      });
+    },
+    updateFault: async (id, patch) => {
+      await guard(patch.status === "완료" ? "조치 완료 저장 중…" : "저장 중…", async () => {
+        const current = bag.current;
+        let afterId = "";
+        let afterUrl = "";
+        if (patch.after) {
+          setBusy("사진을 올리는 중");
+          if (current.demo) {
+            afterId = nid("ph");
+            afterUrl = await blobToDataUrl(patch.after);
+          } else if (current.connection) {
+            const token = await apiToken(false);
+            const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+            const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
+            const row = current.records.find((item) => item.id === id);
+            const uploaded = await uploadPhoto({ token }, folder, patch.after, photoName(row?.location || "조치", 0));
+            afterId = uploaded.id;
+            afterUrl = uploaded.url;
+          }
+        }
+        const next = current.records.map((row) => {
+          if (row.id !== id) return row;
+          return {
+            ...row,
+            status: patch.status,
+            doneNote: patch.note || row.doneNote,
+            doneAt: patch.status === "완료" ? nowIso() : row.doneAt,
+            afterId: afterId || row.afterId,
+            afterUrl: afterUrl || row.afterUrl,
+          };
+        });
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
+          await saveRecords({ token }, current.connection.spreadsheetId, next);
+        }
+        await persist({ records: next });
+        setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
+      });
+    },
+    trashOld: async () => {
+      const years = bag.current.settings?.cleanupYears ?? 0;
+      if (!years) throw new Error("사진 정리가 꺼져 있습니다.");
+      let text = "";
+      const cleaned = await guard("사진을 휴지통으로 옮기는 중", async () => {
+        if (bag.current.demo) {
+          const cutoff = new Date();
+          cutoff.setFullYear(cutoff.getFullYear() - years);
+          let count = 0;
+          const next = bag.current.records.map((record) => {
+            if (new Date(record.at).getTime() >= cutoff.getTime()) return record;
+            if (record.beforeId) count += 1;
+            if (record.afterId) count += 1;
+            return { ...record, beforeId: "", beforeUrl: "", afterId: "", afterUrl: "" };
+          });
+          await persist({ records: next });
+          text = `체험 데이터에서 사진 ${count}장을 정리했습니다.`;
+          return;
+        }
+        if (!bag.current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
+        const token = await apiToken(false);
+        const result = await trashOldPhotos({ token }, bag.current.connection.spreadsheetId, years);
+        const snapshot = await loadSchool({ token }, bag.current.connection.spreadsheetId);
+        await persist({ records: snapshot.records });
+        text = `휴지통으로 ${result.trashed}장을 옮겼습니다.`;
+        if (result.failed) text += ` ${result.failed}장은 올린 선생님 계정에서만 지울 수 있습니다.`;
+      });
+      if (!cleaned) throw new Error("사진을 정리하지 못했습니다.");
+      setNotice(text);
+      return text;
+    },
+    install: async () => {
+      await installEvent?.prompt();
+      setInstallEvent(null);
+    },
+    refresh: async () => {
+      const current = bag.current;
+      if (current.demo || !current.connection || !current.user) return;
+      await guard("기록을 불러오는 중", async () => {
+        await openSnapshot(current.connection as Connection, current.user as User, false);
+      });
+    },
+  };
+
+  return model;
+}
