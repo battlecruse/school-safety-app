@@ -142,11 +142,9 @@ export function App() {
 
 function UpdateBanner({ onUpdate }: { onUpdate: () => void }) {
   return (
-    <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-2xl bg-[#1e2a5e] px-4 py-2 text-sm text-white shadow-lg">
+    <div className="updbar">
       <span>새 버전이 나왔어요</span>
-      <button className="rounded-full bg-white px-3 py-1 text-sm font-semibold text-[#1e2a5e]" onClick={onUpdate}>
-        업데이트
-      </button>
+      <button type="button" onClick={onUpdate}>업데이트</button>
     </div>
   );
 }

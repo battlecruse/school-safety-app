@@ -20,7 +20,7 @@ export function AdminReports() {
   return (
     <div className="space-y-3">
       <section className="rounded-2xl bg-white p-4 shadow-sm">
-        <h2 className="font-semibold">📄 보고서 PDF</h2>
+        <h2 id="pdf-report" className="font-semibold">📄 보고서 PDF</h2>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">‘안전점검보고서PDF_그록’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요.</p>
         <label className="mt-2 block text-sm">
           월

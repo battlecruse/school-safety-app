@@ -6,7 +6,7 @@ import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from
 import { compressPhoto } from "@/lib/photo";
 import { FIELDS, METHODS, type Location, type Person } from "@/lib/types";
 import { qualityOf, useApp, type FaultDraft } from "./context";
-import { Button, Field, Input, TextArea } from "./ui";
+import { Field, TextArea } from "./ui";
 
 type Detail = {
   photo?: Blob;
@@ -108,11 +108,9 @@ export function Report({
         <p className="text-3xl">🎉</p>
         <h2 className="mt-2 text-lg font-semibold">{wizard.doneCount}건 신고 완료!</h2>
         <p className="mt-2 text-sm text-muted-foreground">처리 현황에서 접수 상태를 볼 수 있어요.{wizard.urgentCount ? ` 긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시돼요.` : ""}</p>
-        <div className="mt-4 grid gap-2">
-          <Button onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>같은 장소에서 하나 더</Button>
-          <Button variant="outline" onClick={() => setWizard(emptyWizard())}>다른 장소 신고</Button>
-          <Button variant="secondary" onClick={onHome}>홈으로</Button>
-        </div>
+        <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>같은 장소에서 하나 더</button>
+        <button className="btn ghost" type="button" onClick={() => setWizard(emptyWizard())}>다른 장소 신고</button>
+        <button className="btn soft" type="button" onClick={onHome}>홈으로</button>
       </section>
     );
   }
@@ -121,146 +119,130 @@ export function Report({
     const picked = wizard.loc ? app.locations.find((loc) => loc.id === wizard.loc?.id) : undefined;
     const status = picked ? placeCycle(picked, app.records, app.settings?.checkDay || 4) : null;
     const buildings = [...new Set(shown.filter((loc) => loc.type !== "교외").map((loc) => loc.building || "기타"))];
+    const banned = (id: string) => app.records.some((row) => row.locId === id && row.urgent && !row.test && (row.status === "접수" || row.status === "수리중"));
+    const chip = (loc: Location) => {
+      const st = placeCycle(loc, app.records, app.settings?.checkDay || 4);
+      return (
+        <button key={loc.id} type="button" className={`chip${wizard.loc?.id === loc.id ? " on" : ""}${banned(loc.id) ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
+          {loc.type === "교외" ? "🌳 " : ""}{loc.place || locText(loc)}{st.state === "done" ? <span className="ck"> ✓</span> : null}
+        </button>
+      );
+    };
     return (
       <div>
-        <h2 className="text-lg font-semibold">어디인가요?</h2>
-        <p className="text-xs text-muted-foreground">고장 신고 · 1/3단계</p>
-        <Input className="mt-3" type="search" placeholder="장소 검색 (예: 과학실, 2층)" value={wizard.q} aria-label="장소 검색" onChange={(event) => setWizard({ ...wizard, q: event.target.value })} />
-        {frequent.length && !q ? (
-          <div className="mt-4">
-            <p className="text-sm font-semibold">자주 가는 장소</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {frequent.map((loc) => (
-                <button key={loc.id} className="rounded-full border bg-white px-3 py-1 text-sm" onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
-                  {loc.fav ? "⭐ " : loc.type === "교외" ? "🌳 " : ""}{locText(loc)}
-                </button>
-              ))}
-            </div>
-          </div>
-        ) : null}
-        <div className="mt-4 space-y-3">
-          {buildings.map((building) => {
-            const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || "층 없음"))];
-            return (
-              <section key={building}>
-                <p className="text-sm font-semibold">{building}</p>
-                {floors.map((floor) => (
-                  <div key={floor} className="mt-1">
-                    <p className="text-xs text-muted-foreground">{floor}</p>
-                    <div className="mt-1 flex flex-wrap gap-2">
-                      {shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building && (loc.floor || "층 없음") === floor).map((loc) => (
-                        <button key={loc.id} className={`rounded-full border px-3 py-1 text-sm ${wizard.loc?.id === loc.id ? "border-primary bg-accent" : "bg-white"}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
-                          {loc.place || locText(loc)}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ))}
-              </section>
-            );
-          })}
-          {shown.some((loc) => loc.type === "교외") ? (
-            <section>
-              <p className="text-sm font-semibold">교외</p>
-              <div className="mt-1 flex flex-wrap gap-2">
-                {shown.filter((loc) => loc.type === "교외").map((loc) => (
-                  <button key={loc.id} className={`rounded-full border px-3 py-1 text-sm ${wizard.loc?.id === loc.id ? "border-primary bg-accent" : "bg-white"}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
-                    🌳 {locText(loc)}
-                  </button>
-                ))}
-              </div>
-            </section>
-          ) : null}
-        </div>
-        <div className="mt-4 rounded-2xl bg-white p-3 shadow-sm">
-          <p className="text-sm font-semibold">목록에 없는 장소</p>
-          <div className="mt-2 flex gap-2">
-            <Input value={free} placeholder="예: 본관 뒤 자전거 보관대" aria-label="직접 입력 장소" onChange={(event) => setFree(event.target.value)} />
-            <Button
-              variant="outline"
-              disabled={!free.trim()}
-              onClick={() => {
-                const text = free.trim();
-                pick({ id: "", type: OUTDOOR.test(text) ? "교외" : "교내", text });
-                setFree("");
-              }}
-            >
-              입력
-            </Button>
-          </div>
-        </div>
         {wizard.loc ? (
-          <div className="mt-4 rounded-2xl bg-white p-4 shadow-sm">
-            <p className="text-sm text-muted-foreground">이 장소를 둘러보셨나요?</p>
-            <p className="mt-1 font-semibold">📍 {wizard.loc.text}</p>
-            {picked && status ? (
-              <p className="mt-1 text-xs text-muted-foreground">담당 {picked.owner || "미지정"} · {status.cycle} · {status.period} {status.state === "done" ? (status.lastBad ? "이상 있음" : "점검 완료") : status.state === "over" ? "기한 지남" : "이번 주기 미점검"}</p>
-            ) : (
-              <p className="mt-1 text-xs text-muted-foreground">직접 입력한 장소는 점검 현황 숫자에 들어가지 않아요. 고장 신고는 할 수 있어요.</p>
-            )}
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <Button className="bg-green-600 hover:bg-green-700" disabled={!wizard.loc.id} onClick={() => wizard.loc?.id && void app.saveOk([wizard.loc.id]).then(onHome)}>✅ 이상 없어요</Button>
-              <Button className="bg-[#e5484d] hover:bg-[#e5484d]/90" onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || (wizard.loc?.type === "교외" ? "교외시설" : "소방") })}>⚠️ 고장 있어요</Button>
+          <>
+            <div className="picked">
+              <span className="pin">📍</span>
+              <div className="nm"><b>{wizard.loc.text}</b><small>{picked ? `담당 ${picked.owner || "미지정"} · ${status?.cycle || ""} · ${status?.state === "done" ? (status.lastBad ? "이상 있음" : "점검 완료") : "이번 주기 미점검"}` : "직접 입력한 장소"}</small></div>
+              <button className="mini" type="button" onClick={() => setWizard({ ...wizard, loc: null })}>바꾸기</button>
             </div>
-          </div>
-        ) : null}
+            {picked && banned(picked.id) ? <div className="alert red" style={{ marginTop: 12 }}><span className="em">🚫</span><div>사용 금지 장소예요. 긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</div></div> : null}
+            <div className="card" style={{ marginTop: 12 }}>
+              <p className="note">이 장소를 둘러보셨나요?</p>
+              <button className="btn green" type="button" disabled={!wizard.loc.id || Boolean(app.busy)} onClick={() => wizard.loc?.id && void app.saveOk([wizard.loc.id]).then(onHome)}>✅ 이상 없어요</button>
+              <button className="btn" type="button" style={{ background: "linear-gradient(135deg,#e5484d,#f76b15)" }} onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || (wizard.loc?.type === "교외" ? "교외시설" : "소방") })}>⚠️ 고장 있어요</button>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="srch"><input type="search" placeholder="장소 검색 (예: 과학실, 2층)" value={wizard.q} aria-label="장소 검색" onChange={(event) => setWizard({ ...wizard, q: event.target.value })} /></div>
+            {frequent.length && !q ? (
+              <div className="grp"><div className="grp-t">⭐ 자주 쓰는 장소</div><div className="chips">{frequent.map(chip)}</div></div>
+            ) : null}
+            {buildings.map((building) => {
+              const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || "층 없음"))];
+              return (
+                <div className="grp" key={building}>
+                  <div className="grp-t">🏢 {building}</div>
+                  {floors.map((floor) => (
+                    <div className="floor" key={floor}>
+                      <span>{floor}</span>
+                      <div className="chips">{shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building && (loc.floor || "층 없음") === floor).map(chip)}</div>
+                    </div>
+                  ))}
+                </div>
+              );
+            })}
+            {shown.some((loc) => loc.type === "교외") ? (
+              <div className="grp"><div className="grp-t">🌳 교외</div><div className="chips">{shown.filter((loc) => loc.type === "교외").map(chip)}</div></div>
+            ) : null}
+            <div className="grp">
+              <div className="grp-t">✏️ 목록에 없으면 직접 입력</div>
+              <div className="url">
+                <input value={free} placeholder="예: 본관 뒤 자전거 보관대" aria-label="직접 입력 장소" onChange={(event) => setFree(event.target.value)} />
+                <button className="btn soft" type="button" disabled={!free.trim()} onClick={() => {
+                  const text = free.trim();
+                  pick({ id: "", type: OUTDOOR.test(text) ? "교외" : "교내", text });
+                  setFree("");
+                }}>확인</button>
+              </div>
+            </div>
+          </>
+        )}
       </div>
     );
   }
 
   if (wizard.step === 2) {
     const count = selectedKeys(wizard).length;
+    const fieldCount = (field: string) => selectedKeys(wizard).filter((key) => key.startsWith(`${field}::`)).length;
     return (
       <div>
-        <h2 className="text-lg font-semibold">무엇이 문제인가요?</h2>
-        <p className="text-xs text-muted-foreground">고장 신고 · 2/3단계 · 📍 {wizard.loc?.text}</p>
+        <div className="picked" style={{ padding: "10px 12px" }}>
+          <span className="pin">📍</span>
+          <div className="nm"><b>{wizard.loc?.text}</b></div>
+          <button className="mini" type="button" onClick={() => setWizard({ ...wizard, step: 1, loc: null })}>바꾸기</button>
+        </div>
         {selectedKeys(wizard).length ? (
-          <div className="mt-3 flex flex-wrap gap-2">
+          <div className="tray"><div className="chips scroll">
             {selectedKeys(wizard).map((key) => {
               const [field, item] = key.split("::");
               const label = item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item;
               return (
-                <button key={key} className="rounded-full bg-accent px-3 py-1 text-sm" onClick={() => setWizard(item === "기타" ? { ...wizard, etcBy: { ...wizard.etcBy, [field]: "" } } : { ...wizard, checked: wizard.checked.filter((row) => row !== key) })}>
-                  {label} ✕
+                <button key={key} type="button" className="chip" onClick={() => setWizard(item === "기타" ? { ...wizard, etcBy: { ...wizard.etcBy, [field]: "" } } : { ...wizard, checked: wizard.checked.filter((row) => row !== key) })}>
+                  {label} <i>✕</i>
                 </button>
               );
             })}
-          </div>
+          </div></div>
         ) : null}
-        <div className="mt-3 grid grid-cols-3 gap-2">
+        <div className="tiles">
           {FIELDS.map((field) => (
-            <button key={field} className={`rounded-2xl border bg-white p-3 text-sm ${wizard.field === field ? "border-primary ring-2 ring-primary" : ""}`} data-field={field} onClick={() => setWizard({ ...wizard, field })}>
-              <span className="block text-xl">{FIELD_ICON[field]}</span>
+            <button key={field} type="button" className={`tile${wizard.field === field ? " on" : ""}`} data-field={field} onClick={() => setWizard({ ...wizard, field })}>
+              {fieldCount(field) ? <span className="badge">{fieldCount(field)}</span> : null}
+              {field === "교외시설" ? <span className="rec">추천</span> : null}
+              <span className="e">{FIELD_ICON[field]}</span>
               {field}
             </button>
           ))}
         </div>
         {items.length > 8 ? (
-          <Input className="mt-3" type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(event) => setWizard({ ...wizard, iq: event.target.value })} />
+          <div className="srch" style={{ marginTop: 12 }}><input type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(event) => setWizard({ ...wizard, iq: event.target.value })} /></div>
         ) : null}
-        <div className="mt-3 space-y-2">
+        <div className="items" style={{ marginTop: 12 }}>
           {items.map((item) => {
             const key = `${item.field}::${item.item}`;
             const on = wizard.checked.includes(key);
             return (
-              <button key={key} className={`flex w-full items-center gap-2 rounded-xl border bg-white px-3 py-2 text-left text-sm ${on ? "border-primary bg-accent" : ""}`} onClick={() => setWizard({ ...wizard, checked: on ? wizard.checked.filter((row) => row !== key) : [...wizard.checked, key] })}>
-                <span className="grid size-5 place-items-center rounded border text-xs">{on ? "✓" : ""}</span>
+              <button key={key} type="button" className={`item${on ? " on" : ""}`} onClick={() => setWizard({ ...wizard, checked: on ? wizard.checked.filter((row) => row !== key) : [...wizard.checked, key] })}>
+                <span className="cb">{on ? "✓" : ""}</span>
                 {item.item}
               </button>
             );
           })}
-          <button className={`flex w-full items-center gap-2 rounded-xl border bg-white px-3 py-2 text-left text-sm ${etcText ? "border-primary" : ""}`} onClick={() => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: etcText ? "" : " " } })}>
-            <span className="grid size-5 place-items-center rounded border text-xs">{etcText ? "✓" : ""}</span>
+          <button type="button" className={`item etc${etcText ? " on" : ""}`} onClick={() => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: etcText ? "" : " " } })}>
+            <span className="cb">{etcText ? "✓" : ""}</span>
             ✏️ {wizard.field || "이 분야"} 기타
           </button>
           {wizard.etcBy[wizard.field] ? (
-            <Input placeholder="메뉴에 없는 고장 내용을 적어 주세요" aria-label="기타 고장 내용" value={wizard.etcBy[wizard.field].trim()} onChange={(event) => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: event.target.value || " " } })} />
+            <div className="etcbox"><input className="fld" placeholder="메뉴에 없는 고장 내용을 적어 주세요" aria-label="기타 고장 내용" value={wizard.etcBy[wizard.field].trim()} onChange={(event) => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: event.target.value || " " } })} /></div>
           ) : null}
         </div>
-        <div className="mt-4 flex gap-2">
-          <Button variant="outline" onClick={() => setWizard({ ...wizard, step: 1 })}>← 이전</Button>
-          <Button disabled={!count} onClick={() => setWizard({ ...wizard, step: 3 })}>{count ? `${count}건 선택 · 다음 →` : "문제를 골라 주세요"}</Button>
-        </div>
+        <div className="wbar"><div className="wbar-in">
+          <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, step: 1 })}>← 이전</button>
+          <button className="btn" type="button" disabled={!count} onClick={() => setWizard({ ...wizard, step: 3 })}>{count ? `${count}건 선택 · 다음 →` : "문제를 골라 주세요"}</button>
+        </div></div>
       </div>
     );
   }
@@ -268,8 +250,6 @@ export function Report({
   const keys = selectedKeys(wizard);
   return (
     <div>
-      <h2 className="text-lg font-semibold">사진·긴급 여부</h2>
-      <p className="text-xs text-muted-foreground">고장 신고 · 3/3단계 · 📍 {wizard.loc?.text} · {keys.length}건</p>
       {keys.map((key) => {
         const [field, item] = key.split("::");
         const detail = wizard.details[key] || {
@@ -282,12 +262,11 @@ export function Report({
         };
         const patch = (next: Partial<Detail>) => setWizard({ ...wizard, details: { ...wizard.details, [key]: { ...detail, ...next } } });
         return (
-          <article key={key} className="mt-3 rounded-2xl bg-white p-4 shadow-sm">
-            <h3 className="font-semibold">{FIELD_ICON[field] || "📌"} {item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item}</h3>
-            <p className="text-xs text-muted-foreground">{field}{item === "기타" ? " · 기타" : ""}</p>
-            <label className="mt-3 flex min-h-28 cursor-pointer flex-col items-center justify-center rounded-2xl border border-dashed bg-[#f4f6fb] text-sm">
+          <article key={key} className="card rep">
+            <h5>{FIELD_ICON[field] || "📌"} {item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item}</h5>
+            <div className="sub">{field}{item === "기타" ? " · 기타" : ""}</div>
+            <label className={`cam${detail.thumb ? " has" : ""}`}>
               <input
-                className="sr-only"
                 type="file"
                 accept="image/*"
                 capture="environment"
@@ -302,20 +281,20 @@ export function Report({
                     .finally(() => setCompressing(false));
                 }}
               />
-              {detail.thumb ? <img src={detail.thumb} alt="찍은 사진" className="max-h-40 rounded-xl" /> : <span>📷 사진 찍기<br />또는 앨범에서 고르기</span>}
+              {detail.thumb ? <img src={detail.thumb} alt="찍은 사진" /> : <><span className="big">📷</span> 사진 찍기 · 앨범</>}
             </label>
-            <label className="mt-3 flex items-center justify-between gap-3 text-sm">
-              <span>🚨 긴급 (사고 위험 · 사용 금지)<small className="block text-muted-foreground">{detail.urgent ? "저장하면 관리자 화면에 바로 표시돼요." : "학생이 다칠 수 있으면 켜 주세요"}</small></span>
-              <input type="checkbox" checked={detail.urgent} onChange={(event) => patch({ urgent: event.target.checked, due: event.target.checked ? localDay(new Date().toISOString()) : detail.due })} />
-            </label>
+            <button type="button" className={`switch${detail.urgent ? " on" : ""}`} role="switch" aria-checked={detail.urgent} onClick={() => patch({ urgent: !detail.urgent, due: !detail.urgent ? localDay(new Date().toISOString()) : detail.due })}>
+              <span className="t">🚨 긴급 (사고 위험 · 사용 금지)<small>{detail.urgent ? "저장하면 관리자 화면에 바로 표시돼요." : "학생이 다칠 수 있으면 켜 주세요"}</small></span>
+              <span className="k" />
+            </button>
             <Field label="메모 (선택)">
               <TextArea placeholder="예: 3층 동쪽 계단 옆" value={detail.memo} onChange={(event) => patch({ memo: event.target.value })} />
             </Field>
-            <details className="mt-2 rounded-xl bg-[#f4f6fb] px-3 py-2 text-sm">
+            <details className="more">
               <summary>기한 · 조치방법 · 담당자</summary>
               <div className="mt-2 grid grid-cols-2 gap-2">
                 <Field label="조치기한">
-                  <Input type="date" value={detail.due} onChange={(event) => patch({ due: event.target.value })} />
+                  <input className="fld" type="date" value={detail.due} onChange={(event) => patch({ due: event.target.value })} />
                 </Field>
                 <Field label="조치방법">
                   <select className="h-11 w-full rounded-xl border border-border bg-card px-3" value={detail.method} onChange={(event) => patch({ method: event.target.value })}>
@@ -333,9 +312,11 @@ export function Report({
           </article>
         );
       })}
-      <div className="mt-4 flex gap-2">
-        <Button variant="outline" onClick={() => setWizard({ ...wizard, step: 2 })}>← 이전</Button>
-        <Button
+      <div className="wbar"><div className="wbar-in">
+        <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, step: 2 })}>← 이전</button>
+        <button
+          className="btn hot"
+          type="button"
           disabled={compressing || Boolean(app.busy) || !keys.length}
           onClick={() => {
             const drafts: FaultDraft[] = keys.map((key) => {
@@ -363,8 +344,8 @@ export function Report({
           }}
         >
           🚀 {keys.length}건 신고하기
-        </Button>
-      </div>
+        </button>
+      </div></div>
     </div>
   );
 }
