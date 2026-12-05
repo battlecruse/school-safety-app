@@ -88,7 +88,7 @@ export function Facility() {
                   <small>{head.small}</small>
                   <b>{head.title}</b>
                 </div>
-                <button className="hd-act" type="button" aria-label="새로고침" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻</button>
+                {app.tab === "admin" ? null : <button className="hd-act icon" type="button" aria-label="새로고침" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻</button>}
               </div>
               {app.tab === "report" && !wizard.done ? (
                 <div className="steps">
@@ -232,7 +232,7 @@ export function Facility() {
             >
               <i>{icon}</i>
               {label}
-              {id === "open" && open.length ? <span className="cnt">{open.length}</span> : null}
+              {id === "open" && !app.adminMode && open.length ? <span className="cnt">{open.some((row) => row.due && row.due < localDay(new Date().toISOString())) ? open.filter((row) => row.due && row.due < localDay(new Date().toISOString())).length : open.length}</span> : null}
             </button>
           ))}
         </div>
@@ -850,7 +850,7 @@ function OpsDash() {
   const overN = states.filter((row) => row.st.state === "over").length;
   const soonN = states.filter((row) => row.st.state === "soon").length;
   const todoN = states.filter((row) => row.st.state === "todo").length;
-  const open = app.records.filter((row) => (row.status === "접수" || row.status === "수리중") && !row.test);
+  const open = app.records.filter((row) => (row.status === "접수" || row.status === "수리중") && !row.test && row.locId);
   const newN = open.filter((row) => row.status === "접수").length;
   const repairN = open.filter((row) => row.status === "수리중").length;
   const doneRepairs = app.records.filter((row) => row.status === "완료" && !row.test).length;
@@ -1026,6 +1026,7 @@ function Admin({
       {adm === "dash" ? <OpsDash /> : null}
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
       {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
+      <button className="btn soft" type="button" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻ 새로고침</button>
       <div className="mt-4 space-y-2 text-center text-sm">
         <button className="linkb" type="button" onClick={onManual}>📖 사용설명서</button>
         <LegalLinks />
