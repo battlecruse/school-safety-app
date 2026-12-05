@@ -8,15 +8,18 @@ import {
   fetchProfile,
   getToken,
   hasDriveScopeGrant,
+  refreshTokenSilently,
   listingFailureAction,
   nextLoginScreen,
   pickDriveFile,
 } from "@/lib/auth";
+import { isSchoolOwner } from "@/lib/access";
+import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
-import { explainGoogleError, GoogleApiError, needsDriveConsent } from "@/lib/google-rest";
+import { explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
   canAccess,
@@ -105,6 +108,20 @@ function photoName(place: string, index: number) {
   return `${safe}-${localDay(new Date().toISOString())}-${index + 1}.jpg`;
 }
 
+setApiTokenRefresher(() => refreshTokenSilently());
+
+const STALE_MESSAGE = "다른 사람이 먼저 내용을 바꿨습니다. 최신 내용으로 다시 불러왔으니 확인한 뒤 저장해 주세요.";
+
+function dataStamp(snapshot: Pick<SchoolSnapshot, "settings" | "locations" | "people" | "records" | "legal">) {
+  return JSON.stringify({
+    settings: snapshot.settings,
+    locations: snapshot.locations,
+    people: snapshot.people,
+    records: snapshot.records,
+    legal: snapshot.legal,
+  });
+}
+
 async function apiToken(interactive: boolean) {
   try {
     return await getToken(interactive);
@@ -123,8 +140,20 @@ export function App() {
   );
 }
 
+function UpdateBanner({ onUpdate }: { onUpdate: () => void }) {
+  return (
+    <div className="fixed inset-x-3 bottom-20 z-40 mx-auto flex max-w-5xl items-center justify-between gap-3 rounded-2xl bg-[#1e2a5e] px-4 py-2 text-sm text-white shadow-lg">
+      <span>새 버전이 나왔어요</span>
+      <button className="rounded-full bg-white px-3 py-1 text-sm font-semibold text-[#1e2a5e]" onClick={onUpdate}>
+        업데이트
+      </button>
+    </div>
+  );
+}
+
 function Frame() {
   const model = useApp();
+  const screen = (() => {
   if (model.phase === "loading") return <LoadingView />;
   if (model.phase === "offline") return <OfflineView />;
   if (model.phase === "welcome") return <WelcomeView />;
@@ -134,6 +163,13 @@ function Frame() {
   if (model.phase === "join") return <PageWrap choose={<JoinView />} />;
   if (model.phase === "handover") return <PageWrap choose={<HandoverView />} />;
   return <Facility />;
+  })();
+  return (
+    <>
+      {screen}
+      {model.updateReady ? <UpdateBanner onUpdate={() => void model.applyUpdate()} /> : null}
+    </>
+  );
 }
 
 function PageWrap({ choose }: { choose: ReactNode }) {
@@ -173,6 +209,13 @@ function useSchoolApp(): AppModel {
   const [adminMode, setAdminMode] = useState(false);
   const [installEvent, setInstallEvent] = useState<InstallPrompt | null>(null);
   const [linkKind, setLinkKind] = useState<Bag["linkKind"]>(null);
+  const busyRef = useRef(false);
+  const loadedStamp = useRef("");
+  const adminRef = useRef(false);
+  const waitingWorker = useRef<ServiceWorker | null>(null);
+  const reloadOnControl = useRef(false);
+  const [updateReady, setUpdateReady] = useState(false);
+  adminRef.current = adminMode;
   const bag = useRef<Bag>({
     demo: false,
     user: null,
@@ -215,9 +258,12 @@ function useSchoolApp(): AppModel {
     if (!isDemo) writeConnection(next);
     else localStorage.removeItem(CONNECTION_KEY);
     if (checker) localStorage.setItem(CHECKER_KEY, checker);
+    if (!isDemo) loadedStamp.current = dataStamp(snapshot);
   }, []);
 
   const guard = useCallback(async (label: string, task: () => Promise<void>) => {
+    if (busyRef.current) return false;
+    busyRef.current = true;
     setBusy(label);
     setError(null);
     try {
@@ -234,6 +280,7 @@ function useSchoolApp(): AppModel {
       setError(message);
       return false;
     } finally {
+      busyRef.current = false;
       setBusy(null);
     }
   }, []);
@@ -250,6 +297,31 @@ function useSchoolApp(): AppModel {
         const snapshot = await loadSchool({ token: again }, next.spreadsheetId);
         apply(snapshot, profile, next, false);
       }
+    },
+    [apply],
+  );
+
+  const pullLatest = useCallback(
+    async (token: string) => {
+      const current = bag.current;
+      if (current.demo || !current.connection || !current.user) return;
+      const snapshot = await loadSchool({ token }, current.connection.spreadsheetId);
+      apply(snapshot, current.user, current.connection, false);
+    },
+    [apply],
+  );
+
+  const ensureFresh = useCallback(
+    async (token: string) => {
+      const current = bag.current;
+      if (current.demo || !current.connection || !current.user) return;
+      const snapshot = await loadSchool({ token }, current.connection.spreadsheetId);
+      const stamp = dataStamp(snapshot);
+      if (loadedStamp.current && stamp !== loadedStamp.current) {
+        apply(snapshot, current.user, current.connection, false);
+        throw new Error(STALE_MESSAGE);
+      }
+      loadedStamp.current = stamp;
     },
     [apply],
   );
@@ -273,19 +345,31 @@ function useSchoolApp(): AppModel {
         return;
       }
       if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-        const hadController = Boolean(navigator.serviceWorker.controller);
-        let reloaded = false;
-        navigator.serviceWorker.addEventListener("controllerchange", () => {
-          if (!hadController || reloaded) return;
-          reloaded = true;
-          window.location.reload();
-        });
-        await navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }).catch(() => undefined);
+        const reg = await navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }).catch(() => undefined);
+        if (reg) {
+          const watch = (worker: ServiceWorker | null) => {
+            if (!worker) return;
+            const onState = () => {
+              if (worker.state !== "installed") return;
+              if (navigator.serviceWorker.controller) {
+                waitingWorker.current = worker;
+                setUpdateReady(true);
+              } else worker.postMessage({ type: "SKIP_WAITING" });
+            };
+            if (worker.state === "installed") onState();
+            else worker.addEventListener("statechange", onState);
+          };
+          watch(reg.installing);
+          watch(reg.waiting);
+          reg.addEventListener("updatefound", () => watch(reg.installing));
+        }
       }
       if (params.get("demo") === "1") {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
-        apply(built.snapshot, built.user, DEMO_CONNECTION, true);
-        const view = params.get("view");
+        const staffPreview = params.get("as") === "staff";
+        const demoUser = staffPreview ? { email: "lee@happy.school.kr", name: "이하은" } : built.user;
+        apply(built.snapshot, demoUser, DEMO_CONNECTION, true);
+        const view = staffPreview ? null : params.get("view");
         if (view === "setup") setPhase("setup");
         else if (view === "welcome") setPhase("welcome");
         else if (view === "month") {
@@ -312,6 +396,47 @@ function useSchoolApp(): AppModel {
     })();
     return () => window.removeEventListener("beforeinstallprompt", onInstall);
   }, [apply]);
+
+  useEffect(() => {
+    const onControl = () => {
+      if (reloadOnControl.current) window.location.reload();
+    };
+    if ("serviceWorker" in navigator) navigator.serviceWorker.addEventListener("controllerchange", onControl);
+    let timer = 0;
+    const look = async () => {
+      try {
+        const res = await fetch(`${withBase("/version.json")}?t=${Date.now()}`, { cache: "no-store" });
+        if (res.ok) {
+          const body = (await res.json()) as { version?: string };
+          if (hasRemoteUpdate(APP_VERSION, body.version)) setUpdateReady(true);
+        }
+      } catch {
+        /* 오프라인이면 다음 확인 때 다시 봅니다. */
+      }
+      if (!("serviceWorker" in navigator)) return;
+      const reg = await navigator.serviceWorker.getRegistration(withBase("/")).catch(() => undefined);
+      await reg?.update().catch(() => undefined);
+      if (reg?.waiting && navigator.serviceWorker.controller) {
+        waitingWorker.current = reg.waiting;
+        setUpdateReady(true);
+      }
+    };
+    void look();
+    timer = window.setInterval(() => void look(), 30 * 60 * 1000);
+    const onVis = () => {
+      if (document.visibilityState === "visible") void look();
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onVis);
+      if ("serviceWorker" in navigator) navigator.serviceWorker.removeEventListener("controllerchange", onControl);
+    };
+  }, []);
+
+  const assertAdmin = useCallback(() => {
+    if (!adminRef.current) throw new Error("관리자만 할 수 있어요. 🔐에서 관리자 모드로 들어와 주세요.");
+  }, []);
 
   const login = useCallback(async () => {
     await guard("구글에 로그인하는 중", async () => {
@@ -455,6 +580,9 @@ function useSchoolApp(): AppModel {
       });
       bag.current.people = peopleNext;
       setPeople(peopleNext);
+      adminRef.current = false;
+      setAdminMode(false);
+      setTab("home");
       setPhase("ready");
       setNotice("시트를 연결했습니다. 사진은 선생님 드라이브의 안전점검사진 폴더에 저장됩니다.");
     });
@@ -464,6 +592,9 @@ function useSchoolApp(): AppModel {
     async (pin: string) => {
       if (!isPin(pin)) return;
       await guard("내 드라이브로 복사하는 중", async () => {
+        if (bag.current.linkKind === "join" && !adminRef.current) {
+          throw new Error("초대받은 선생님은 점검과 신고만 할 수 있어요.");
+        }
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
         if (bag.current.demo) {
@@ -518,13 +649,16 @@ function useSchoolApp(): AppModel {
   const saveSchoolSettings = useCallback(
     async (patch: Partial<Settings>) => {
       const saved = await guard("저장하는 중", async () => {
+        assertAdmin();
         const current = bag.current.settings;
         if (!current) return;
         const next = { ...current, ...patch };
         await persist({ settings: next });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
+          await ensureFresh(token);
           await saveSettings({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
         }
         setNotice("저장했습니다.");
         const detail = (fields: Record<string, string | number | boolean | undefined>) =>
@@ -541,7 +675,7 @@ function useSchoolApp(): AppModel {
       });
       if (!saved) throw new Error("저장하지 못했습니다.");
     },
-    [guard, noteAdmin, persist],
+    [assertAdmin, ensureFresh, guard, noteAdmin, persist, pullLatest],
   );
 
   const salt = () => (bag.current.demo ? "demo" : bag.current.connection?.spreadsheetId || "");
@@ -600,7 +734,10 @@ function useSchoolApp(): AppModel {
       setError(null);
       setPhase(next);
     },
-    setTab,
+    setTab: (next) => {
+      if ((next === "dash" || next === "admin") && !adminRef.current) return;
+      setTab(next);
+    },
     setChecker: (name) => {
       bag.current.checkerName = name;
       setCheckerName(name);
@@ -608,13 +745,17 @@ function useSchoolApp(): AppModel {
       localStorage.setItem("safety.checkerUntil", String(Date.now() + 30 * 24 * 60 * 60 * 1000));
     },
     enterAdmin: () => {
+      const email = bag.current.user?.email || "";
+      const adminEmail = bag.current.settings?.adminEmail || "";
+      if (!isSchoolOwner(email, adminEmail)) return;
+      adminRef.current = true;
       sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
       setAdminMode(true);
       setTab("admin");
-      const email = bag.current.user?.email.toLowerCase() || "";
-      void noteAdmin("관리자 모드 시작", "소유자", email ? `소유자 ${email}` : undefined);
+      void noteAdmin("관리자 모드 시작", "소유자", `소유자 ${email.toLowerCase()}`);
     },
     leaveAdmin: () => {
+      adminRef.current = false;
       sessionStorage.removeItem(ADMIN_UNTIL);
       setAdminMode(false);
       setTab("home");
@@ -626,6 +767,7 @@ function useSchoolApp(): AppModel {
       const ok = person.pinHash ? (await hashPin(pin, salt())) === person.pinHash : pin === "1234";
       if (!ok) return false;
       const initial = !person.pinHash;
+      adminRef.current = true;
       sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
       setAdminMode(true);
       setTab("admin");
@@ -635,6 +777,7 @@ function useSchoolApp(): AppModel {
     saveSchoolSettings,
     saveLocation: async (loc, linkText) => {
       await guard("장소를 저장하는 중", async () => {
+        assertAdmin();
         const before = bag.current.locations;
         const nextLoc = loc.id ? loc : blankLocation(loc);
         const next = loc.id
@@ -645,12 +788,17 @@ function useSchoolApp(): AppModel {
               !row.locId && row.location === linkText ? { ...row, locId: nextLoc.id, location: locText(nextLoc) } : row,
             )
           : bag.current.records;
+        const changedRecords = linkText
+          ? records.filter((row) => bag.current.records.some((item) => item.id === row.id && item.locId !== row.locId))
+          : [];
+        await persist({ locations: next, records });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
-          await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
-          if (linkText) await saveRecords({ token }, bag.current.connection.spreadsheetId, records);
+          await ensureFresh(token);
+          await saveLocations({ token }, bag.current.connection.spreadsheetId, [nextLoc]);
+          if (changedRecords.length) await saveRecords({ token }, bag.current.connection.spreadsheetId, changedRecords);
+          await pullLatest(token);
         }
-        await persist({ locations: next, records });
         if (linkText) await noteAdmin("직접입력 장소 추가", JSON.stringify({ name: linkText.slice(0, 60) }));
         else {
           const prev = before.find((item) => item.id === nextLoc.id);
@@ -662,11 +810,14 @@ function useSchoolApp(): AppModel {
     },
     replaceLocations: async (next, audit) => {
       await guard("장소 목록을 저장하는 중", async () => {
+        assertAdmin();
+        await persist({ locations: next });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
+          await ensureFresh(token);
           await saveLocations({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
         }
-        await persist({ locations: next });
         if (audit?.op === "placesApply") await noteAdmin("장소·담당자 엑셀 적용", JSON.stringify({ deactivate: audit.deactivate }));
         if (audit?.op === "replaceOwner") await noteAdmin("기존 관리 기능: replaceOwner", "");
         setNotice("장소 목록을 반영했습니다.");
@@ -674,12 +825,15 @@ function useSchoolApp(): AppModel {
     },
     savePeople: async (next) => {
       await guard("담당자를 저장하는 중", async () => {
+        assertAdmin();
         const before = bag.current.people;
+        await persist({ people: next });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
+          await ensureFresh(token);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
         }
-        await persist({ people: next });
         for (const person of next) {
           const prev = before.find((row) => row.name === person.name);
           if (!prev) continue;
@@ -697,16 +851,20 @@ function useSchoolApp(): AppModel {
     },
     saveLegal: async (next) => {
       await guard("법정점검을 저장하는 중", async () => {
+        assertAdmin();
+        await persist({ legal: next });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
+          await ensureFresh(token);
           await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
         }
-        await persist({ legal: next });
         await noteAdmin("기존 관리 기능: saveLegalRow", "");
       });
     },
     saveReportFile: async (blob, filename) => {
       await guard("드라이브에 저장하는 중", async () => {
+        assertAdmin();
         if (bag.current.demo) {
           setNotice("체험 모드에서는 드라이브에 저장하지 않습니다. 이 기기에 받기로 PDF를 받을 수 있습니다.");
           return;
@@ -719,6 +877,7 @@ function useSchoolApp(): AppModel {
     },
     uploadEvidence: async (name, file, done) => {
       return guard("증빙을 올리는 중", async () => {
+        assertAdmin();
         if (file.size > 10 * 1024 * 1024) throw new Error("파일이 너무 큽니다(약 10MB까지).");
         const pdf = file.type === "application/pdf" || file.name.toLowerCase().endsWith(".pdf");
         const image = file.type.startsWith("image/");
@@ -751,11 +910,13 @@ function useSchoolApp(): AppModel {
         const next = bag.current.legal.map((row) =>
           row.name === name ? { ...row, last: day, next: item.months > 0 ? nextEvidenceDate(day, item.months) : row.next, evidence } : row,
         );
+        await persist({ legal: next });
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
+          await ensureFresh(token);
           await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
         }
-        await persist({ legal: next });
         await noteAdmin("기존 관리 기능: uploadEvidence", "");
         const moved = item.months > 0 ? `. 다음 예정일을 ${item.months}개월 뒤로 옮겼습니다.` : ".";
         setNotice(`${name} 증빙을 올렸습니다${moved}${bag.current.demo ? " 체험 모드라 드라이브에는 올리지 않았습니다." : ""}`);
@@ -763,6 +924,7 @@ function useSchoolApp(): AppModel {
     },
     shareEmails: async (emails) => {
       await guard("초대하는 중", async () => {
+        assertAdmin();
         const current = bag.current;
         if (current.demo) {
           setNotice("체험 모드에서는 메일을 보내지 않습니다. 링크만 복사해 볼 수 있습니다.");
@@ -777,6 +939,7 @@ function useSchoolApp(): AppModel {
     },
     shareDomain: async () => {
       await guard("학교 계정과 공유하는 중", async () => {
+        assertAdmin();
         const email = bag.current.settings?.adminEmail || "";
         const domain = email.split("@")[1] || "";
         if (!domain || domain === "gmail.com" || domain === "googlemail.com") {
@@ -854,11 +1017,12 @@ function useSchoolApp(): AppModel {
           });
         }
         const next = [...current.records, ...added];
-        if (!current.demo && current.connection) {
-          const token = await apiToken(false);
-          await saveRecords({ token }, current.connection.spreadsheetId, next);
-        }
         await persist({ records: next });
+        if (!current.demo && current.connection && added.length) {
+          const token = await apiToken(false);
+          await saveRecords({ token }, current.connection.spreadsheetId, added);
+          await pullLatest(token);
+        }
         setNotice(added.length === 1 ? `✅ ${added[0].location} 점검 완료!` : `✅ ${added.length}곳을 이상 없음으로 기록했어요`);
       });
     },
@@ -912,11 +1076,12 @@ function useSchoolApp(): AppModel {
           });
         }
         const next = [...current.records, ...added];
-        if (!current.demo && current.connection) {
-          const token = await apiToken(false);
-          await saveRecords({ token }, current.connection.spreadsheetId, next);
-        }
         await persist({ records: next });
+        if (!current.demo && current.connection && added.length) {
+          const token = await apiToken(false);
+          await saveRecords({ token }, current.connection.spreadsheetId, added);
+          await pullLatest(token);
+        }
         setNotice(added.some((row) => row.urgent) ? "긴급 신고를 저장했습니다. 관리자 화면에 바로 표시됩니다." : "신고를 저장했습니다.");
       });
     },
@@ -951,11 +1116,14 @@ function useSchoolApp(): AppModel {
             afterUrl: afterUrl || row.afterUrl,
           };
         });
-        if (!current.demo && current.connection) {
-          const token = await apiToken(false);
-          await saveRecords({ token }, current.connection.spreadsheetId, next);
-        }
+        const updated = next.find((row) => row.id === id);
         await persist({ records: next });
+        if (!current.demo && current.connection && updated) {
+          const token = await apiToken(false);
+          if (adminMode) await ensureFresh(token);
+          await saveRecords({ token }, current.connection.spreadsheetId, [updated]);
+          await pullLatest(token);
+        }
         if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));
         setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
       });
@@ -965,6 +1133,7 @@ function useSchoolApp(): AppModel {
       if (!years) throw new Error("사진 정리가 꺼져 있습니다.");
       let text = "";
       const cleaned = await guard("사진을 휴지통으로 옮기는 중", async () => {
+        assertAdmin();
         if (bag.current.demo) {
           const cutoff = new Date();
           cutoff.setFullYear(cutoff.getFullYear() - years);
@@ -981,6 +1150,7 @@ function useSchoolApp(): AppModel {
         }
         if (!bag.current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
         const token = await apiToken(false);
+        await ensureFresh(token);
         const result = await trashOldPhotos({ token }, bag.current.connection.spreadsheetId, years);
         const snapshot = await loadSchool({ token }, bag.current.connection.spreadsheetId);
         await persist({ records: snapshot.records });
@@ -997,10 +1167,23 @@ function useSchoolApp(): AppModel {
     },
     refresh: async () => {
       const current = bag.current;
-      if (current.demo || !current.connection || !current.user) return;
+      if (current.demo) {
+        setNotice("체험 화면을 다시 그렸습니다.");
+        return;
+      }
+      if (!current.connection || !current.user) return;
       await guard("기록을 불러오는 중", async () => {
         await openSnapshot(current.connection as Connection, current.user as User, false);
+        setNotice("최신 기록을 불러왔습니다.");
       });
+    },
+    updateReady,
+    applyUpdate: async () => {
+      reloadOnControl.current = true;
+      const reg = "serviceWorker" in navigator ? await navigator.serviceWorker.getRegistration(withBase("/")).catch(() => undefined) : undefined;
+      const worker = waitingWorker.current || reg?.waiting || null;
+      if (worker) worker.postMessage({ type: "SKIP_WAITING" });
+      window.setTimeout(() => window.location.reload(), worker ? 1200 : 0);
     },
   };
 

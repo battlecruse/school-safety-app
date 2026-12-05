@@ -15,7 +15,6 @@ import {
   sheetsGet,
   sheetsValuesAppend,
   sheetsValuesBatchUpdate,
-  sheetsValuesClear,
   sheetsValuesGet,
   sheetsValuesUpdate,
   type Fetcher,
@@ -424,51 +423,102 @@ export async function findSchools(api: Api): Promise<FoundSchool[]> {
   return found;
 }
 
+async function readGrid(api: Api, spreadsheetId: string, title: string, columns: string) {
+  const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [rangeFor(title, columns)]);
+  return got.valueRanges?.[0]?.values ?? [];
+}
+
+function sameCells(left: string[], right: string[]) {
+  const width = Math.max(left.length, right.length);
+  for (let index = 0; index < width; index += 1) {
+    if ((left[index] || "") !== (right[index] || "")) return false;
+  }
+  return true;
+}
+
+async function ensureHeader(api: Api, spreadsheetId: string, title: string, columns: string, headers: string[]) {
+  const grid = await readGrid(api, spreadsheetId, title, "A1:A1");
+  if (grid[0]?.[0]) return;
+  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(title, `A1:${columns}1`), [headers]);
+}
+
+/** Read the key column immediately before writing, then change only rows whose cells differ. */
+async function putChangedRows(
+  api: Api,
+  spreadsheetId: string,
+  title: string,
+  columns: string,
+  headers: string[],
+  incoming: string[][],
+  keyOf: (row: string[]) => string,
+) {
+  await ensureHeader(api, spreadsheetId, title, columns, headers);
+  const grid = await readGrid(api, spreadsheetId, title, `A:${columns}`);
+  const found = new Map<string, { row: number; cells: string[] }>();
+  grid.forEach((cells, index) => {
+    if (index === 0) return;
+    const key = keyOf(cells);
+    if (key && !found.has(key)) found.set(key, { row: index + 1, cells });
+  });
+  const updates: { range: string; values: string[][] }[] = [];
+  const appends: string[][] = [];
+  for (const cells of incoming) {
+    const key = keyOf(cells);
+    if (!key) continue;
+    const current = found.get(key);
+    if (!current) appends.push(cells);
+    else if (!sameCells(current.cells, cells)) updates.push({ range: rangeFor(title, `A${current.row}:${columns}${current.row}`), values: [cells] });
+  }
+  if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
+  if (appends.length) await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(title, `A1:${columns}1`), appends);
+}
+
 export async function saveSettings(api: Api, spreadsheetId: string, settings: Settings) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_SETTINGS, "A2:C"));
-  const rows = settingsRows(settings);
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_SETTINGS, `A1:C${rows.length}`), rows);
+  const rows = settingsRows(settings).slice(1);
+  await putChangedRows(api, spreadsheetId, SHEET_SETTINGS, "C", ["항목", "값", "설명"], rows, (row) => row[0] || "");
 }
 
 export async function saveLocations(api: Api, spreadsheetId: string, locations: Location[]) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A2:Q"));
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_LOCATIONS, "A1:Q1"), [LOC_HEADERS]);
-  if (locations.length) {
-    await sheetsValuesUpdate(
-      f(api),
-      api.token,
-      spreadsheetId,
-      rangeFor(SHEET_LOCATIONS, `A2:Q${locations.length + 1}`),
-      locations.map(locRow),
-    );
-  }
+  await putChangedRows(api, spreadsheetId, SHEET_LOCATIONS, "Q", LOC_HEADERS, locations.map(locRow), (row) => row[0] || "");
 }
 
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_PEOPLE, "A2:G"));
-  const rows = [PEOPLE_HEADERS, ...people.map(personRow)];
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_PEOPLE, `A1:G${rows.length}`), rows);
+  await putChangedRows(api, spreadsheetId, SHEET_PEOPLE, "G", PEOPLE_HEADERS, people.map(personRow), (row) => (row[1] || row[0] || "").toLowerCase());
 }
 
 export async function saveRecords(api: Api, spreadsheetId: string, records: Fault[]) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_RECORDS, "A2:W"));
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_RECORDS, "A1:W1"), [RECORD_HEADERS]);
-  if (records.length) {
-    await sheetsValuesUpdate(
-      f(api),
-      api.token,
-      spreadsheetId,
-      rangeFor(SHEET_RECORDS, `A2:W${records.length + 1}`),
-      records.map(recordRow),
-    );
+  await ensureHeader(api, spreadsheetId, SHEET_RECORDS, "W", RECORD_HEADERS);
+  const grid = await readGrid(api, spreadsheetId, SHEET_RECORDS, "A:W");
+  const found = new Map<string, { row: number; cells: string[] }>();
+  grid.forEach((cells, index) => {
+    if (index === 0 || !cells[0] || cells[0] === "기록ID") return;
+    found.set(cells[0], { row: index + 1, cells });
+  });
+  const pending = records.filter((record) => {
+    const current = found.get(record.id);
+    return !current || !sameCells(current.cells, recordRow(record));
+  });
+  if (pending.length) {
+    const fresh = await readGrid(api, spreadsheetId, SHEET_RECORDS, "A:A");
+    const rowOf = new Map<string, number>();
+    fresh.forEach((cells, index) => {
+      if (index > 0 && cells[0]) rowOf.set(cells[0], index + 1);
+    });
+    const updates: { range: string; values: string[][] }[] = [];
+    const appends: Fault[] = [];
+    for (const record of pending) {
+      const row = rowOf.get(record.id);
+      if (!row) appends.push(record);
+      else updates.push({ range: rangeFor(SHEET_RECORDS, `A${row}:W${row}`), values: [recordRow(record)] });
+    }
+    if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
+    for (const record of appends) await appendRecord(api, spreadsheetId, record);
   }
-  await writeMonth(api, spreadsheetId, records);
+  await writeMonth(api, spreadsheetId);
 }
 
 export async function saveLegal(api: Api, spreadsheetId: string, legal: LegalItem[]) {
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_LEGAL, "A2:H"));
-  const rows = [LEGAL_HEADERS, ...legal.map(legalRow)];
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_LEGAL, `A1:H${rows.length}`), rows);
+  await putChangedRows(api, spreadsheetId, SHEET_LEGAL, "H", LEGAL_HEADERS, legal.map(legalRow), (row) => row[0] || "");
 }
 
 const AUDIT_HEADERS = ["일시", "변경자", "작업", "내용"];
@@ -511,7 +561,8 @@ export async function appendRecord(api: Api, spreadsheetId: string, record: Faul
   await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_RECORDS, "A1:W1"), [recordRow(record)]);
 }
 
-async function writeMonth(api: Api, spreadsheetId: string, records: Fault[]) {
+async function writeMonth(api: Api, spreadsheetId: string) {
+  const records = parseRecords(await readGrid(api, spreadsheetId, SHEET_RECORDS, "A:W"));
   const byKey = new Map<string, string[]>();
   for (const record of records) {
     if (!record.locId || record.test) continue;
@@ -538,9 +589,7 @@ async function writeMonth(api: Api, spreadsheetId: string, records: Fault[]) {
       prev[8] = String(Number(prev[8] || 0) + bad);
     }
   }
-  const rows = [MONTH_HEADERS, ...byKey.values()];
-  await sheetsValuesClear(f(api), api.token, spreadsheetId, rangeFor(SHEET_MONTH, "A2:I"));
-  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_MONTH, `A1:I${rows.length}`), rows);
+  await putChangedRows(api, spreadsheetId, SHEET_MONTH, "I", MONTH_HEADERS, [...byKey.values()], (row) => `${row[0]}|${row[1]}`);
 }
 
 export async function rememberStaff(api: Api, spreadsheetId: string, person: Person) {
@@ -549,7 +598,7 @@ export async function rememberStaff(api: Api, spreadsheetId: string, person: Per
   const exists = snapshot.people.some((row) => row.email === email);
   const next = exists
     ? snapshot.people.map((row) => (row.email === email ? { ...row, name: person.name || row.name, email } : row))
-    : [...snapshot.people, { ...person, email }];
+    : [...snapshot.people, { ...person, email, coAdmin: false, pinHash: "" }];
   await savePeople(api, spreadsheetId, next);
   return next;
 }
@@ -557,6 +606,7 @@ export async function rememberStaff(api: Api, spreadsheetId: string, person: Per
 export async function createSchoolBundle(
   api: Api,
   input: { schoolName: string; admin: User; pin: string },
+  options?: { seedLists?: boolean },
 ): Promise<Connection> {
   const fetchImpl = f(api);
   const root = await driveCreate(fetchImpl, api.token, {
@@ -607,9 +657,10 @@ export async function createSchoolBundle(
         pinHash: "",
       },
     ];
-    const locations = sampleLocations().map((loc) => ({ ...loc, created: loc.created || seoulDay() }));
+    const seedLists = options?.seedLists !== false;
+    const locations = seedLists ? sampleLocations().map((loc) => ({ ...loc, created: loc.created || seoulDay() })) : [];
     const menu = menuRows();
-    const legal = sampleLegal();
+    const legal = seedLists ? sampleLegal() : [];
     const batches: { range: string; values: string[][] }[] = [
       { range: rangeFor(SHEET_SETTINGS, `A1:C${settingsRows(settings).length}`), values: settingsRows(settings) },
       { range: rangeFor(SHEET_LOCATIONS, `A1:Q${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
@@ -645,7 +696,10 @@ export async function uploadPhoto(api: Api, photoFolderId: string, bytes: Blob, 
   return { id: created.id, url: publicPhotoUrl(created.id) };
 }
 
-/** Staff do not need the admin photo folder. Their app creates 안전점검사진 in their own Drive. */
+/**
+ * drive.file can use a folder this app created for the signed-in user, or a folder they picked.
+ * Sharing the admin photo folder does not give another teacher's token access to it, so staff keep their own folder.
+ */
 export async function ensureOwnPhotoFolder(api: Api, preferred?: string) {
   if (preferred && (await canAccess(api, preferred))) return preferred;
   const listed = await driveList(
@@ -759,7 +813,8 @@ export async function trashOldPhotos(api: Api, spreadsheetId: string, years: num
       }
     }
   }
-  if (trashed > 0) await saveRecords(api, spreadsheetId, next);
+  const changed = next.filter((record, index) => record.beforeId !== snapshot.records[index]?.beforeId || record.afterId !== snapshot.records[index]?.afterId);
+  if (changed.length) await saveRecords(api, spreadsheetId, changed);
   return { trashed, failed };
 }
 
@@ -772,7 +827,7 @@ export type HandoverResult = {
 
 export async function copySchool(api: Api, oldSpreadsheetId: string, admin: User, pin: string): Promise<HandoverResult> {
   const old = await loadSchool(api, oldSpreadsheetId);
-  const connection = await createSchoolBundle(api, { schoolName: old.settings.schoolName, admin, pin });
+  const connection = await createSchoolBundle(api, { schoolName: old.settings.schoolName, admin, pin }, { seedLists: false });
   await saveLocations(api, connection.spreadsheetId, old.locations);
   await savePeople(api, connection.spreadsheetId, [
     {

@@ -119,9 +119,11 @@ export function ChooseView() {
         <Button className="w-full" variant="secondary" onClick={() => app.go("join")}>
           초대받아 참여
         </Button>
-        <Button className="w-full" variant="outline" onClick={() => app.go("handover")}>
-          관리자 넘겨받기
-        </Button>
+        {app.hasInvite ? null : (
+          <Button className="w-full" variant="outline" onClick={() => app.go("handover")}>
+            관리자 넘겨받기
+          </Button>
+        )}
       </div>
     </div>
   );

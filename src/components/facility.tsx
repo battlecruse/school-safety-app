@@ -22,7 +22,7 @@ export function Facility() {
   const [nameOpen, setNameOpen] = useState(false);
   const [locEdit, setLocEdit] = useState<Location | null>(null);
   const [adm, setAdm] = useState<"dash" | "places" | "set">("dash");
-  const [filter, setFilter] = useState<OpenFilter>("all");
+  const [filter, setFilter] = useState<OpenFilter>(app.adminMode ? "all" : "mine");
   const [method, setMethod] = useState("");
   const [compressing, setCompressing] = useState(false);
   const [wizard, setWizard] = useState<Wizard>(() => bootWizard(app.reportBoot, app.locations));
@@ -60,6 +60,7 @@ export function Facility() {
             <h1 className={`truncate font-bold ${settings.schoolName.length > 7 ? "text-base" : "text-lg"}`}>🛡️ {settings.schoolName} 안전점검</h1>
           </div>
           <div className="flex shrink-0 items-center gap-2">
+            <button className="rounded-full bg-white/15 px-2 py-1 text-sm disabled:opacity-50" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>새로고침</button>
             {app.adminMode ? (
               <button className="rounded-full bg-white/15 px-2 py-1 text-sm" onClick={() => setQrOpen(true)}>QR</button>
             ) : null}
@@ -109,7 +110,7 @@ export function Facility() {
             viewAs={viewAs}
             onEndView={() => {
               setViewAs("");
-              app.enterAdmin();
+              setPinOpen(true);
             }}
             onCheck={() => app.setTab("check")}
             onReport={() => {
@@ -165,7 +166,7 @@ export function Facility() {
           <OpenList filter={filter} setFilter={setFilter} method={method} setMethod={setMethod} compressing={compressing} setCompressing={setCompressing} />
         ) : null}
 
-        {app.tab === "dash" ? <Dash /> : null}
+        {app.tab === "dash" && app.adminMode ? <Dash /> : null}
 
         {app.tab === "admin" && !app.adminMode ? (
           <section className="rounded-2xl bg-white p-6 text-center shadow-sm">
@@ -464,7 +465,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
       </div>
       <div className="flex flex-col gap-1">
         {done ? null : (
-          <button className="rounded-lg bg-green-50 px-2 py-1 text-xs font-semibold text-green-800" data-ok={loc.id} onClick={() => onOk(loc.id)}>✅ 이상없음</button>
+          <button className="rounded-lg bg-green-50 px-2 py-1 text-xs font-semibold text-green-800 disabled:opacity-50" data-ok={loc.id} disabled={Boolean(app.busy)} onClick={() => onOk(loc.id)}>✅ 이상없음</button>
         )}
         <button className="rounded-lg bg-red-50 px-2 py-1 text-xs font-semibold text-red-700" onClick={() => onBad(loc.id)}>⚠️ 이상있음</button>
       </div>
@@ -944,6 +945,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
           <input
             type="checkbox"
             checked={coMail}
+            disabled={Boolean(app.busy)}
             onChange={(e) => {
               setCoMail(e.target.checked);
               void app.saveSchoolSettings({ coMail: e.target.checked });
@@ -955,8 +957,8 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
           <div key={p.name} className="flex items-center justify-between gap-2 border-b py-2 text-sm last:border-0">
             <span>{p.name}<small className="block text-muted-foreground">{p.email || "메일 없음"}{p.coAdmin ? (p.pinHash ? " · PIN 있음" : " · 초기 PIN(1234)") : ""}</small></span>
             <span className="flex items-center gap-2">
-              <label className="text-xs"><input type="checkbox" checked={p.coAdmin} onChange={(e) => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, coAdmin: e.target.checked } : row))} /> 공동관리자</label>
-              {p.coAdmin ? <button className="text-xs text-primary" onClick={() => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, pinHash: "" } : row))}>PIN 초기화</button> : null}
+              <label className="text-xs"><input type="checkbox" checked={p.coAdmin} disabled={Boolean(app.busy)} onChange={(e) => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, coAdmin: e.target.checked } : row))} /> 공동관리자</label>
+              {p.coAdmin ? <button className="text-xs text-primary disabled:opacity-50" disabled={Boolean(app.busy)} onClick={() => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, pinHash: "" } : row))}>PIN 초기화</button> : null}
             </span>
           </div>
         ))}
@@ -1156,22 +1158,22 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         </div>
         <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</Button>
         <label className="mt-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={settings.testMode} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
+          <input type="checkbox" checked={settings.testMode} disabled={Boolean(app.busy)} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
           테스트 모드 (새 기록은 통계에서 빠지고 현황의 테스트 기록에만 보여요)
         </label>
       </section>
       <section className="rounded-2xl bg-white p-4 shadow-sm">
         <h2 className="font-semibold">👤 담당자 본인 확인</h2>
         <div className="mt-2 flex gap-2 text-sm">
-          <button className={`rounded-full px-3 py-1 ${settings.authMode !== "pin" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => void app.saveSchoolSettings({ authMode: "phone4" })}>연락처 뒤 4자리</button>
-          <button className={`rounded-full px-3 py-1 ${settings.authMode === "pin" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => void app.saveSchoolSettings({ authMode: "pin" })}>담당자별 PIN</button>
+          <button className={`rounded-full px-3 py-1 disabled:opacity-50 ${settings.authMode !== "pin" ? "bg-primary text-white" : "bg-muted"}`} disabled={Boolean(app.busy)} onClick={() => void app.saveSchoolSettings({ authMode: "phone4" })}>연락처 뒤 4자리</button>
+          <button className={`rounded-full px-3 py-1 disabled:opacity-50 ${settings.authMode === "pin" ? "bg-primary text-white" : "bg-muted"}`} disabled={Boolean(app.busy)} onClick={() => void app.saveSchoolSettings({ authMode: "pin" })}>담당자별 PIN</button>
         </div>
         <p className="mt-2 text-xs text-muted-foreground">연락처 뒤 4자리: 명단의 연락처로 확인해요(번호는 화면에 보이지 않아요). 담당자별 PIN: 관리자가 발급한 번호로만 확인해요. 공동관리자 처음 비밀번호는 1234입니다.</p>
         <div className="mt-3 space-y-2">
           {app.people.filter((person) => person.coAdmin).map((person) => (
             <div key={person.name} className="flex items-center justify-between text-sm">
               <span>{person.name} · {person.pinHash ? "PIN 있음" : "미발급"}</span>
-              <button className="text-primary" onClick={() => {
+              <button className="text-primary disabled:opacity-50" disabled={Boolean(app.busy)} onClick={() => {
                 const pin = String(1000 + Math.floor(Math.random() * 9000));
                 const salt = app.demo ? "demo" : app.connection?.spreadsheetId || "";
                 void hashPin(pin, salt).then((pinHash) => {

@@ -147,6 +147,13 @@ export function clearToken() {
   }
 }
 
+/** Drop the cached token without revoking it, then ask Google for a new one without the consent screen. */
+export function refreshTokenSilently() {
+  accessToken = "";
+  expiry = 0;
+  return getToken(false);
+}
+
 /** Drop any cached token and ask again with the consent screen, so an unchecked Drive box can be granted. */
 export function beginConsent() {
   clearToken();

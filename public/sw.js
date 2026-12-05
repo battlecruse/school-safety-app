@@ -1,15 +1,14 @@
-const CACHE = "safety-pwa-2";
+const CACHE = "safety-pwa-3";
 const ROOT = new URL("./", self.location.href).pathname.replace(/\/$/, "");
 const path = (suffix) => `${ROOT}${suffix}`;
 const PRECACHE = [path("/"), path("/offline.html"), path("/manifest.webmanifest"), path("/icons/icon-192.png"), path("/icons/icon-512.png")];
 
 self.addEventListener("install", (event) => {
-  event.waitUntil(
-    caches
-      .open(CACHE)
-      .then((cache) => cache.addAll(PRECACHE))
-      .then(() => self.skipWaiting()),
-  );
+  event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(PRECACHE)));
+});
+
+self.addEventListener("message", (event) => {
+  if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
@@ -27,8 +26,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (url.origin !== self.location.origin) return;
   if (!url.pathname.startsWith(`${ROOT}/`) && url.pathname !== ROOT) return;
-  if (url.pathname === path("/config.js")) {
-    event.respondWith(fetch(request));
+  if (url.pathname === path("/config.js") || url.pathname === path("/version.json")) {
+    event.respondWith(fetch(request, { cache: "no-store" }));
     return;
   }
   if (request.mode === "navigate") {

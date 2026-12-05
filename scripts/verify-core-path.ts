@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { readFileSync } from "node:fs";
+import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
+import { hasRemoteUpdate } from "../src/lib/app-version";
 import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
-import { driveList, explainGoogleError, GoogleApiError, needsDriveConsent, type Fetcher } from "../src/lib/google-rest";
+import { driveGet, driveList, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
   DRIVE_FILE_SCOPE,
   EMAIL_SCOPE,
@@ -20,7 +23,9 @@ import {
   createSchoolBundle,
   findSchools,
   loadSchool,
+  rememberStaff,
   saveLocations,
+  saveRecords,
   saveReportPdf,
   shareWithEmails,
   uploadEvidenceFile,
@@ -339,7 +344,8 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   };
   await appendRecord(api, connection.spreadsheetId, record);
   const again = await loadSchool(api, connection.spreadsheetId);
-  assert.equal(again.locations[0]?.place, "1층 현관");
+  assert.ok(again.locations.some((loc) => loc.place === "1층 현관"));
+  assert.ok(again.locations.some((loc) => loc.place === "교무실"));
   assert.equal(again.records[0]?.memo, "이상 없음");
   assert.equal(again.records[0]?.beforeId, uploaded.id);
   assert.equal(again.records[0]?.afterId, "missing-photo");
@@ -363,7 +369,8 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   const copied = await loadSchool(api, handover.connection.spreadsheetId);
   assert.equal(copied.settings.adminEmail, "kim@happy.school.kr");
   assert.equal(copied.settings.pinHash, await hashPin("1357", handover.connection.spreadsheetId));
-  assert.equal(copied.locations[0]?.place, "1층 현관");
+  assert.ok(copied.locations.some((loc) => loc.place === "1층 현관"));
+  assert.ok(copied.locations.some((loc) => loc.place === "교무실"));
   assert.equal(copied.records[0]?.memo, "이상 없음");
   assert.ok(copied.records[0]?.beforeId);
   assert.equal(copied.records[0]?.afterUrl, "https://example.test/old.jpg");
@@ -385,6 +392,149 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   assert.equal(evidence.folderUrl, `https://drive.google.com/drive/folders/${evidenceItem?.id}`);
   await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-05_점검.pdf", "application/pdf");
   assert.equal([...files.values()].filter((file) => file.name === "증빙서류" && !file.trashed).length, 1);
+});
+
+function sampleFault(id: string, status: Fault["status"] = "접수"): Fault {
+  return {
+    id,
+    at: "2026-12-04T08:05:00.000Z",
+    checker: "김민지",
+    locType: "교내",
+    location: "교무실",
+    field: "전체",
+    item: "전등",
+    etc: "",
+    memo: id,
+    status,
+    due: "",
+    owner: "김민지",
+    ownerEmail: "safety.admin@gmail.com",
+    beforeId: "",
+    beforeUrl: "",
+    afterId: "",
+    afterUrl: "",
+    doneAt: "",
+    doneNote: "",
+    locId: "L001",
+    urgent: false,
+    method: "",
+    test: false,
+  };
+}
+
+test("이미 있는 점검 기록은 지우지 않고 해당 행만 고친다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "함께초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "2468",
+  });
+  await appendRecord(api, connection.spreadsheetId, sampleFault("keep-me"));
+  await saveRecords(api, connection.spreadsheetId, [sampleFault("new-one")]);
+  const both = await loadSchool(api, connection.spreadsheetId);
+  assert.ok(both.records.some((row) => row.id === "keep-me"));
+  assert.ok(both.records.some((row) => row.id === "new-one"));
+  await saveRecords(api, connection.spreadsheetId, [sampleFault("keep-me", "수리중")]);
+  const updated = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(updated.records.find((row) => row.id === "keep-me")?.status, "수리중");
+  assert.equal(updated.records.find((row) => row.id === "new-one")?.status, "접수");
+});
+
+test("시트가 바쁘거나 로그인이 끊기면 잠깐 기다렸다가 다시 요청한다", async () => {
+  setRetryWait(async () => undefined);
+  const first = retryDelay(0);
+  assert.ok(first >= 100 && first <= 300);
+  let calls = 0;
+  const busy: Fetcher = async () => {
+    calls += 1;
+    if (calls < 3) return json(429, { error: { message: "rate" } });
+    return json(200, { id: "ok", name: "n", parents: [], mimeType: "text/plain" });
+  };
+  assert.equal((await driveGet(busy, "first", "abc")).id, "ok");
+  assert.equal(calls, 3);
+
+  calls = 0;
+  const down: Fetcher = async () => {
+    calls += 1;
+    return json(503, { error: { message: "down" } });
+  };
+  await assert.rejects(() => driveGet(down, "first", "abc"));
+  assert.equal(calls, 5);
+
+  calls = 0;
+  let refreshed = 0;
+  setApiTokenRefresher(async () => {
+    refreshed += 1;
+    return "second";
+  });
+  try {
+    const expired: Fetcher = async (_url, init) => {
+      calls += 1;
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (auth === "Bearer second") return json(200, { id: "fresh", name: "n", parents: [], mimeType: "text/plain" });
+      return json(401, { error: { message: "expired" } });
+    };
+    assert.equal((await driveGet(expired, "first", "abc")).id, "fresh");
+    assert.equal(refreshed, 1);
+    assert.equal(calls, 2);
+
+    calls = 0;
+    refreshed = 0;
+    const stuck: Fetcher = async () => json(401, { error: { message: "expired" } });
+    const counting: Fetcher = async (url, init) => {
+      calls += 1;
+      return stuck(url, init);
+    };
+    await assert.rejects(() => driveGet(counting, "first", "abc"));
+    assert.equal(refreshed, 1);
+    assert.equal(calls, 2);
+  } finally {
+    setApiTokenRefresher(null);
+  }
+});
+
+test("초대받은 선생님은 관리자가 아니고, 새 버전만 업데이트로 알린다", async () => {
+  assert.equal(isSchoolOwner("lee@happy.school.kr", "safety.admin@gmail.com"), false);
+  assert.equal(isSchoolOwner("Safety.Admin@gmail.com", "safety.admin@gmail.com"), true);
+  assert.equal(isSchoolOwner("", ""), false);
+  assert.equal(canOpenAdminTab(false), false);
+  assert.equal(canOpenAdminTab(true), true);
+  assert.equal(hasRemoteUpdate("abc", "abc"), false);
+  assert.equal(hasRemoteUpdate("abc", "def"), true);
+  assert.equal(hasRemoteUpdate("abc", ""), false);
+  const worker = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+  assert.match(worker, /SKIP_WAITING/);
+  assert.doesNotMatch(worker, /then\(\(\) => self\.skipWaiting\(\)\)/);
+  assert.match(worker, /version\.json/);
+
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "참여초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "2468",
+  });
+  const joined = await rememberStaff(api, connection.spreadsheetId, {
+    name: "이하은",
+    email: "lee@happy.school.kr",
+    fields: "",
+    notify: true,
+    phone: "",
+    coAdmin: true,
+    pinHash: "should-not-stick",
+  });
+  const teacher = joined.find((person) => person.email === "lee@happy.school.kr");
+  assert.equal(teacher?.coAdmin, false);
+  assert.equal(teacher?.pinHash, "");
+  const again = await rememberStaff(api, connection.spreadsheetId, {
+    name: "김민지",
+    email: "safety.admin@gmail.com",
+    fields: "",
+    notify: true,
+    phone: "",
+    coAdmin: false,
+    pinHash: "",
+  });
+  assert.equal(again.find((person) => person.email === "safety.admin@gmail.com")?.name, "김민지");
 });
 
 test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () => {

@@ -80,6 +80,8 @@ export type AppModel = {
   trashOld: () => Promise<string>;
   install: () => Promise<void>;
   refresh: () => Promise<void>;
+  updateReady: boolean;
+  applyUpdate: () => Promise<void>;
 };
 
 const AppContext = createContext<AppModel | null>(null);
@@ -92,6 +94,10 @@ export function useApp() {
   const value = useContext(AppContext);
   if (!value) throw new Error("앱 화면 밖에 있습니다.");
   return value;
+}
+
+export function useAppOptional() {
+  return useContext(AppContext);
 }
 
 export function qualityOf(settings: Settings | null): PhotoQuality {

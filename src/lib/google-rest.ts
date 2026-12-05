@@ -83,14 +83,48 @@ async function parseJson<T>(res: Response): Promise<T> {
   return data as T;
 }
 
+let refreshAccessToken: (() => Promise<string>) | null = null;
+let waitForRetry = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+export function setApiTokenRefresher(refresher: (() => Promise<string>) | null) {
+  refreshAccessToken = refresher;
+}
+
+export function setRetryWait(wait: (ms: number) => Promise<void>) {
+  waitForRetry = wait;
+}
+
+export function retryDelay(attempt: number) {
+  const base = Math.min(8000, 200 * 2 ** attempt);
+  return Math.round(base * (0.5 + Math.random()));
+}
+
 async function request<T>(fetchImpl: Fetcher, token: string, url: string, init: RequestInit = {}) {
-  const headers = new Headers(init.headers);
-  headers.set("Authorization", `Bearer ${token}`);
-  if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
-    headers.set("Content-Type", "application/json");
+  let current = token;
+  let refreshed = false;
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${current}`);
+    if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    try {
+      const res = await fetchImpl(url, { ...init, headers });
+      return await parseJson<T>(res);
+    } catch (error) {
+      if (!(error instanceof GoogleApiError)) throw error;
+      if (error.status === 401 && !refreshed && refreshAccessToken) {
+        refreshed = true;
+        current = await refreshAccessToken();
+        attempt -= 1;
+        continue;
+      }
+      const retryable = error.status === 429 || error.status >= 500;
+      if (!retryable || attempt === 4) throw error;
+      await waitForRetry(retryDelay(attempt));
+    }
   }
-  const res = await fetchImpl(url, { ...init, headers });
-  return parseJson<T>(res);
+  throw new GoogleApiError(500, "요청을 끝내지 못했습니다.");
 }
 
 export function driveCreate(fetchImpl: Fetcher, token: string, body: DriveFileBody) {
