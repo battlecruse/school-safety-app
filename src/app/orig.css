@@ -426,6 +426,8 @@
 .updbar button { margin: 0; width: auto; min-height: 36px; padding: 0 14px; border-radius: 999px; background: #fff; color: var(--navy); font-weight: 800; border: none; }
 @media (min-width: 900px) { .updbar { bottom: 96px; width: 560px; } }
 .linkb { border: none; background: none; color: var(--brand); font-weight: 700; font-size: 13px; padding: 0; }
-.yr { font-weight: 800; }
+.nav { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
+button.sumchip { font: inherit; cursor: pointer; }
+.hd-act.icon { width: 40px; padding: 0; justify-content: center; }
 .card.rep h5 { margin: 0; font-size: 16px; }
 .card.rep .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }

@@ -10,7 +10,7 @@
   --primary-foreground: #f4f6ff;
   --secondary: #e8edff;
   --secondary-foreground: #1e2a5e;
-  --muted: #e7eaf3;
+  --surface-muted: #e7eaf3;
   --muted-foreground: #646b82;
   --accent: #eef1ff;
   --destructive: #e5484d;
@@ -28,7 +28,7 @@
   --color-primary-foreground: var(--primary-foreground);
   --color-secondary: var(--secondary);
   --color-secondary-foreground: var(--secondary-foreground);
-  --color-muted: var(--muted);
+  --color-muted: var(--surface-muted);
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-destructive: var(--destructive);
@@ -36,6 +36,10 @@
   --color-ring: var(--ring);
   --radius-lg: var(--radius);
   --font-sans: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
+}
+
+:root {
+  --muted: #646b82;
 }
 
 body {
