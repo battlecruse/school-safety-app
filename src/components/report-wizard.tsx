@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
@@ -33,6 +33,28 @@ export type Wizard = {
 };
 
 const OUTDOOR = /운동장|놀이|담장|울타리|통학로|교문|화단|주차/;
+
+function Confetti() {
+  const bits = useMemo(() => Array.from({ length: 70 }, (_, index) => {
+    const colors = ["#6366f1", "#22c55e", "#f59e0b", "#ef4444", "#06b6d4", "#ec4899"];
+    return {
+      index,
+      left: `${Math.random() * 100}vw`,
+      background: colors[index % colors.length],
+      dx: `${Math.random() * 160 - 80}px`,
+      rot: `${Math.random() * 720 - 360}deg`,
+      duration: `${1.6 + Math.random() * 1.4}s`,
+      delay: `${Math.random() * 0.35}s`,
+    };
+  }), []);
+  return (
+    <div className="confetti" aria-hidden>
+      {bits.map((bit) => (
+        <i key={bit.index} style={{ left: bit.left, background: bit.background, ["--dx" as string]: bit.dx, ["--rot" as string]: bit.rot, animationDuration: bit.duration, animationDelay: bit.delay }} />
+      ))}
+    </div>
+  );
+}
 
 export function emptyWizard(): Wizard {
   return { step: 1, loc: null, field: "", checked: [], etcBy: {}, q: "", iq: "", details: {}, done: false, doneCount: 0, urgentCount: 0 };
@@ -104,13 +126,15 @@ export function Report({
 
   if (wizard.done) {
     return (
-      <section className="rounded-2xl bg-white p-6 text-center shadow-sm">
-        <p className="text-3xl">🎉</p>
-        <h2 className="mt-2 text-lg font-semibold">{wizard.doneCount}건 신고 완료!</h2>
-        <p className="mt-2 text-sm text-muted-foreground">처리 현황에서 접수 상태를 볼 수 있어요.{wizard.urgentCount ? ` 긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시돼요.` : ""}</p>
-        <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>같은 장소에서 하나 더</button>
-        <button className="btn ghost" type="button" onClick={() => setWizard(emptyWizard())}>다른 장소 신고</button>
-        <button className="btn soft" type="button" onClick={onHome}>홈으로</button>
+      <section className="success">
+        <Confetti />
+        <div className="ok">✓</div>
+        <h2>{wizard.doneCount}건 신고 완료!</h2>
+        <p>{wizard.urgentCount ? `긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시되고, 이 장소에 사용 금지가 붙어요.` : "담당 선생님께 전달됐어요. 처리 현황에서 진행 상황을 볼 수 있어요."}</p>
+        <div className="card" style={{ textAlign: "left" }}><b>📍 {wizard.loc?.text}</b></div>
+        <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>➕ 같은 장소에서 하나 더 신고</button>
+        <button className="btn ghost" type="button" onClick={() => setWizard(emptyWizard())}>📍 다른 장소 신고</button>
+        <button className="btn soft" type="button" onClick={onHome}>🏠 홈으로</button>
       </section>
     );
   }

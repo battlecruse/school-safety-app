@@ -521,6 +521,10 @@ export async function saveLegal(api: Api, spreadsheetId: string, legal: LegalIte
   await putChangedRows(api, spreadsheetId, SHEET_LEGAL, "H", LEGAL_HEADERS, legal.map(legalRow), (row) => row[0] || "");
 }
 
+export async function saveMenu(api: Api, spreadsheetId: string, menu: MenuItem[]) {
+  await putChangedRows(api, spreadsheetId, SHEET_MENU, "D", MENU_HEADERS, menu.map(menuRow), (row) => `${row[0]}|${row[2]}`);
+}
+
 const AUDIT_HEADERS = ["일시", "변경자", "작업", "내용"];
 
 function clipText(value: string, max: number) {

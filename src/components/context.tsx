@@ -70,6 +70,7 @@ export type AppModel = {
   replaceLocations: (next: Location[], audit?: { op: "placesApply"; deactivate: boolean } | { op: "replaceOwner" }) => Promise<void>;
   savePeople: (people: Person[]) => Promise<void>;
   saveLegal: (legal: LegalItem[]) => Promise<void>;
+  saveMenu: (menu: MenuItem[]) => Promise<void>;
   saveReportFile: (blob: Blob, filename: string) => Promise<void>;
   uploadEvidence: (name: string, file: File, done: string) => Promise<boolean>;
   shareEmails: (emails: string[]) => Promise<void>;

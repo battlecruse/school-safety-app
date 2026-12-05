@@ -32,6 +32,7 @@ import {
   resolvePhotoFolder,
   appendAdminLog,
   saveLegal,
+  saveMenu,
   saveLocations,
   saveReportPdf,
   savePeople,
@@ -44,7 +45,7 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
-import type { Connection, Fault, FoundSchool, LegalItem, Location, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
+import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Facility } from "./facility";
@@ -60,6 +61,7 @@ type Bag = {
   people: Person[];
   records: Fault[];
   legal: LegalItem[];
+  menu: MenuItem[];
   connection: Connection | null;
   checkerName: string;
   link: Partial<Connection> | null;
@@ -222,6 +224,7 @@ function useSchoolApp(): AppModel {
     people: [],
     records: [],
     legal: [],
+    menu: [],
     connection: null,
     checkerName: "",
     link: null,
@@ -239,6 +242,7 @@ function useSchoolApp(): AppModel {
       people: snapshot.people,
       records: snapshot.records,
       legal: snapshot.legal,
+      menu: snapshot.menu,
       connection: next,
       demo: isDemo,
       checkerName: checker,
@@ -629,6 +633,7 @@ function useSchoolApp(): AppModel {
     if (patch.people) setPeople(patch.people);
     if (patch.records) setRecords(patch.records);
     if (patch.legal) setLegal(patch.legal);
+    if (patch.menu) setMenu(patch.menu);
     if (patch.settings) setSettings(patch.settings);
   }, []);
 
@@ -858,6 +863,20 @@ function useSchoolApp(): AppModel {
           await pullLatest(token);
         }
         await noteAdmin("기존 관리 기능: saveLegalRow", "");
+      });
+    },
+    saveMenu: async (next) => {
+      await guard("점검 메뉴를 저장하는 중", async () => {
+        assertAdmin();
+        const added = next.filter((item) => !bag.current.menu.some((row) => row.field === item.field && row.item === item.item));
+        await persist({ menu: next });
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await ensureFresh(token);
+          await saveMenu({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
+        }
+        await noteAdmin("기타 항목 메뉴 추가", added.map((item) => `${item.field} ${item.item}`).join(", "));
       });
     },
     saveReportFile: async (blob, filename) => {

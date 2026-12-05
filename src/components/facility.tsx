@@ -7,9 +7,10 @@ import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } 
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
-import { LegalLinks, ModeNote, QrImage, manualHref } from "./bits";
+import { LegalLinks, ModeNote, QrImage } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
+import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
 
@@ -27,6 +28,7 @@ export function Facility() {
   const [compressing, setCompressing] = useState(false);
   const [wizard, setWizard] = useState<Wizard>(() => bootWizard(app.reportBoot, app.locations));
   const [recent, setRecent] = useState<string[]>([]);
+  const [manualOpen, setManualOpen] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [viewAs, setViewAs] = useState("");
 
@@ -139,6 +141,7 @@ export function Facility() {
               confirm("내 장소 모두 이상 없음", `내 담당 장소 중 이번 주기에 아직 점검하지 않은 ${ids.length}곳을 모두 "이상 없음"으로 기록할까요?\n(실제로 둘러보신 뒤 눌러 주세요)`, `✅ ${ids.length}곳 완료`, () => void app.saveOk(ids))
             }
             onQr={() => setQrOpen(true)}
+            onManual={() => setManualOpen(true)}
           />
         ) : null}
 
@@ -193,6 +196,7 @@ export function Facility() {
               setViewAs(name);
               app.leaveAdmin();
             }}
+            onManual={() => setManualOpen(true)}
           />
         ) : null}
       </main>
@@ -241,6 +245,7 @@ export function Facility() {
         </div>
       </Modal>
 
+      <ManualSheet open={manualOpen} admin={app.adminMode} onClose={() => setManualOpen(false)} />
       <Modal open={qrOpen} title="선생님 초대 QR" onClose={() => setQrOpen(false)}>
         {app.connection ? (
           <div className="space-y-2 text-sm">
@@ -376,6 +381,7 @@ function Home({
   onBad,
   onAll,
   onQr,
+  onManual,
 }: {
   viewAs: string;
   onEndView: () => void;
@@ -387,6 +393,7 @@ function Home({
   onBad: (id: string) => void;
   onAll: (ids: string[]) => void;
   onQr: () => void;
+  onManual: () => void;
 }) {
   const app = useApp();
   const settings = app.settings!;
@@ -442,7 +449,7 @@ function Home({
           {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 내 장소 {left.length}곳 모두 이상 없음</button> : null}
         </div>
       </div>
-      <div className="manrow"><a className="manb" href={manualHref(settings)}>📖 사용설명서</a></div>
+      <div className="manrow"><button className="manb" type="button" onClick={onManual}>📖 사용설명서</button></div>
     </div>
   );
 }
@@ -637,7 +644,7 @@ function OpenList({
                 <span className="pills">
                   {r.urgent ? <span className="pill urg">긴급</span> : null}
                   <span className={`pill ${r.status === "수리중" ? "rep" : "new"}`}>{statusBadge(r.status, false)}</span>
-                  {days === null ? null : days < 0 || days === 0 ? <span className="pill red">{days < 0 ? `D+${-days}` : "오늘"}</span> : days <= 7 ? <span className="pill bad">D-{days}</span> : <span className="pill gray">D-{days}</span>}
+                  {days === null ? <span className="pill gray">기한 없음</span> : days < 0 || days === 0 ? <span className="pill red">{days < 0 ? `⏰ ${-days}일 지남` : "⏰ 오늘 마감"}</span> : days <= 7 ? <span className="pill bad">D-{days}</span> : <span className="pill gray">D-{days}</span>}
                   {r.method ? <span className="pill m">{r.method}</span> : null}
                 </span>
               </span>
@@ -888,12 +895,14 @@ function Admin({
   onEdit,
   onAdd,
   onViewAs,
+  onManual,
 }: {
   adm: "dash" | "places" | "set";
   setAdm: (v: "dash" | "places" | "set") => void;
   onEdit: (loc: Location) => void;
   onAdd: () => void;
   onViewAs: (name: string) => void;
+  onManual: () => void;
 }) {
   const app = useApp();
   return (
@@ -901,7 +910,7 @@ function Admin({
       <div className="admbar">
         <span>🔓 관리자 모드 · {app.checkerName || app.user?.name}</span>
         <div className="admbtns">
-          <a className="mini" href={manualHref(app.settings)}>📖 사용설명서</a>
+          <button className="mini" type="button" onClick={onManual}>📖 사용설명서</button>
           <button className="mini" type="button" onClick={app.leaveAdmin}>👤 담당자 모드로 돌아가기</button>
         </div>
       </div>
@@ -920,7 +929,7 @@ function Admin({
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
       {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
       <div className="mt-4 space-y-2 text-center text-sm">
-        <a className="text-primary" href={manualHref(app.settings)}>📖 사용설명서</a>
+        <button className="linkb" type="button" onClick={onManual}>📖 사용설명서</button>
         <LegalLinks />
       </div>
     </div>
@@ -1126,6 +1135,36 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
   );
 }
 
+function EtcPromote() {
+  const app = useApp();
+  const exists = new Set(app.menu.map((item) => `${item.field}|${item.item}`));
+  const counts = new Map<string, number>();
+  for (const row of app.records) {
+    const text = row.etc.trim();
+    if (row.item !== "기타(직접 입력)" || !text) continue;
+    const key = `${row.field}|${text}`;
+    if (exists.has(key)) continue;
+    counts.set(key, (counts.get(key) || 0) + 1);
+  }
+  const ready = [...counts.entries()].filter(([, count]) => count >= 2);
+  return (
+    <div className="row">
+      <div className="nm">기타 항목을 메뉴에 올리기<small>같은 기타 내용이 2번 이상 나오면 점검 메뉴에 넣을 수 있어요.</small></div>
+      <button className="mini" type="button" disabled={!ready.length || Boolean(app.busy)} onClick={() => {
+        const max = new Map<string, number>();
+        for (const item of app.menu) max.set(item.field, Math.max(max.get(item.field) || 0, item.no));
+        const added = ready.map(([key]) => {
+          const [field, item] = key.split("|");
+          const no = (max.get(field) || 0) + 1;
+          max.set(field, no);
+          return { field, no, item, on: true };
+        });
+        void app.saveMenu([...app.menu, ...added]);
+      }}>{ready.length ? `${ready.length}개 올리기` : "후보 없음"}</button>
+    </div>
+  );
+}
+
 function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const app = useApp();
   const settings = app.settings!;
@@ -1164,6 +1203,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         </div>
         <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</Button>
         <div className="row"><div className="nm">🔐 관리자 모드<small>헤더의 자물쇠로 전환해요. 앱 소유자와 공동관리자만 들어올 수 있어요.</small></div><span className="pill m">켜짐</span></div>
+        <EtcPromote />
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={settings.testMode} disabled={Boolean(app.busy)} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
           테스트 모드 (새 기록은 통계에서 빠지고 현황의 테스트 기록에만 보여요)
@@ -1191,6 +1231,23 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             </div>
           ))}
           {issued ? <p className="text-sm">발급한 번호는 지금만 보여요. {issued}</p> : null}
+        </div>
+        <p className="mt-3 text-sm font-semibold">담당자 확인 번호</p>
+        <p className="text-xs text-muted-foreground">연락처 뒤 4자리가 기본이고, PIN을 발급하면 그 번호로도 확인할 수 있어요. 번호는 본인에게만 알려 주세요.</p>
+        <div className="mt-2 space-y-2">
+          {app.people.filter((person) => person.name).map((person) => (
+            <div key={`pin-${person.name}`} className="row">
+              <div className="nm">{person.name}<small>{person.phone ? "연락처 등록됨" : "연락처 없음"}</small></div>
+              <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => {
+                const pin = String(1000 + Math.floor(Math.random() * 9000));
+                const salt = app.demo ? "demo" : app.connection?.spreadsheetId || "";
+                void hashPin(pin, salt).then((pinHash) => {
+                  setIssued(`${person.name} PIN ${pin}`);
+                  return app.savePeople(app.people.map((row) => row.name === person.name ? { ...row, pinHash } : row));
+                });
+              }}>{person.pinHash ? "재발급" : "발급"}</button>
+            </div>
+          ))}
         </div>
       </section>
       <section className="card">
