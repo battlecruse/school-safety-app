@@ -20,6 +20,7 @@ import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
 import { explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
+import { readHandoverResume, writeHandoverResume } from "@/lib/photo-copy";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
   canAccess,
@@ -87,25 +88,9 @@ function readConnection(): Connection | null {
   }
 }
 
-const HANDOVER_KEY = "safety.handover.resume";
-
-function readHandoverResume(sourceId: string): Connection | null {
+async function requestOldPhotoFolder(token: string) {
   try {
-    const parsed = JSON.parse(sessionStorage.getItem(HANDOVER_KEY) || "") as { sourceId?: string; connection?: Connection };
-    if (parsed.sourceId !== sourceId || !parsed.connection?.spreadsheetId) return null;
-    return parsed.connection;
-  } catch {
-    return null;
-  }
-}
-
-function writeHandoverResume(sourceId: string, connection: Connection) {
-  sessionStorage.setItem(HANDOVER_KEY, JSON.stringify({ sourceId, connection }));
-}
-
-async function requestOldDataFolder(token: string) {
-  try {
-    const id = await pickDriveFile(token, "folder", "예전 학교안전점검_데이터 폴더를 선택하세요");
+    const id = await pickDriveFile(token, "folder", "예전 안전점검사진 폴더를 선택하세요");
     return [id];
   } catch {
     return [];
@@ -669,15 +654,21 @@ function useSchoolApp(): AppModel {
           }
           sheetId = picked;
         }
-        const saved = readHandoverResume(sheetId);
+        const saved = readHandoverResume(localStorage, sheetId, profile.email);
+        const remember = (connection: Connection, progress: string) =>
+          writeHandoverResume(localStorage, { sourceId: sheetId, email: profile.email, connection, progress });
         const result = await copySchool({ token }, sheetId, profile, pin, {
-          destination: saved || undefined,
-          onDestination: (connection) => writeHandoverResume(sheetId, connection),
-          onProgress: (text) => setBusy(text),
-          requestFolderAccess: () => requestOldDataFolder(token),
+          destination: saved?.connection,
+          onDestination: (connection) => remember(connection, saved?.progress || ""),
+          onProgress: (text) => {
+            setBusy(text);
+            const latest = readHandoverResume(localStorage, sheetId, profile.email);
+            if (latest) remember(latest.connection, text);
+          },
+          requestFolderAccess: () => requestOldPhotoFolder(token),
         });
         await openSnapshot(result.connection, profile, true);
-        writeHandoverResume(sheetId, result.connection);
+        remember(result.connection, "");
         const text = describeCopy(result);
         setCopyReport(text);
         setNotice(text);
@@ -712,7 +703,7 @@ function useSchoolApp(): AppModel {
       const token = await apiToken(true);
       const result = await recopySchoolFiles({ token }, current, {
         onProgress: (text) => setBusy(text),
-        requestFolderAccess: () => requestOldDataFolder(token),
+        requestFolderAccess: () => requestOldPhotoFolder(token),
       });
       const text = describeCopy(result);
       setCopyReport(text);

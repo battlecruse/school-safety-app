@@ -75,8 +75,9 @@ export function applyCopiedFiles(records: Fault[], legal: LegalItem[], map: Copy
     for (const slot of ["before", "after"] as const) {
       const idKey = slot === "before" ? "beforeId" : "afterId";
       const urlKey = slot === "before" ? "beforeUrl" : "afterUrl";
-      const key = next[idKey] || next[urlKey];
-      const copied = key ? map.copied[key] : undefined;
+      const copied = [next[idKey], next[urlKey], driveIdFromUrl(next[urlKey])]
+        .map((key) => (key ? map.copied[key] : undefined))
+        .find((item) => item);
       if (!copied) continue;
       next[idKey] = copied.id;
       next[urlKey] = copied.url;
@@ -196,48 +197,77 @@ async function uploadCopy(api: Api, folderId: string, bytes: Blob, name: string,
   return { id: created.id, url: fileUrl(created.id, name), name };
 }
 
-async function downloadShared(fetchImpl: Fetcher, link: string) {
-  if (!link.startsWith("http")) return null;
-  const res = await fetchImpl(link);
-  if (!res.ok) return null;
-  const type = res.headers.get("content-type") || "";
-  if (type.includes("text/html")) return null;
-  const blob = await res.blob();
-  if (!blob.size) return null;
-  return blob;
-}
-
 async function tryCopy(api: Api, job: Job, folderId: string): Promise<Copied | null> {
   const props = { app: APP_MARKER, role: "file", sourceId: job.key };
   const mime = /\.pdf$/i.test(job.name) ? "application/pdf" : "image/jpeg";
-  if (job.sourceId && !job.sourceId.startsWith("http")) {
+  if (!job.sourceId || job.sourceId.startsWith("http")) return null;
+  try {
+    const copied = await driveCopy(fetchOf(api), api.token, job.sourceId, {
+      name: job.name,
+      parents: [folderId],
+      appProperties: props,
+    });
+    await drivePermission(fetchOf(api), api.token, copied.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
+    return { id: copied.id, url: fileUrl(copied.id, job.name), name: job.name };
+  } catch {
     try {
-      const copied = await driveCopy(fetchOf(api), api.token, job.sourceId, {
-        name: job.name,
-        parents: [folderId],
-        appProperties: props,
-      });
-      await drivePermission(fetchOf(api), api.token, copied.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
-      return { id: copied.id, url: fileUrl(copied.id, job.name), name: job.name };
+      const blob = await driveDownload(fetchOf(api), api.token, job.sourceId);
+      return uploadCopy(api, folderId, blob, job.name, job.key, blob.type || mime);
     } catch {
-      try {
-        const blob = await driveDownload(fetchOf(api), api.token, job.sourceId);
-        return uploadCopy(api, folderId, blob, job.name, job.key, blob.type || mime);
-      } catch {
-        /* 공유 링크로 한 번 더 받습니다. */
-      }
+      return null;
     }
   }
-  const links = [
-    job.url,
-    job.sourceId && !job.sourceId.startsWith("http") ? `https://drive.google.com/uc?export=download&id=${encodeURIComponent(job.sourceId)}` : "",
-  ].filter(Boolean);
-  for (const link of links) {
-    const blob = await downloadShared(fetchOf(api), link).catch(() => null);
-    if (!blob) continue;
-    return uploadCopy(api, folderId, blob, job.name, job.key, blob.type || mime);
+}
+
+export type HandoverResume = {
+  sourceId: string;
+  email: string;
+  connection: Connection;
+  progress: string;
+};
+
+type ResumeStorage = {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+};
+
+export function handoverResumeKey(sourceId: string, email: string) {
+  return `safety.handover.resume:${encodeURIComponent(sourceId)}:${encodeURIComponent(email.trim().toLowerCase())}`;
+}
+
+export function readHandoverResume(storage: ResumeStorage, sourceId: string, email: string): HandoverResume | null {
+  try {
+    const raw = storage.getItem(handoverResumeKey(sourceId, email));
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<HandoverResume>;
+    const who = email.trim().toLowerCase();
+    if (parsed.sourceId !== sourceId || (parsed.email || "").toLowerCase() !== who) return null;
+    if (!parsed.connection?.spreadsheetId) return null;
+    return {
+      sourceId,
+      email: who,
+      connection: {
+        spreadsheetId: parsed.connection.spreadsheetId,
+        rootFolderId: parsed.connection.rootFolderId || "",
+        photoFolderId: parsed.connection.photoFolderId || "",
+      },
+      progress: parsed.progress || "",
+    };
+  } catch {
+    return null;
   }
-  return null;
+}
+
+export function writeHandoverResume(storage: ResumeStorage, resume: HandoverResume) {
+  const email = resume.email.trim().toLowerCase();
+  try {
+    storage.setItem(
+      handoverResumeKey(resume.sourceId, email),
+      JSON.stringify({ ...resume, email, sourceId: resume.sourceId }),
+    );
+  } catch {
+    /* 브라우저가 저장을 막아도 복사는 계속합니다. */
+  }
 }
 
 function photoJobs(records: Fault[], skipIds: Set<string>): Job[] {
@@ -418,7 +448,10 @@ export async function copySchoolFiles(
     const known = map.copied[job.key];
     if (known?.id) {
       const still = await driveGet(fetchOf(api), api.token, known.id).catch(() => null);
-      if (still?.id) return known;
+      if (still?.id) {
+        if (job.evidenceItem) await folderFor(job);
+        return known;
+      }
       delete map.copied[job.key];
     }
     const folderId = await folderFor(job);

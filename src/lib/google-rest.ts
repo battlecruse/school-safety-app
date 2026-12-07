@@ -99,18 +99,12 @@ export function retryDelay(attempt: number) {
   return Math.round(base * (0.5 + Math.random()));
 }
 
-async function request<T>(fetchImpl: Fetcher, token: string, url: string, init: RequestInit = {}) {
+async function withRetry<T>(token: string, run: (current: string) => Promise<T>): Promise<T> {
   let current = token;
   let refreshed = false;
   for (let attempt = 0; attempt < 5; attempt += 1) {
-    const headers = new Headers(init.headers);
-    headers.set("Authorization", `Bearer ${current}`);
-    if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
-      headers.set("Content-Type", "application/json");
-    }
     try {
-      const res = await fetchImpl(url, { ...init, headers });
-      return await parseJson<T>(res);
+      return await run(current);
     } catch (error) {
       if (!(error instanceof GoogleApiError)) throw error;
       if (error.status === 401 && !refreshed && refreshAccessToken) {
@@ -125,6 +119,18 @@ async function request<T>(fetchImpl: Fetcher, token: string, url: string, init: 
     }
   }
   throw new GoogleApiError(500, "요청을 끝내지 못했습니다.");
+}
+
+async function request<T>(fetchImpl: Fetcher, token: string, url: string, init: RequestInit = {}) {
+  return withRetry(token, async (current) => {
+    const headers = new Headers(init.headers);
+    headers.set("Authorization", `Bearer ${current}`);
+    if (init.body && typeof init.body === "string" && !headers.has("Content-Type")) {
+      headers.set("Content-Type", "application/json");
+    }
+    const res = await fetchImpl(url, { ...init, headers });
+    return parseJson<T>(res);
+  });
 }
 
 export function driveCreate(fetchImpl: Fetcher, token: string, body: DriveFileBody) {
@@ -190,16 +196,18 @@ export async function driveListAll(fetchImpl: Fetcher, token: string, q: string)
   return files;
 }
 
-export async function driveUpdateMedia(fetchImpl: Fetcher, token: string, fileId: string, bytes: Blob) {
-  const res = await fetchImpl(`${UPLOAD}/${encodeURIComponent(fileId)}?uploadType=media`, {
-    method: "PATCH",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": bytes.type || "application/json",
-    },
-    body: bytes,
+export function driveUpdateMedia(fetchImpl: Fetcher, token: string, fileId: string, bytes: Blob) {
+  return withRetry(token, async (current) => {
+    const res = await fetchImpl(`${UPLOAD}/${encodeURIComponent(fileId)}?uploadType=media`, {
+      method: "PATCH",
+      headers: {
+        Authorization: `Bearer ${current}`,
+        "Content-Type": bytes.type || "application/json",
+      },
+      body: bytes,
+    });
+    return parseJson<DriveFile>(res);
   });
-  return parseJson<DriveFile>(res);
 }
 
 export function drivePermission(
@@ -216,18 +224,20 @@ export function drivePermission(
   });
 }
 
-export async function driveDownload(fetchImpl: Fetcher, token: string, fileId: string) {
-  const res = await fetchImpl(`${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, {
-    headers: { Authorization: `Bearer ${token}` },
+export function driveDownload(fetchImpl: Fetcher, token: string, fileId: string) {
+  return withRetry(token, async (current) => {
+    const res = await fetchImpl(`${DRIVE}/files/${encodeURIComponent(fileId)}?alt=media`, {
+      headers: { Authorization: `Bearer ${current}` },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new GoogleApiError(res.status, text || res.statusText);
+    }
+    return res.blob();
   });
-  if (!res.ok) {
-    const text = await res.text();
-    throw new GoogleApiError(res.status, text || res.statusText);
-  }
-  return res.blob();
 }
 
-export async function driveUpload(
+export function driveUpload(
   fetchImpl: Fetcher,
   token: string,
   meta: { name: string; parents: string[]; mimeType: string; appProperties?: Record<string, string> },
@@ -239,15 +249,17 @@ export async function driveUpload(
     `--${boundary}\r\nContent-Type: ${bytes.type || "image/jpeg"}\r\n\r\n`;
   const tail = `\r\n--${boundary}--`;
   const body = new Blob([head, bytes, tail]);
-  const res = await fetchImpl(`${UPLOAD}?uploadType=multipart&fields=id,name`, {
-    method: "POST",
-    headers: {
-      Authorization: `Bearer ${token}`,
-      "Content-Type": `multipart/related; boundary=${boundary}`,
-    },
-    body,
+  return withRetry(token, async (current) => {
+    const res = await fetchImpl(`${UPLOAD}?uploadType=multipart&fields=id,name`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${current}`,
+        "Content-Type": `multipart/related; boundary=${boundary}`,
+      },
+      body,
+    });
+    return parseJson<DriveFile>(res);
   });
-  return parseJson<DriveFile>(res);
 }
 
 export function sheetsGet(fetchImpl: Fetcher, token: string, spreadsheetId: string) {

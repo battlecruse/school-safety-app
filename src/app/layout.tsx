@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Script from "next/script";
+import type { ReactNode } from "react";
 import { withBase } from "@/lib/base-path";
 import "./globals.css";
 
@@ -26,7 +27,7 @@ export const viewport: Viewport = {
   colorScheme: "light dark",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({ children }: { children: ReactNode }) {
   const regular = withBase("/fonts/noto-sans-kr-400.woff2");
   const bold = withBase("/fonts/noto-sans-kr-700.woff2");
   return (
