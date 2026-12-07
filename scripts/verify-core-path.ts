@@ -11,7 +11,8 @@ import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
-import { buildGian, buildMonthResult, summaryHtml, termLabel } from "../src/lib/result-report";
+import { buildGian, buildMonthResult, findingAction, placeFixNote, summaryHtml, termLabel } from "../src/lib/result-report";
+import { pageBreaks } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -607,6 +608,13 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, [{ id: "new", name: "a.jpg" }]), "new");
   assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, [{ id: "old", name: "other.jpg" }]), "old");
   assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, []), "");
+  assert.equal(grantedRetryId({ sourceId: "missing", name: "본관 1층 교무실-전.jpg" }, [{ id: "shot", name: "본관 1층 교무실-2026-12-07-1.jpg" }]), "shot");
+  const taken = new Set<string>();
+  const before = grantedRetryId({ sourceId: "x", name: "과학실-전.jpg" }, [{ id: "p1", name: "과학실-2026-12-01-1.jpg" }, { id: "p2", name: "과학실-2026-12-02-1.jpg" }], taken);
+  taken.add(before);
+  const after = grantedRetryId({ sourceId: "y", name: "과학실-후.jpg" }, [{ id: "p1", name: "과학실-2026-12-01-1.jpg" }, { id: "p2", name: "과학실-2026-12-02-1.jpg" }], taken);
+  assert.equal(before, "p1");
+  assert.equal(after, "p2");
   assert.equal(relinked.records[0]?.beforeId, "copy-photo");
   assert.equal(relinked.records[0]?.beforeUrl, "https://drive.google.com/thumbnail?id=copy-photo&sz=w1280");
 });
@@ -1186,6 +1194,12 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.match(text, /5\. 향후계획/);
   assert.match(text, /붙임  1\. 점검 총괄표 1부/);
   assert.match(text, /과학실/);
+  assert.match(text, /판정 결과: 적합\(◯\)/);
+  assert.match(text, /부적합\(✕\) 1건/);
+  assert.match(text, /지적사항 2건/);
+  assert.equal(text.includes("안전등급"), false);
+  assert.equal(text.includes("상태: 접수"), false);
+  assert.match(text, /조치 예정/);
   assert.equal(buildGian(result, "").includes("수신: 내부결재"), true);
   assert.equal(buildGian(result, "").includes("관할 교육지원청"), true);
   const html = summaryHtml(result, { origin: "https://school.test", photos: true });
@@ -1194,6 +1208,39 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.equal(summaryHtml(result, { photos: false }).includes("<img"), false);
   assert.match(result.summaryFile, /점검총괄표_2026-12/);
   assert.match(result.gianFile, /기안문_2026-12/);
+  const later = place("L900", "새교실", "교실");
+  later.created = "2027-01-05";
+  const board = checklistBoard([...locations, later], checklists, [], "2026-12");
+  assert.equal(board.places.some((row) => row.locId === "L900"), false);
+  assert.equal(board.total, 2);
+  assert.equal(placeFixNote(
+    [{ locId: "L005", at: "2026-12-08T00:00:00.000Z", fixNote: "콘센트 파손 수리" }],
+    [{ locId: "L005", ym: "2026-12", status: "제출", fixNote: "실험대 콘센트 덮개를 다시 고정했습니다." }],
+    "L005",
+    "2026-12",
+  ), "콘센트 파손 수리");
+  const missedNames = ["가실", "나실", "다실", "라실", "마실", "바실", "사실", "아실", "자실"];
+  const missedLocations = missedNames.map((name, index) => place(`M${index}`, name, "교실"));
+  const empty = buildMonthResult({ school: "현덕초등학교", ym: "2026-11", locations: missedLocations, records: [], checklists: [] });
+  const emptyText = buildGian(empty, "");
+  assert.match(emptyText, /제출된 체크리스트가 없어요/);
+  assert.equal(emptyText.includes("이 달 지적사항은 없습니다"), false);
+  for (const name of missedNames) assert.match(emptyText, new RegExp(name));
+  assert.match(emptyText, /미제출 9개 장소/);
+  assert.equal(findingAction({ doneNote: "", status: "접수", fixNote: "", when: "2026-12-12" }), "조치 예정 · 기한: 2026-12-12");
+  assert.deepEqual(pageBreaks(1040, 1000, [
+    { top: 0, bottom: 100 },
+    { top: 900, bottom: 980 },
+    { top: 980, bottom: 1040 },
+  ]), [0, 900]);
+  assert.deepEqual(pageBreaks(800, 500, [{ top: 450, bottom: 700 }]), [0, 450]);
+  assert.deepEqual(pageBreaks(800, 500, [{ top: 0, bottom: 800 }]), [0, 500]);
+  assert.deepEqual(pageBreaks(1120, 1000, [
+    { top: 0, bottom: 40, head: true },
+    { top: 860, bottom: 900, head: true },
+    { top: 1040, bottom: 1080 },
+    { top: 1080, bottom: 1120 },
+  ]), [0, 860]);
 });
 
 test("점검 안내 항목은 제목과 확인할 것이 있다", () => {

@@ -25,7 +25,52 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
+export type PdfBlock = { top: number; bottom: number; head?: boolean };
+
+export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
+  const cuts = [0];
+  let start = 0;
+  while (total - start > page + 8) {
+    const limit = start + page;
+    let cut = limit;
+    const crossing = blocks.find((block) => block.top < limit - 1 && block.bottom > limit + 1);
+    if (crossing && crossing.bottom - crossing.top <= page && crossing.top > start + 24) cut = crossing.top;
+    const head = [...blocks].reverse().find((block) => block.head && block.top > start + 24 && block.top < cut && cut - block.top < 56);
+    if (head) cut = head.top;
+    if (total - cut < 64) {
+      const prev = blocks.map((block) => block.top).filter((top) => top > start + 80 && top < cut - 8).sort((a, b) => a - b).pop();
+      if (prev !== undefined && total - prev <= page) cut = prev;
+    }
+    if (cut <= start + 8) cut = Math.min(total, start + page);
+    cuts.push(cut);
+    start = cut;
+  }
+  if (cuts.length > 1) {
+    const prev = cuts[cuts.length - 2] ?? 0;
+    const last = cuts[cuts.length - 1] ?? 0;
+    if (total - last < 160) {
+      const heads = blocks.filter((block) => block.head && block.top > prev + 160 && block.top < last && total - block.top <= page && total - block.top >= 120);
+      const pick = heads[heads.length - 1]?.top
+        ?? blocks.map((block) => block.top).filter((top) => top > prev + 160 && top < last && top > last - 320 && total - top <= page).sort((a, b) => a - b)[0];
+      if (pick !== undefined) cuts[cuts.length - 1] = pick;
+    }
+  }
+  return cuts;
+}
+
+function blockBoxes(node: HTMLElement): PdfBlock[] {
+  const host = node.getBoundingClientRect();
+  return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
+    const rect = el.getBoundingClientRect();
+    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head" };
+  }).filter((block) => block.bottom > block.top + 1);
+}
+
 async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
+  await Promise.all([...node.querySelectorAll("img")].map((img) => (img.complete ? Promise.resolve() : new Promise((resolve) => {
+    img.addEventListener("load", () => resolve(null), { once: true });
+    img.addEventListener("error", () => resolve(null), { once: true });
+  }))));
   const fonts = doc.fonts || document.fonts;
   await fonts.load('400 16px "Noto Sans KR"');
   await fonts.load('700 18px "Noto Sans KR"');
@@ -45,14 +90,21 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   const pageWidth = 210;
   const pageHeight = 297;
-  const pageHeightPx = Math.floor((canvas.width * pageHeight) / pageWidth);
+  const cssWidth = node.clientWidth || 794;
+  const pageCss = cssWidth * (pageHeight / pageWidth);
+  const totalCss = Math.max(node.scrollHeight, node.offsetHeight, 1);
+  const starts = pageBreaks(totalCss, pageCss, blockBoxes(node));
+  const ratio = canvas.height / totalCss;
+  const offsets = starts.map((cut) => Math.round(cut * ratio));
   const pageCanvas = document.createElement("canvas");
   const context = pageCanvas.getContext("2d");
   if (!context) throw new Error("보고서를 그리지 못했습니다.");
-  let offset = 0;
   let page = 0;
-  while (offset < canvas.height && page < 40) {
-    const slice = Math.min(pageHeightPx, canvas.height - offset);
+  for (let index = 0; index < offsets.length && page < 40; index += 1) {
+    const offset = offsets[index] ?? 0;
+    const end = index + 1 < offsets.length ? offsets[index + 1] ?? canvas.height : canvas.height;
+    const slice = Math.max(0, end - offset);
+    if (slice < 2) continue;
     pageCanvas.width = canvas.width;
     pageCanvas.height = slice;
     context.fillStyle = "#ffffff";
@@ -60,13 +112,12 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
     context.drawImage(canvas, 0, offset, canvas.width, slice, 0, 0, canvas.width, slice);
     const full = context.getImageData(0, 0, pageCanvas.width, pageCanvas.height).data;
     let ink = 0;
-    for (let index = 0; index < full.length; index += 64) {
-      if (full[index] < 248 || full[index + 1] < 248 || full[index + 2] < 248) ink += 1;
+    for (let pixel = 0; pixel < full.length; pixel += 64) {
+      if (full[pixel] < 248 || full[pixel + 1] < 248 || full[pixel + 2] < 248) ink += 1;
     }
-    if (page > 0 && ink < 12) break;
+    if (page > 0 && ink < 12) continue;
     if (page > 0) pdf.addPage();
     pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pageWidth, (slice * pageWidth) / canvas.width);
-    offset += slice;
     page += 1;
   }
   return pdf.output("blob");
@@ -77,10 +128,10 @@ export async function htmlToPdf(html: string, frame?: HTMLIFrameElement | null) 
   if (ready) return paintPdf(ready);
   const parsed = new DOMParser().parseFromString(html, "text/html");
   const style = document.createElement("style");
-  style.textContent = `${[...parsed.querySelectorAll("style")].map((node) => node.textContent || "").join("\n")}.sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#1f2937;width:794px;box-sizing:border-box;padding:36px;background:#fff}`;
+  style.textContent = `${[...parsed.querySelectorAll("style")].map((node) => node.textContent || "").join("\n")}.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#1f2937;width:794px;max-width:none;max-height:none;overflow:visible;box-sizing:border-box;padding:36px;background:#fff}`;
   const host = document.createElement("div");
-  host.className = "sheet";
-  host.style.cssText = "position:absolute;left:0;top:0;z-index:60;pointer-events:none";
+  host.className = "report-pdf-sheet";
+  host.style.cssText = "position:absolute;left:0;top:0;z-index:60;pointer-events:none;width:794px;max-width:none;max-height:none;overflow:visible;background:#fff";
   host.innerHTML = parsed.body?.innerHTML || "";
   document.head.appendChild(style);
   document.body.appendChild(host);

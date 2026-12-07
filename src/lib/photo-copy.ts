@@ -57,11 +57,24 @@ type Job = {
   evidenceItem?: string;
 };
 
-export function grantedRetryId(job: { sourceId: string; name: string }, files: { id?: string; name?: string }[]) {
-  const same = files.find((file) => file.id && file.id === job.sourceId);
+export function grantedRetryId(job: { sourceId: string; name: string }, files: { id?: string; name?: string }[], taken?: Set<string>) {
+  const free = (id?: string) => Boolean(id) && !taken?.has(id || "");
+  const same = files.find((file) => free(file.id) && file.id === job.sourceId);
   if (same?.id) return same.id;
-  const named = files.find((file) => file.id && file.name && file.name === job.name);
-  return named?.id || "";
+  const named = files.find((file) => free(file.id) && file.name && file.name === job.name);
+  if (named?.id) return named.id;
+  const legacy = job.name.match(/^(.*)-(전|후)\.jpg$/);
+  if (!legacy) return "";
+  const place = legacy[1].replace(/[\\/:*?"<>|]/g, "").slice(0, 20);
+  const hits = files
+    .filter((file) => {
+      if (!free(file.id) || !file.name) return false;
+      const match = file.name.match(/^(.+)-\d{4}-\d{2}-\d{2}-\d+\.jpg$/);
+      return match?.[1] === place;
+    })
+    .sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+  if (!hits.length) return "";
+  return (legacy[2] === "후" ? hits[hits.length - 1] : hits[0])?.id || "";
 }
 
 export function driveIdFromUrl(url: string) {
@@ -554,8 +567,10 @@ export async function copySchoolFiles(
         listed.push(child);
       }
     }
+    const taken = new Set<string>();
     for (const job of pending) {
-      const sourceId = grantedRetryId(job, listed);
+      const sourceId = grantedRetryId(job, listed, taken);
+      if (sourceId) taken.add(sourceId);
       const made = sourceId ? await tryCopy(api, { ...job, sourceId }, await folderFor(job)) : await one(job);
       if (!made) continue;
       map.copied[job.key] = made;

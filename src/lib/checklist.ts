@@ -214,6 +214,7 @@ export function checklistBoard(locations: Location[], checklists: Checklist[], r
     if (!loc.guideArea) continue;
     const real = checklists.filter((row) => row.locId === loc.id && row.ym === ym && !row.test);
     if (!loc.active && !real.length) continue;
+    if (!real.length && loc.created && loc.created.slice(0, 10) > `${ym}-31`) continue;
     const items = applicableItems(loc.guideArea, loc.skipItems);
     if (!items.length && !real.length) continue;
     const sheet = real.find((row) => row.status === "제출");

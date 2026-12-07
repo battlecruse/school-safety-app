@@ -5,7 +5,7 @@ import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
-import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, summaryHtml } from "@/lib/result-report";
+import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
@@ -883,14 +883,6 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
       </div>
     </div>
   );
-}
-
-function placeFixNote(records: { locId: string; test: boolean; at: string; fixNote: string }[], checklists: { locId: string; ym: string; status: string; fixNote: string }[], locId: string, ym: string) {
-  const sheet = checklists.find((row) => row.locId === locId && row.ym === ym && row.status === "제출" && row.fixNote.trim());
-  if (sheet) return sheet.fixNote.trim();
-  const notes = records.filter((row) => row.locId === locId && !row.test && monthKey(row.at) === ym && row.fixNote.trim());
-  notes.sort((a, b) => a.at.localeCompare(b.at));
-  return notes.at(-1)?.fixNote.trim() || "";
 }
 
 function PlaceNote({ text }: { text: string }) {
