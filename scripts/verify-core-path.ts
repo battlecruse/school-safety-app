@@ -8,6 +8,7 @@ import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
+import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -997,4 +998,72 @@ test("관리기록 탭이 없으면 원본 머리글로 만들고 같은 칸에 
   assert.ok(appended);
   assert.match(appended.body, /학교 설정/);
   assert.match(decodeURIComponent(appended.url), /관리기록/);
+});
+
+test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () => {
+  const place = (id: string, name: string, owner: string, active = true): Location => ({
+    id,
+    type: "교내",
+    building: "본관",
+    floor: "1층",
+    place: name,
+    owner,
+    ownerEmail: `${owner}@school.kr`,
+    fav: false,
+    active,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "전기",
+    cycle: "월간",
+    note: "",
+    created: "2026-03-01",
+  });
+  const locations = [place("A", "장소A", "김"), place("B", "장소B", "박"), place("C", "장소C", "최"), place("D", "장소D", "이"), place("E", "장소E", "정"), place("F", "장소F", "한", false)];
+  const row = (partial: Partial<Fault> & Pick<Fault, "id" | "locId" | "status" | "at">): Fault => ({
+    checker: "김",
+    locType: "교내",
+    location: locations.find((item) => item.id === partial.locId)?.place || partial.locId,
+    field: "전기",
+    item: "이상",
+    etc: "",
+    memo: "",
+    due: "",
+    owner: "김",
+    ownerEmail: "",
+    beforeId: "",
+    beforeUrl: "",
+    afterId: "",
+    afterUrl: "",
+    doneAt: "",
+    doneNote: "",
+    urgent: false,
+    method: "",
+    test: false,
+    ...partial,
+  });
+  const records = [
+    row({ id: "a", locId: "A", status: "양호", at: "2026-12-10T12:00:00.000Z" }),
+    row({ id: "b", locId: "B", status: "접수", at: "2026-12-11T12:00:00.000Z" }),
+    row({ id: "d", locId: "D", status: "수리중", at: "2026-12-12T12:00:00.000Z", doneNote: "교체함" }),
+    row({ id: "e", locId: "E", status: "완료", at: "2026-12-09T12:00:00.000Z", doneAt: "2026-12-13T12:00:00.000Z" }),
+    row({ id: "c-test", locId: "C", status: "접수", at: "2026-12-08T12:00:00.000Z", test: true }),
+    row({ id: "nov", locId: "A", status: "양호", at: "2026-11-15T12:00:00.000Z" }),
+  ];
+  const december = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations, records });
+  assert.equal(december.checkedPlaces, 4);
+  assert.equal(december.missedPlaces, 1);
+  assert.equal(december.badPlaces, 3);
+  assert.equal(december.okPlaces, 1);
+  assert.equal(december.openFaults, 2);
+  assert.equal(december.doneFaults, 1);
+  assert.equal(december.completionPct, 80);
+  assert.deepEqual(december.places.map((item) => item.locId), ["B", "D", "E", "C", "A"]);
+  assert.equal(december.faults.some((item) => item.test), false);
+  const november = monthSnapshot({ school: "현덕초등학교", ym: "2026-11", locations, records });
+  assert.equal(november.checkedPlaces, 1);
+  assert.equal(november.faults.some((item) => item.id === "b"), false);
+  assert.match(reminderText(december), /장소C/);
+  assert.match(reminderText(december), /최/);
 });
