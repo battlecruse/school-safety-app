@@ -79,7 +79,6 @@ export type AppModel = {
   uploadEvidence: (name: string, file: File, done: string) => Promise<boolean>;
   shareEmails: (emails: string[]) => Promise<void>;
   shareDomain: () => Promise<void>;
-  saveOk: (ids: string[], free?: { text: string; type: "교내" | "교외" }[]) => Promise<void>;
   saveFaults: (drafts: FaultDraft[]) => Promise<void>;
   updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string }) => Promise<void>;
   saveFixNote: (id: string, fixNote: string) => Promise<void>;

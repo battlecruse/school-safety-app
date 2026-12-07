@@ -175,3 +175,5 @@ export const MANUAL = {
     ]
   }
 } as const;
+
+export type ManualBook = (typeof MANUAL)[keyof typeof MANUAL];
