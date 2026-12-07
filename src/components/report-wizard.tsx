@@ -149,7 +149,7 @@ export function Report({
       const blocked = banned(loc.id);
       return (
         <button key={loc.id} type="button" className={`chip${wizard.loc?.id === loc.id ? " on" : ""}${blocked ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
-          {blocked ? "🚫 " : loc.type === "교외" ? "🌳 " : ""}{full ? locText(loc) : loc.place || locText(loc)}{st.state === "done" ? <span className="ck"> ✓</span> : null}
+          {blocked ? "🚫 " : loc.type === "교외" ? "🌳 " : ""}{full ? locText(loc) : loc.place || locText(loc)}{!full && st.state === "done" ? <span className="ck"> ✓</span> : null}
         </button>
       );
     };
@@ -167,7 +167,7 @@ export function Report({
               <p style={{ margin: "4px 0 0", fontWeight: 800, fontSize: 17 }}>이 장소를 둘러보셨나요?</p>
               <div className="btns">
                 <button className="btn green" type="button" disabled={!wizard.loc.id || Boolean(app.busy)} onClick={() => wizard.loc?.id && void app.saveOk([wizard.loc.id]).then(onHome)}>✅ 이상 없어요</button>
-                <button className="btn" type="button" style={{ background: "linear-gradient(135deg,#e5484d,#f76b15)" }} onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || (wizard.loc?.type === "교외" ? "교외시설" : "소방") })}>⚠️ 고장 있어요</button>
+                <button className="btn hot" type="button" onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || (wizard.loc?.type === "교외" ? "교외시설" : "소방") })}>⚠️ 고장 있어요</button>
               </div>
               <p className="note">&quot;이상 없어요&quot;를 누르면 이번 달 점검 완료로 기록돼요.</p>
             </div>

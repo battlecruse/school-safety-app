@@ -232,9 +232,11 @@ export function Facility() {
 
       <Modal open={Boolean(ask)} title={ask?.title || ""} onClose={() => setAsk(null)}>
         <p className="whitespace-pre-wrap">{ask?.msg}</p>
-        <div className="mt-4 flex gap-2">
-          <Button variant="outline" onClick={() => setAsk(null)}>취소</Button>
-          <Button
+        <div className="btns">
+          <button className="btn ghost" type="button" onClick={() => setAsk(null)}>취소</button>
+          <button
+            className="btn"
+            type="button"
             onClick={() => {
               const run = ask?.run;
               setAsk(null);
@@ -242,7 +244,7 @@ export function Facility() {
             }}
           >
             {ask?.ok || "확인"}
-          </Button>
+          </button>
         </div>
       </Modal>
 
@@ -311,6 +313,15 @@ function myLocationIds(locations: Location[], name: string, email: string) {
       return loc.owner === name || (loc.ownerEmail && loc.ownerEmail.toLowerCase() === email.toLowerCase());
     })
     .map((loc) => loc.id);
+}
+
+function isBanned(records: Fault[], loc: Location) {
+  const name = locText(loc);
+  return records.some((fault) => {
+    if (!fault.urgent || fault.test) return false;
+    if (fault.status !== "접수" && fault.status !== "수리중") return false;
+    return fault.locId === loc.id || fault.location === name || (loc.place && fault.location.endsWith(loc.place));
+  });
 }
 
 function lateCount(locations: Location[], records: Fault[], checkDay: number, mine: string[], admin: boolean) {
@@ -477,7 +488,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
   const app = useApp();
   const st = placeCycle(loc, app.records, app.settings?.checkDay || 4);
   const done = st.state === "done";
-  const banned = app.records.some((row) => row.locId === loc.id && row.urgent && !row.test && (row.status === "접수" || row.status === "수리중"));
+  const banned = isBanned(app.records, loc);
   return (
     <div className={`row prow st-${st.state}`}>
       <div className="nm">{banned ? "🚫 " : ""}{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}
@@ -537,12 +548,16 @@ function CheckList({ onPick, onOk, onBad, onAll }: { onPick: () => void; onOk: (
         </div>
       </section>
       <section className="card">
-        <div className="prog-h"><span>내 점검 진행률</span><b>{done}/{mine.length} · {pctMine}%</b></div>
+        <div className="prog-h"><b>내 점검 진행률</b><span>{done}/{mine.length} · {pctMine}%</span></div>
         <div className="pbar big"><i style={{ width: `${pctMine}%` }} /></div>
-        {left.length ? null : <p className="note">🎉 이번 주기 내 장소 점검을 모두 마쳤어요!</p>}
+        {left.length ? (
+          <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 남은 {left.length}곳 모두 이상 없음</button>
+        ) : (
+          <div className="note" style={{ textAlign: "center" }}>🎉 이번 주기 내 장소 점검을 모두 마쳤어요!</div>
+        )}
       </section>
-      {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 남은 {left.length}곳 모두 이상 없음</button> : null}
-      <div className="card" style={{ padding: "4px 14px", marginTop: 12 }}>
+      <div className="sec-t">📌 내 담당 장소</div>
+      <div className="card" style={{ padding: "4px 14px" }}>
         {mine.map((loc) => (
           <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />
         ))}
@@ -785,9 +800,9 @@ function FaultDetail({
           🔧 조치중으로 바꾸기
         </Button>
       ) : null}
-      <Button className="mt-2 w-full bg-green-600 hover:bg-green-700" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
+      <button className="btn green" type="button" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
         {after ? "✅ 조치 완료" : "조치 후 사진을 찍으면 완료할 수 있어요"}
-      </Button>
+      </button>
     </div>
   );
 }
@@ -849,10 +864,11 @@ function Dash() {
       </div>
       <div className="card"><h4>장소별 점검 현황 <small>미점검 먼저</small></h4>
         {monthRows.map((row) => {
-          const banned = app.records.some((fault) => fault.locId === row.id && fault.urgent && !fault.test && (fault.status === "접수" || fault.status === "수리중"));
+          const loc = active.find((item) => item.id === row.id);
+          const banned = loc ? isBanned(app.records, loc) : false;
           return (
           <div key={row.id} className="row">
-            <div className="nm">{banned ? "🚫" : "📍"} {row.name}<small>담당 {row.owner}</small></div>
+            <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}</small></div>
             {row.result === "이상없음" ? <span className="pill ok">✅ 이상없음</span> : row.result === "이상발견" ? <span className="pill bad">⚠️ 이상발견</span> : <span className="pill gray">⬜ 미점검</span>}
           </div>
           );
@@ -959,7 +975,7 @@ function OpsDash() {
               const recent = last ? ` · 최근 ${last.at.slice(5, 7)}/${last.at.slice(8, 10)} ${last.checker}` : "";
               return (
                 <div key={loc.id} className="row">
-                  <div className="nm">{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}<small>{loc.owner || "담당 미지정"} · {st.period}{recent}</small>
+                  <div className="nm">{isBanned(app.records, loc) ? "🚫 " : ""}{loc.type === "교외" ? "🌳" : "📍"} {locText(loc)}<small>{loc.owner || "담당 미지정"} · {st.period}{recent}</small>
                     <div className="pills">
                       <StatusPill st={st} />
                       <span className="pill m">{cycleIcon(st.cycle)} {st.cycle}</span>
@@ -1116,7 +1132,6 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
           </div>
         ))}
       </section>
-      <PlaceImport />
       <section className="card">
         <h4>📍 점검 장소 <small>{using}곳 사용 중</small></h4>
         <div className="srch"><input type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} /></div>
@@ -1157,6 +1172,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         ) : null}
         <button className="btn" type="button" onClick={onAdd}>＋ 장소 추가</button>
       </section>
+      <PlaceImport />
     </div>
   );
 }
@@ -1376,25 +1392,12 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
-        <p className="note">화면 위쪽, 보고서 제목에 “{yearLabel(yearMode)}”처럼 들어가요.</p>
-        <details className="more">
-          <summary>점검일 · 기한 · 재알림</summary>
-          <div className="row2">
-            <Field label="안전점검의 날"><Input inputMode="numeric" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-            <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          </div>
-          <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-        </details>
-        <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</Button>
-        <div className="row"><div className="nm">🔐 관리자 모드<small>헤더의 자물쇠로 전환해요. 앱 소유자와 공동관리자만 들어올 수 있어요.</small></div><button className="mini" type="button">보기</button></div>
-        <EtcPromote />
-        <label className="mt-3 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={settings.testMode} disabled={Boolean(app.busy)} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
-          테스트 모드 (새 기록은 통계에서 빠지고 현황의 테스트 기록에만 보여요)
-        </label>
+        <p className="note">화면 위쪽, 보고서 제목에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
+        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
+        <div className="row" style={{ border: "none", marginTop: 6 }}><div className="nm">🔐 관리자 모드<small>소유자와 공동관리자(장소·담당자 탭에서 지정)만 본인 PIN으로 들어와요.</small></div><button className="mini" type="button">보기</button></div>
       </section>
       <section className="card">
-        <h4>👤 담당자 본인 확인</h4>
+        <h4>👤 담당자 본인 확인 <small>이름을 고를 때</small></h4>
         <div className="seg">
           <button type="button" className={settings.authMode !== "pin" ? "on" : ""} disabled={Boolean(app.busy)} onClick={() => void app.saveSchoolSettings({ authMode: "phone4" })}>연락처 뒤 4자리</button>
           <button type="button" className={settings.authMode === "pin" ? "on" : ""} disabled={Boolean(app.busy)} onClick={() => void app.saveSchoolSettings({ authMode: "pin" })}>담당자별 PIN</button>
@@ -1433,6 +1436,23 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             </div>
           ))}
         </div>
+      </section>
+      <section className="card">
+        <h4>🧪 점검·시험 <small>개발자·관리자 확인용</small></h4>
+        <details className="more">
+          <summary>점검일 · 기한 · 재알림</summary>
+          <div className="row2">
+            <Field label="안전점검의 날"><Input inputMode="numeric" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+            <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+          </div>
+          <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>기본 설정 저장</button>
+        </details>
+        <div className="row" style={{ border: "none" }}>
+          <div className="nm">🧪 테스트 모드 {settings.testMode ? <b style={{ color: "var(--red-tx)" }}>켜짐</b> : "꺼짐"}<small>켜 두면 모든 사람의 새 기록이 시험으로 저장돼 통계에서 빠져요.</small></div>
+          <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.saveSchoolSettings({ testMode: !settings.testMode })}>{settings.testMode ? "끄기" : "켜기"}</button>
+        </div>
+        <EtcPromote />
       </section>
       <section className="card">
         <h4>선생님 화면으로 보기</h4>
@@ -1507,10 +1527,11 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       </section>
       <Modal open={confirmClean} title="사진을 휴지통으로 옮길까요?" onClose={() => setConfirmClean(false)}>
         <p>{years}년보다 오래된 사진을 구글 드라이브 휴지통으로 옮깁니다. 점검 글은 남습니다. 선생님이 올린 사진은 그 계정에서만 지워질 수 있습니다.</p>
-        <div className="mt-3 flex gap-2">
-          <Button variant="outline" onClick={() => setConfirmClean(false)}>취소</Button>
-          <Button
-            variant="destructive"
+        <div className="btns">
+          <button className="btn ghost" type="button" onClick={() => setConfirmClean(false)}>취소</button>
+          <button
+            className="btn red"
+            type="button"
             onClick={() => {
               setConfirmClean(false);
               void (async () => {
@@ -1520,7 +1541,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             }}
           >
             휴지통으로
-          </Button>
+          </button>
         </div>
       </Modal>
     </div>

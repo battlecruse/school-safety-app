@@ -13,11 +13,11 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        default: "bg-primary text-primary-foreground hover:bg-primary/90",
+        default: "btn",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
         outline: "border border-border bg-card hover:bg-accent",
         ghost: "hover:bg-accent",
-        destructive: "bg-[#9f1d2a] text-white hover:bg-[#861824]",
+        destructive: "btn red",
       },
       size: {
         default: "h-11 px-4",
@@ -39,7 +39,9 @@ export function Button({
 }: ComponentProps<"button"> & VariantProps<typeof buttonVariants> & { asChild?: boolean }) {
   const app = useAppOptional();
   const Comp = asChild ? Slot : "button";
-  return <Comp className={cn(buttonVariants({ variant, size }), className)} {...props} disabled={Boolean(props.disabled) || Boolean(app?.busy)} />;
+  const original = variant == null || variant === "default" || variant === "destructive";
+  const classes = original ? cn(variant === "destructive" ? "btn red" : "btn", className) : cn(buttonVariants({ variant, size }), className);
+  return <Comp className={classes} {...props} disabled={Boolean(props.disabled) || Boolean(app?.busy)} />;
 }
 
 export function Input(props: ComponentProps<"input">) {
