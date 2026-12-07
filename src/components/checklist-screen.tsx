@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { guideGroupsFor, guideNote, guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
-import { addItemPhotos, applicableItems, answerOf, progressOf, type CheckAnswer, type CheckMark } from "@/lib/checklist";
+import { addItemPhotos, applicableItems, progressOf, resumeSubmittedDraft, type CheckAnswer, type CheckMark } from "@/lib/checklist";
 import { monthKey } from "@/lib/format";
 import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
@@ -55,35 +55,42 @@ export function ChecklistScreen({
   const [hint, setHint] = useState<GuideItem | null>(null);
   const [ready, setReady] = useState(false);
   const skipDraft = useRef(false);
+  const dirty = useRef(false);
+  const locked = Boolean(app.busy);
 
   useEffect(() => {
     const fromSheet = saved
       ? Object.fromEntries(saved.answers.map((row) => [row.itemId, { mark: row.mark, memo: row.memo, photos: row.photos.map((photo) => ({ ...photo })) }]))
       : null;
-    let fromLocal: { rows?: Record<string, DraftRow>; fixNote?: string } | null = null;
+    let fromLocal: { rows?: Record<string, DraftRow>; fixNote?: string; edited?: boolean; baseSubmittedAt?: string } | null = null;
     try {
       fromLocal = JSON.parse(localStorage.getItem(draftKey(locId, ym)) || "null");
     } catch {
       fromLocal = null;
     }
-    const localRows = fromLocal?.rows;
-    const resumeEdit = Boolean(saved?.status === "제출" && localRows);
-    const source = (resumeEdit ? localRows : fromSheet || localRows) || {};
+    const resume = resumeSubmittedDraft(saved, fromLocal);
+    if (saved?.status === "제출" && fromLocal && !resume) localStorage.removeItem(draftKey(locId, ym));
+    const source = (resume?.rows || fromSheet || fromLocal?.rows || {}) as Record<string, DraftRow | undefined>;
     const next: Record<string, DraftRow> = {};
     for (const item of items) {
       const row = source[item.id];
       next[item.id] = { mark: row?.mark || "", memo: row?.memo || "", photos: row?.photos || [] };
     }
     setRows(next);
-    setFixNote(resumeEdit ? fromLocal?.fixNote || "" : saved?.fixNote || fromLocal?.fixNote || "");
+    setFixNote(resume ? resume.fixNote : saved ? saved.fixNote : fromLocal?.fixNote || "");
+    dirty.current = false;
     setReady(true);
   }, [locId, ym, saved, items]);
 
   useEffect(() => {
     if (!ready || skipDraft.current) return;
+    if (saved?.status === "제출" && !dirty.current) return;
     const answers = Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, { mark: row.mark, memo: row.memo, photos: row.photos.filter((photo) => !photo.file) }]));
-    localStorage.setItem(draftKey(locId, ym), JSON.stringify({ rows: answers, fixNote }));
-  }, [rows, fixNote, ready, locId, ym]);
+    const draft = saved?.status === "제출"
+      ? { rows: answers, fixNote, edited: true, baseSubmittedAt: saved.submittedAt }
+      : { rows: answers, fixNote };
+    localStorage.setItem(draftKey(locId, ym), JSON.stringify(draft));
+  }, [rows, fixNote, ready, locId, ym, saved?.status, saved?.submittedAt]);
 
   const answers: CheckAnswer[] = items.map((item) => ({
     itemId: item.id,
@@ -95,6 +102,8 @@ export function ChecklistScreen({
   const note = loc ? guideNote(loc.guideArea) : "";
 
   function patch(itemId: string, next: Partial<DraftRow>) {
+    if (locked) return;
+    dirty.current = true;
     setRows((current) => {
       const prev = current[itemId] || { mark: "" as const, memo: "", photos: [] as PhotoDraft[] };
       return { ...current, [itemId]: { ...prev, ...next } };
@@ -102,7 +111,8 @@ export function ChecklistScreen({
   }
 
   async function addPhotos(itemId: string, files: FileList | null) {
-    if (!files?.length) return;
+    if (locked || !files?.length) return;
+    dirty.current = true;
     const made: PhotoDraft[] = [];
     for (const file of [...files]) {
       const { blob } = await compressPhoto(file, qualityOf(app.settings), `${place} ${itemId}`);
@@ -127,8 +137,10 @@ export function ChecklistScreen({
   }
 
   async function save(submit: boolean) {
+    if (locked) return;
     if (submit && progress.done < progress.total) return;
     if (submit && !window.confirm("이 점검 내용을 제출할까요?")) return;
+    const inflight = new Set(items.flatMap((item) => (rows[item.id]?.photos || []).filter((photo) => photo.file).map((photo) => photo.url)));
     const stored = await app.saveChecklist({ ...payload(), submit });
     if (!stored) return;
     if (submit) {
@@ -138,11 +150,13 @@ export function ChecklistScreen({
       return;
     }
     if (saved?.status === "제출") {
+      dirty.current = true;
       setRows((current) => {
         const next = { ...current };
         for (const answer of stored) {
-          const prev = next[answer.itemId] || { mark: "" as const, memo: "", photos: [] };
-          next[answer.itemId] = { ...prev, mark: answer.mark, memo: answer.memo, photos: answer.photos.map((photo) => ({ ...photo })) };
+          const prev = next[answer.itemId] || { mark: "" as const, memo: "", photos: [] as PhotoDraft[] };
+          const extras = prev.photos.filter((photo) => photo.file && !inflight.has(photo.url));
+          next[answer.itemId] = { ...prev, photos: [...answer.photos.map((photo) => ({ id: photo.id, url: photo.url })), ...extras] };
         }
         return next;
       });
@@ -150,7 +164,9 @@ export function ChecklistScreen({
   }
 
   function markAll() {
+    if (locked) return;
     if (!window.confirm("모든 항목을 ◯ 이상 없음으로 표시할까요?")) return;
+    dirty.current = true;
     const next: Record<string, DraftRow> = {};
     for (const item of items) next[item.id] = { ...(rows[item.id] || { memo: "", photos: [] }), mark: "O" };
     setRows(next);
@@ -176,7 +192,7 @@ export function ChecklistScreen({
         <i style={{ width: progress.total ? `${(progress.done / progress.total) * 100}%` : "0%" }} />
       </div>
       <p className="ck-count">{progress.done}/{progress.total} 항목</p>
-      <button className="mini" type="button" onClick={markAll}>모두 ◯</button>
+      <button className="mini" type="button" disabled={locked} onClick={markAll}>모두 ◯</button>
       {note ? <p className="note">{note}</p> : null}
       {groups.map((group) => (
         <section key={group.id} className="ck-group">
@@ -193,6 +209,7 @@ export function ChecklistScreen({
                       type="button"
                       className={`mark ${mark.id.toLowerCase()}${row.mark === mark.id ? " on" : ""}`}
                       aria-pressed={row.mark === mark.id}
+                      disabled={locked}
                       onClick={() => patch(item.id, { mark: mark.id })}
                     >
                       {mark.label}
@@ -205,7 +222,7 @@ export function ChecklistScreen({
                   <div className="ck-extra">
                     <label className="mini">
                       📷 사진
-                      <input className="sr-only" type="file" accept="image/*" capture="environment" multiple aria-label={`${item.title} 사진`} onChange={(event) => void addPhotos(item.id, event.target.files)} />
+                      <input className="sr-only" type="file" accept="image/*" capture="environment" multiple disabled={locked} aria-label={`${item.title} 사진`} onChange={(event) => void addPhotos(item.id, event.target.files)} />
                     </label>
                     {row.photos.length ? (
                       <div className="ck-thumbs">
@@ -214,7 +231,7 @@ export function ChecklistScreen({
                         ))}
                       </div>
                     ) : null}
-                    <input className="fld" maxLength={80} placeholder="한 줄 메모" aria-label={`${item.title} 메모`} value={row.memo} onChange={(event) => patch(item.id, { memo: event.target.value.slice(0, 80) })} />
+                    <input className="fld" maxLength={80} placeholder="한 줄 메모" disabled={locked} aria-label={`${item.title} 메모`} value={row.memo} onChange={(event) => patch(item.id, { memo: event.target.value.slice(0, 80) })} />
                   </div>
                 ) : null}
               </article>
@@ -224,7 +241,7 @@ export function ChecklistScreen({
       ))}
       <div className="check-note">
         <Field label="조치·수정 내용 (선택)">
-          <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." aria-label="조치·수정 내용" value={fixNote} style={{ minHeight: "4.6rem" }} onChange={(event) => setFixNote(clipFixNote(event.target.value))} />
+          <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." disabled={locked} aria-label="조치·수정 내용" value={fixNote} style={{ minHeight: "4.6rem" }} onChange={(event) => { if (locked) return; dirty.current = true; setFixNote(clipFixNote(event.target.value)); }} />
         </Field>
       </div>
       {hint ? <HintSheet item={hint} onClose={() => setHint(null)} /> : null}

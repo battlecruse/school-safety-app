@@ -72,6 +72,24 @@ export function keepSubmittedDraft(prev: { status: string } | undefined, submit:
   return !submit && prev?.status === "제출";
 }
 
+export function latestCheckPhoto(photos: CheckPhoto[]) {
+  for (let index = photos.length - 1; index >= 0; index -= 1) {
+    const photo = photos[index];
+    if (photo?.id || photo?.url) return photo;
+  }
+  return undefined;
+}
+
+/** 제출본을 가리지 않는다. 이 기기에서 고친 초안이고, 그 제출 시각과 같을 때만 이어 연다. */
+export function resumeSubmittedDraft(
+  saved: { status: string; submittedAt: string; fixNote: string } | undefined,
+  local: { rows?: object; fixNote?: unknown; edited?: boolean; baseSubmittedAt?: string } | null,
+) {
+  if (!saved || saved.status !== "제출" || !local?.edited || local.baseSubmittedAt !== saved.submittedAt) return null;
+  if (!local.rows || typeof local.rows !== "object" || !Object.keys(local.rows).length) return null;
+  return { rows: local.rows, fixNote: typeof local.fixNote === "string" ? local.fixNote : saved.fixNote };
+}
+
 export function addItemPhotos<T extends { mark: CheckMark | ""; memo: string; photos: CheckPhoto[] }>(
   rows: Record<string, T>,
   itemId: string,
@@ -121,7 +139,7 @@ export function planChecklistFaults(input: {
     if (answer.mark === "X") {
       const open = linked.filter((row) => row.status === "접수" || row.status === "수리중");
       if (open.length) {
-        const photo = answer.photos.find((item) => item.id || item.url);
+        const photo = latestCheckPhoto(answer.photos);
         for (const row of open) {
           updates.push({
             id: row.id,
@@ -132,7 +150,7 @@ export function planChecklistFaults(input: {
         continue;
       }
       const guide = guideItemById(answer.itemId);
-      const photo = answer.photos[0];
+      const photo = latestCheckPhoto(answer.photos);
       create.push({
         at: input.now,
         checker: input.checker,

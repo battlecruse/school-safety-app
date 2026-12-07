@@ -9,7 +9,7 @@ import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
-import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, sameChecklistMonth, spreadFixNote } from "../src/lib/checklist";
+import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -1210,6 +1210,11 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   assert.equal(board.places[0]?.locId, "L005");
   assert.equal(board.places[1]?.submitted, false);
   assert.equal(board.openX, 1);
+  const submitted = { status: "제출", submittedAt: "2026-12-04T00:00:00.000Z", fixNote: "남긴 메모" };
+  assert.equal(resumeSubmittedDraft(submitted, { rows: {}, fixNote: "", edited: true, baseSubmittedAt: submitted.submittedAt }), null);
+  assert.equal(resumeSubmittedDraft(submitted, { rows: { "2.2.2": { mark: "O" } }, fixNote: "", baseSubmittedAt: submitted.submittedAt }), null);
+  assert.equal(resumeSubmittedDraft(submitted, { rows: { "2.2.2": { mark: "X" } }, edited: true, baseSubmittedAt: "2026-12-03T00:00:00.000Z" }), null);
+  assert.equal(resumeSubmittedDraft(submitted, { rows: { "2.2.2": { mark: "X" } }, fixNote: "", edited: true, baseSubmittedAt: submitted.submittedAt })?.fixNote, "");
   assert.equal(keepSubmittedDraft({ status: "제출" }, false), true);
   assert.equal(keepSubmittedDraft({ status: "제출" }, true), false);
   assert.equal(keepSubmittedDraft({ status: "임시" }, false), false);
@@ -1257,7 +1262,7 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
     ym: "2026-12",
     checker: "김민지",
     fixNote: "",
-    answers: [{ itemId: "2.2.2", mark: "X", memo: "다시 가려짐", photos: [{ id: "new-photo", url: "new-url" }] }],
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "다시 가려짐", photos: [{ id: "old-photo", url: "old-url" }, { id: "new-photo", url: "new-url" }] }],
     now: "2026-12-04T02:00:00.000Z",
     test: false,
   });
