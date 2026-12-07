@@ -1132,6 +1132,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
           </div>
         ))}
       </section>
+      <PlaceImport />
       <section className="card">
         <h4>📍 점검 장소 <small>{using}곳 사용 중</small></h4>
         <div className="srch"><input type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} /></div>
@@ -1172,7 +1173,6 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         ) : null}
         <button className="btn" type="button" onClick={onAdd}>＋ 장소 추가</button>
       </section>
-      <PlaceImport />
     </div>
   );
 }
@@ -1392,9 +1392,9 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
-        <p className="note">화면 위쪽, 보고서 제목에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
+        <p className="note">화면 위쪽, 보고서 제목, PDF 파일 이름에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
         <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
-        <div className="row" style={{ border: "none", marginTop: 6 }}><div className="nm">🔐 관리자 모드<small>소유자와 공동관리자(장소·담당자 탭에서 지정)만 본인 PIN으로 들어와요.</small></div><button className="mini" type="button">보기</button></div>
+        <div className="row" style={{ border: "none", marginTop: 6 }}><div className="nm">🔐 관리자 모드<small>소유자와 공동관리자(장소·담당자 탭에서 지정)만 본인 PIN으로 들어와요. 바꾼 내용은 [관리기록] 탭에 남아요.</small></div><button className="mini" type="button">보기</button></div>
       </section>
       <section className="card">
         <h4>👤 담당자 본인 확인 <small>이름을 고를 때</small></h4>

@@ -179,14 +179,14 @@ export function Report({
               <div className="grp"><div className="grp-t">⭐ 자주 쓰는 장소</div><div className="chips">{frequent.map((loc) => chip(loc, true))}</div></div>
             ) : null}
             {buildings.map((building) => {
-              const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || "층 없음"))];
+              const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || ""))];
               return (
                 <div className="grp" key={building}>
                   <div className="grp-t">🏢 {building}</div>
                   {floors.map((floor) => (
-                    <div className="floor" key={floor}>
+                    <div className="floor" key={floor || "whole"}>
                       <span>{floor}</span>
-                      <div className="chips">{shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building && (loc.floor || "층 없음") === floor).map((loc) => chip(loc))}</div>
+                      <div className="chips">{shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building && (loc.floor || "") === floor).map((loc) => chip(loc))}</div>
                     </div>
                   ))}
                 </div>

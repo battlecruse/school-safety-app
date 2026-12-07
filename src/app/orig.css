@@ -388,7 +388,10 @@
   .linkb { border: none; background: none; color: var(--brand); font-weight: 700; font-size: 13px; padding: 4px 0; }
   .acts2.v { flex-direction: column; align-items: stretch; } .acts2.v .mini { min-height: 38px; }
   .prow { border-left: 3px solid transparent; padding-left: 8px !important; margin-left: -8px; }
+  .prow.st-todo { border-left-color: var(--line2); }
   .prow.st-over { border-left-color: var(--red); } .prow.st-soon { border-left-color: var(--orange); } .prow.st-done { border-left-color: var(--green); }
+  button.chip.on { background: var(--brand); border-color: var(--brand); color: #fff; opacity: 1; transition: none; }
+  @media (prefers-color-scheme: dark) { button.chip.on { color: #0f1220; } }
   .mehead { display: flex; align-items: center; gap: 12px; }
   .me-av { width: 48px; height: 48px; border-radius: 50%; background: linear-gradient(135deg, var(--brand), var(--brand-2)); color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 800; font-size: 20px; flex: none; }
   .me-tx { flex: 1; min-width: 0; } .me-tx b { display: block; font-size: 17px; font-weight: 800; } .me-tx small { color: var(--muted); font-size: 13px; }
