@@ -828,17 +828,24 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
     locations: app.locations,
     records: app.records,
     checklists: app.checklists,
+    author: app.checkerName || app.user?.name || "",
+    today: localDay(new Date().toISOString()),
   });
   const body = buildGian(result, settings.office || "");
   async function pdfOf(kind: "summary" | "gian") {
     const embedded = new Map<string, string>();
     if (kind === "summary" && photos && !app.demo) {
       for (const row of result.findings) {
-        const id = findingPhotoId(row);
-        if (!id || !/^https?:\/\//.test(row.photo)) continue;
-        const blob = await app.readPhoto(id);
-        if (!blob) continue;
-        embedded.set(row.key, await blobToDataUrl(blob));
+        const slots = [
+          { key: `${row.key}:before`, id: findingPhotoId(row), url: row.photo },
+          { key: `${row.key}:after`, id: row.afterPhotoId, url: row.afterPhoto },
+        ];
+        for (const slot of slots) {
+          if (!slot.id || !/^https?:\/\//.test(slot.url)) continue;
+          const blob = await app.readPhoto(slot.id);
+          if (!blob) continue;
+          embedded.set(slot.key, await blobToDataUrl(blob));
+        }
       }
     }
     const html = kind === "summary"
@@ -853,7 +860,7 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
     try {
       if (kind !== "gian") await pdfOf("summary");
       if (kind !== "summary") await pdfOf("gian");
-      setNote(kind === "gian" ? "기안문 PDF를 받았어요." : "파일을 받았어요. 붙임 1은 총괄표 PDF예요.");
+      setNote(kind === "summary" ? "점검 총괄표 PDF를 받았어요. 기안문 붙임으로 제출하세요." : kind === "gian" ? "기안문 PDF를 받았어요." : "파일을 받았어요.");
     } catch (error) {
       setNote(error instanceof Error ? error.message : "PDF를 만들지 못했습니다.");
     } finally {
@@ -863,21 +870,23 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
   return (
     <div role="dialog" aria-labelledby="month-report-title" style={{ position: "fixed", inset: 0, zIndex: 70, background: "var(--bg)", overflow: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 16px" }}>
-        <b id="month-report-title">{label} 결과 보고</b>
+        <b id="month-report-title">{label} 점검 총괄표</b>
         <button type="button" className="mini" onClick={onClose}>닫기</button>
       </div>
       <div style={{ padding: "0 16px 32px", maxWidth: 720 }}>
-        <p className="note" style={{ marginTop: 0 }}>제출 {result.submitted}/{result.total}곳 · ◯ {result.marks.O} · △ {result.marks.T} · ✕ {result.marks.X}. 기안문 본문을 복사하고, 붙임 1은 총괄표 PDF로 받아요.</p>
-        {settings.office ? <p className="note">수신·근거: {settings.office}</p> : <p className="note">설정에 관할 교육지원청을 적으면 근거와 수신에 들어가요.</p>}
+        <p className="note" style={{ marginTop: 0 }}>기안문은 내부결재입니다. 본문을 복사하고, 붙임은 점검 총괄표 PDF로 받아요. 제출 {result.submitted}/{result.total}곳 · ◯ {result.marks.O} · △ {result.marks.T} · ✕ {result.marks.X}</p>
+        {settings.office ? <p className="note">근거에 {settings.office} 공문(문서번호)이 들어갑니다. 수신은 내부결재입니다.</p> : <p className="note">관할 교육지원청이 없으면 근거는 법률과 지침만 적습니다. 수신은 내부결재입니다.</p>}
+        <h4 style={{ margin: "16px 0 6px" }}>1. 기안문 본문</h4>
+        <textarea aria-label="기안문 초안" readOnly value={body} style={{ display: "block", width: "100%", minHeight: 280, boxSizing: "border-box", marginTop: 8, padding: 12, borderRadius: 12, border: "1px solid var(--line2)", background: "var(--card)", color: "var(--text)", whiteSpace: "pre-wrap" }} />
+        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} onClick={() => void navigator.clipboard.writeText(body).then(() => setNote("기안문 본문을 복사했어요."))}>기안문 본문 복사</button>
+        <h4 style={{ margin: "18px 0 6px" }}>2. 붙임. 점검 총괄표</h4>
+        <p className="note" style={{ marginTop: 0 }}>붙임 1. 점검 총괄표 1부. 이 PDF를 기안문과 함께 제출해요.</p>
         <label className="note" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
           <input type="checkbox" checked={photos} onChange={(event) => setPhotos(event.target.checked)} />
-          총괄표에 사진 축소본 넣기
+          점검 총괄표에 사진 축소본 넣기
         </label>
-        <textarea aria-label="기안문 초안" readOnly value={body} style={{ display: "block", width: "100%", minHeight: 280, boxSizing: "border-box", marginTop: 8, padding: 12, borderRadius: 12, border: "1px solid var(--line2)", background: "var(--card)", color: "var(--text)", whiteSpace: "pre-wrap" }} />
-        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} onClick={() => void navigator.clipboard.writeText(body).then(() => setNote("기안문 본문을 복사했어요."))}>본문 복사</button>
-        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("both")}>총괄표·기안문 PDF 받기</button>
-        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("summary")}>총괄표만</button>
-        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("gian")}>기안문만</button>
+        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("summary")}>붙임: 점검 총괄표 PDF 받기</button>
+        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("gian")}>기안문 PDF 받기</button>
         {busy ? <p className="note">{busy}</p> : null}
         {note ? <p className="note">{note}</p> : null}
       </div>
@@ -979,7 +988,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         )) : <div className="empty" style={{ padding: 12 }}>이 달 고장 기록이 없어요.</div>}
       </div>
       <ChecklistBoard ym={ym} label={snap.label} />
-      <button className="btn" type="button" onClick={() => setFlow(true)}>📋 이 달 결과 보고 만들기</button>
+      <button className="btn" type="button" onClick={() => setFlow(true)}>📋 점검 총괄표 만들기</button>
       <div className="card" style={{ marginTop: 12 }}><h4>🔁 반복 발생 <small>최근 6개월 · 2회 이상</small></h4>
         {repeatRows.length ? repeatRows.map(([name, count]) => (
           <div key={name} className="row"><div className="nm">{name}</div><span className="pill red">{count}회</span></div>

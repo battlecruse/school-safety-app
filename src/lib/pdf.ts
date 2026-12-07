@@ -90,8 +90,9 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
   const pageWidth = 210;
   const pageHeight = 297;
+  const contentMm = pageHeight - 12;
   const cssWidth = node.clientWidth || 794;
-  const pageCss = cssWidth * (pageHeight / pageWidth);
+  const pageCss = cssWidth * (contentMm / pageWidth);
   const totalCss = Math.max(node.scrollHeight, node.offsetHeight, 1);
   const starts = pageBreaks(totalCss, pageCss, blockBoxes(node));
   const ratio = canvas.height / totalCss;
@@ -99,8 +100,8 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   const pageCanvas = document.createElement("canvas");
   const context = pageCanvas.getContext("2d");
   if (!context) throw new Error("보고서를 그리지 못했습니다.");
-  let page = 0;
-  for (let index = 0; index < offsets.length && page < 40; index += 1) {
+  const shots: { data: string; heightMm: number }[] = [];
+  for (let index = 0; index < offsets.length && shots.length < 40; index += 1) {
     const offset = offsets[index] ?? 0;
     const end = index + 1 < offsets.length ? offsets[index + 1] ?? canvas.height : canvas.height;
     const slice = Math.max(0, end - offset);
@@ -115,11 +116,17 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
     for (let pixel = 0; pixel < full.length; pixel += 64) {
       if (full[pixel] < 248 || full[pixel + 1] < 248 || full[pixel + 2] < 248) ink += 1;
     }
-    if (page > 0 && ink < 12) continue;
-    if (page > 0) pdf.addPage();
-    pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pageWidth, (slice * pageWidth) / canvas.width);
-    page += 1;
+    if (shots.length > 0 && ink < 12) continue;
+    shots.push({ data: pageCanvas.toDataURL("image/jpeg", 0.92), heightMm: (slice * pageWidth) / canvas.width });
   }
+  shots.forEach((shot, index) => {
+    if (index > 0) pdf.addPage();
+    pdf.addImage(shot.data, "JPEG", 0, 0, pageWidth, shot.heightMm);
+    pdf.setFont("helvetica", "normal");
+    pdf.setFontSize(9);
+    pdf.setTextColor(90, 98, 112);
+    pdf.text(`${index + 1} / ${shots.length}`, pageWidth / 2, pageHeight - 5, { align: "center" });
+  });
   return pdf.output("blob");
 }
 
@@ -128,7 +135,7 @@ export async function htmlToPdf(html: string, frame?: HTMLIFrameElement | null) 
   if (ready) return paintPdf(ready);
   const parsed = new DOMParser().parseFromString(html, "text/html");
   const style = document.createElement("style");
-  style.textContent = `${[...parsed.querySelectorAll("style")].map((node) => node.textContent || "").join("\n")}.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#1f2937;width:794px;max-width:none;max-height:none;overflow:visible;box-sizing:border-box;padding:36px;background:#fff}`;
+  style.textContent = `${[...parsed.querySelectorAll("style")].map((node) => node.textContent || "").join("\n")}.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#1f2937;width:794px;max-width:none;max-height:none;overflow:visible;box-sizing:border-box;background:#fff}`;
   const host = document.createElement("div");
   host.className = "report-pdf-sheet";
   host.style.cssText = "position:absolute;left:0;top:0;z-index:60;pointer-events:none;width:794px;max-width:none;max-height:none;overflow:visible;background:#fff";
