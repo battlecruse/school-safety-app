@@ -19,12 +19,12 @@ export function AdminReports() {
   const yl = yearLabel(settings.yearMode);
   return (
     <div className="space-y-3">
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
+      <section className="rounded-2xl bg-card p-4 shadow-sm">
         <h2 id="pdf-report" className="font-semibold">📄 보고서 PDF</h2>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">‘안전점검보고서PDF_그록’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요.</p>
         <label className="mt-2 block text-sm">
           월
-          <select className="mt-1 w-full rounded-xl border border-border bg-white px-3 py-2" value={ym} onChange={(event) => setYm(event.target.value)}>
+          <select className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2" value={ym} onChange={(event) => setYm(event.target.value)}>
             {recentMonths().map((month) => (
               <option key={month} value={month}>{month}</option>
             ))}
@@ -35,7 +35,7 @@ export function AdminReports() {
           <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author: app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>📚 {yl} 전체 보고서</Button>
         </div>
       </section>
-      <section className="rounded-2xl bg-white p-4 shadow-sm">
+      <section className="rounded-2xl bg-card p-4 shadow-sm">
         <h2 className="font-semibold">📎 법정점검 증빙</h2>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">증빙(PDF·사진)을 올리면 &apos;증빙서류/항목&apos; 폴더에 저장되고, 최근실시일이 기록되며 다음 예정일이 주기만큼 미뤄집니다.</p>
         {app.legal.map((item) => (
@@ -88,7 +88,7 @@ function ReportPreview({ report, onClose }: { report: BuiltReport; onClose: () =
 
   return (
     <div className="fixed inset-0 z-50 flex flex-col bg-[#e8edf7]">
-      <div className="flex items-center justify-between gap-2 border-b bg-white px-3 py-2">
+      <div className="flex items-center justify-between gap-2 border-b bg-card px-3 py-2">
         <b className="truncate text-sm">{report.title}</b>
         <button className="shrink-0 rounded-lg px-2 py-1 text-sm text-primary" onClick={onClose}>닫기</button>
       </div>
@@ -99,7 +99,7 @@ function ReportPreview({ report, onClose }: { report: BuiltReport; onClose: () =
           <p className="text-center text-sm">{localError || "보고서를 그리는 중…"}</p>
         )}
       </div>
-      <div className="space-y-2 border-t bg-white p-3">
+      <div className="space-y-2 border-t bg-card p-3">
         {working ? <p className="text-center text-sm">{working}</p> : null}
         {localError ? <p className="text-center text-sm text-destructive">{localError}</p> : null}
         <div className="grid grid-cols-2 gap-2">

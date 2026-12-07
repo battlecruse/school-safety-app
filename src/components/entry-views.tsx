@@ -73,7 +73,7 @@ export function WelcomeView() {
         <p className="py-2 text-center text-sm text-muted-foreground">초대 링크가 있으면 로그인한 뒤 바로 연결됩니다.</p>
       </div>
       {app.error ? (
-        <p className="mt-4 rounded-xl bg-red-50 px-3 py-2 text-sm text-destructive" role="alert">
+        <p className="mt-4 rounded-xl bg-[var(--red-bg)] px-3 py-2 text-sm text-[var(--red-tx)]" role="alert">
           {app.error}
         </p>
       ) : null}

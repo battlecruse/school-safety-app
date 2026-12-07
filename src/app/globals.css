@@ -2,21 +2,23 @@
 @import "./orig.css";
 
 :root {
-  --background: #f4f6fb;
-  --foreground: #151a2d;
-  --card: #ffffff;
-  --card-foreground: #151a2d;
-  --primary: #3b4cca;
-  --primary-foreground: #f4f6ff;
-  --secondary: #e8edff;
-  --secondary-foreground: #1e2a5e;
-  --surface-muted: #e7eaf3;
-  --muted-foreground: #646b82;
-  --accent: #eef1ff;
-  --destructive: #e5484d;
-  --border: #d9deee;
-  --ring: #3b4cca;
+  --background: var(--bg);
+  --foreground: var(--text);
+  --card-foreground: var(--text);
+  --primary: var(--brand);
+  --primary-foreground: #ffffff;
+  --secondary: var(--brand-soft);
+  --secondary-foreground: var(--text);
+  --surface-muted: var(--gray-bg);
+  --muted-foreground: var(--muted);
+  --accent: var(--brand-soft);
+  --destructive: var(--red);
+  --border: var(--line2);
+  --ring: var(--brand);
   --radius: 1rem;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --primary-foreground: #0f1220; }
 }
 
 @theme inline {
@@ -38,9 +40,6 @@
   --font-sans: "Pretendard", "Apple SD Gothic Neo", "Noto Sans KR", "Malgun Gothic", sans-serif;
 }
 
-:root {
-  --muted: #646b82;
-}
 
 body {
   font-family: var(--font-sans);

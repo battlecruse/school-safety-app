@@ -48,6 +48,7 @@ import { blankLocation } from "@/lib/school-data";
 import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
+import { Toast } from "./bits";
 import { Facility } from "./facility";
 
 const CHECKER_KEY = "safety.checker";
@@ -167,6 +168,7 @@ function Frame() {
   return (
     <>
       {screen}
+      <Toast text={model.notice} />
       {model.updateReady ? <UpdateBanner onUpdate={() => void model.applyUpdate()} /> : null}
     </>
   );
@@ -178,11 +180,10 @@ function PageWrap({ choose }: { choose: ReactNode }) {
     <div className="min-h-dvh">
       {model.busy ? <p className="px-5 pt-4 text-sm text-primary">{model.busy}</p> : null}
       {model.error ? (
-        <p className="mx-5 mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-destructive" role="alert">
+        <p className="mx-5 mt-3 rounded-xl bg-[var(--red-bg)] px-3 py-2 text-sm text-[var(--red-tx)]" role="alert">
           {model.error}
         </p>
       ) : null}
-      {model.notice ? <p className="mx-5 mt-3 rounded-xl bg-accent px-3 py-2 text-sm">{model.notice}</p> : null}
       {choose}
     </div>
   );
@@ -194,6 +195,11 @@ function useSchoolApp(): AppModel {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = window.setTimeout(() => setNotice(null), 2200);
+    return () => window.clearTimeout(timer);
+  }, [notice]);
   const [user, setUser] = useState<User | null>(null);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -369,7 +375,12 @@ function useSchoolApp(): AppModel {
       if (params.get("demo") === "1") {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
         const staffPreview = params.get("as") === "staff";
-        const demoUser = staffPreview ? { email: "lee@happy.school.kr", name: "이하은" } : built.user;
+        const emptyPreview = params.get("as") === "empty";
+        const demoUser = emptyPreview
+          ? { email: "gwangyoung@example.com", name: "이광영" }
+          : staffPreview
+            ? { email: "lee@happy.school.kr", name: "이하은" }
+            : built.user;
         apply(built.snapshot, demoUser, DEMO_CONNECTION, true);
         const view = staffPreview ? null : params.get("view");
         if (view === "setup") setPhase("setup");

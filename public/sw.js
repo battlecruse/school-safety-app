@@ -1,4 +1,4 @@
-const CACHE = "safety-pwa-3";
+const CACHE = "safety-pwa-4";
 const ROOT = new URL("./", self.location.href).pathname.replace(/\/$/, "");
 const path = (suffix) => `${ROOT}${suffix}`;
 const PRECACHE = [path("/"), path("/offline.html"), path("/manifest.webmanifest"), path("/icons/icon-192.png"), path("/icons/icon-512.png")];

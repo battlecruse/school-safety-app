@@ -40,6 +40,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
     { name: "이하은", email: "lee@happy.school.kr", fields: "설비", notify: true, phone: "01077779012", coAdmin: false, pinHash: "" },
     { name: "최도윤", email: "choi@happy.school.kr", fields: "전기·가스", notify: true, phone: "01022223456", coAdmin: false, pinHash: "" },
     { name: "정하늘", email: "jung@happy.school.kr", fields: "교외시설", notify: false, phone: "01088880000", coAdmin: false, pinHash: "" },
+    { name: "이광영", email: "gwangyoung@example.com", fields: "", notify: false, phone: "", coAdmin: false, pinHash: "" },
   ];
   const today = localDay(new Date().toISOString());
   const records: Fault[] = [

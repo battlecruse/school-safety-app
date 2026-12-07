@@ -26,7 +26,7 @@
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); font-size: 16px; line-height: 1.45; -webkit-font-smoothing: antialiased; word-break: keep-all; overflow-wrap: anywhere; }
-  button, input, select, textarea { font-family: inherit; font-size: inherit; color: inherit; }
+  button, input, select, textarea { font-family: inherit; font-size: inherit; }
   button { cursor: pointer; }
   .hidden { display: none !important; }
   .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
@@ -289,10 +289,10 @@
   .stat b { display: block; font-size: 26px; font-weight: 800; letter-spacing: -.5px; }
   .stat small { font-size: 13px; color: var(--muted); font-weight: 600; }
   .stat.red b { color: var(--red); } .stat.orange b { color: var(--orange); } .stat.green b { color: var(--green); } .stat.blue b { color: var(--brand); }
-  .ring { display: flex; align-items: center; gap: 18px; }
-  .ring svg { flex: none; }
-  .ring .tx b { display: block; font-size: 17px; font-weight: 800; }
-  .ring .tx small { color: var(--muted); font-size: 13.5px; }
+  .donut { display: flex; align-items: center; gap: 18px; }
+  .donut svg { flex: none; }
+  .donut .tx b { display: block; font-size: 17px; font-weight: 800; }
+  .donut .tx small { color: var(--muted); font-size: 13.5px; }
   .hb { display: flex; align-items: center; gap: 10px; font-size: 14px; margin: 10px 0; }
   .hb span { width: 86px; flex: none; white-space: nowrap; font-weight: 600; }
   .hb .b { flex: 1; height: 12px; border-radius: 6px; background: var(--gray-bg); overflow: hidden; }
@@ -405,7 +405,7 @@
   .flow div small { display: block; font-size: 11px; font-weight: 600; }
   .flow i { font-style: normal; color: var(--muted); font-weight: 800; }
   .btnrow { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
-  .drop { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 110px; border: 2px dashed var(--line2); border-radius: 16px; background: var(--brand-soft); color: var(--brand); font-weight: 800; font-size: 15px; text-align: center; cursor: pointer; padding: 14px; }
+  .drop { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 110px; border: 2px dashed var(--line2); border-radius: 16px; background: var(--brand-soft); color: var(--brand); font-weight: 800; font-size: 15px; text-align: center; cursor: pointer; padding: 14px; }
   .drop.on { border-color: var(--brand); }
   .drop small { font-weight: 600; font-size: 12.5px; opacity: .8; }
   .drop input { position: absolute; width: 1px; height: 1px; opacity: 0; }
@@ -426,7 +426,7 @@
 .updbar button { margin: 0; width: auto; min-height: 36px; padding: 0 14px; border-radius: 999px; background: #fff; color: var(--navy); font-weight: 800; border: none; }
 @media (min-width: 900px) { .updbar { bottom: 96px; width: 560px; } }
 .linkb { border: none; background: none; color: var(--brand); font-weight: 700; font-size: 13px; padding: 0; }
-.nav { background: #fff; backdrop-filter: none; -webkit-backdrop-filter: none; }
+.nav { background: var(--card); backdrop-filter: none; -webkit-backdrop-filter: none; }
 button.sumchip { font: inherit; cursor: pointer; }
 .hd-act.icon { width: 40px; padding: 0; justify-content: center; }
 .card.rep h5 { margin: 0; font-size: 16px; }

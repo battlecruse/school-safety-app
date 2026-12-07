@@ -2,12 +2,12 @@
 
 import { useState } from "react";
 import { FIELD_ICON } from "@/lib/catalog";
-import { CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, nid, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
+import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
-import { LegalLinks, ModeNote, QrImage } from "./bits";
+import { LegalLinks, QrImage } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
 import { ManualSheet } from "./manual-sheet";
@@ -61,11 +61,11 @@ export function Facility() {
                 <button className="hd-act icon pinb" type="button" aria-label={app.adminMode ? "담당자 모드로 돌아가기" : "관리자 모드로 전환"} onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>🔐</button>
               </div>
               <div className="hello">
-                {!app.adminMode && app.checkerName ? (
+                {!app.adminMode && app.checkerName && mineIds.length ? (
                   `${app.checkerName} 선생님 · 담당 장소 ${mineIds.length}곳`
                 ) : (
                   <>
-                    {hi}{app.checkerName ? `, ${app.checkerName} 선생님` : ""} 👋
+                    {hi} 👋
                     <small>{safetyTitle(settings.checkDay)}</small>
                   </>
                 )}
@@ -74,7 +74,6 @@ export function Facility() {
                 <span className={`sumchip${open.some((row) => row.due && row.due < localDay(new Date().toISOString())) ? " warn" : ""}`}>🛠️ 미처리 <b>{open.length}</b></span>
                 <span className={`sumchip${lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode) ? " warn" : ""}`}>⏰ 점검 지연 <b>{lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode)}</b></span>
                 <span className="sumchip">✅ 이번 주기 점검률 <b>{pct(app.locations, app.records, settings.checkDay, mineIds, app.adminMode)}%</b></span>
-                <button className="sumchip" type="button" aria-label="새로고침" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻ 새로고침</button>
               </div>
             </>
           ) : (
@@ -88,7 +87,6 @@ export function Facility() {
                   <small>{head.small}</small>
                   <b>{head.title}</b>
                 </div>
-                {app.tab === "admin" ? null : <button className="hd-act icon" type="button" aria-label="새로고침" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻</button>}
               </div>
               {app.tab === "report" && !wizard.done ? (
                 <div className="steps">
@@ -105,18 +103,11 @@ export function Facility() {
       {app.busy ? <p className="px-4 pt-3 text-sm text-primary">{app.busy}</p> : null}
       {compressing ? <p className="px-4 pt-2 text-sm text-primary">사진 줄이는 중</p> : null}
       {app.error ? (
-        <p className="mx-4 mt-3 rounded-xl bg-red-50 px-3 py-2 text-sm text-destructive" role="alert">
+        <p className="mx-4 mt-3 rounded-xl bg-[var(--red-bg)] px-3 py-2 text-sm text-[var(--red-tx)]" role="alert">
           {app.error}
           <button className="ml-2 underline" onClick={app.clearError}>닫기</button>
         </p>
       ) : null}
-      {app.notice ? (
-        <p className="mx-4 mt-3 rounded-xl bg-white px-3 py-2 text-sm shadow-sm">
-          {app.notice}
-          <button className="ml-2 underline" onClick={app.clearNotice}>닫기</button>
-        </p>
-      ) : null}
-
       <main className="wrap">
         {!app.checkerName && !app.adminMode ? (
           <NameGate onPick={() => setNameOpen(true)} />
@@ -156,6 +147,7 @@ export function Facility() {
 
         {app.checkerName && app.tab === "check" ? (
           <CheckList
+            onPick={() => setNameOpen(true)}
             onOk={(id) => confirm("이상 없음으로 기록할까요?", "점검 결과를 \"이상 없음\"으로 기록합니다.", "✅ 이상 없음", () => void app.saveOk([id]))}
             onBad={(id) => {
               const loc = app.locations.find((l) => l.id === id);
@@ -186,7 +178,7 @@ export function Facility() {
         {app.tab === "dash" && app.adminMode ? <Dash /> : null}
 
         {app.tab === "admin" && !app.adminMode ? (
-          <section className="rounded-2xl bg-white p-6 text-center shadow-sm">
+          <section className="rounded-2xl bg-card p-6 text-center shadow-sm">
             <p className="text-3xl">🔐</p>
             <p className="mt-2 font-semibold">관리자 모드에서만 볼 수 있어요</p>
             <p className="mt-1 text-sm text-muted-foreground">🔐 버튼으로 관리자 모드에 들어오세요.</p>
@@ -335,7 +327,7 @@ function pct(locations: Location[], records: Fault[], checkDay: number, mine: st
 
 function NameGate({ onPick }: { onPick: () => void }) {
   return (
-    <section className="rounded-2xl bg-white p-6 text-center shadow-sm">
+    <section className="rounded-2xl bg-card p-6 text-center shadow-sm">
       <p className="text-3xl">🛡️</p>
       <h2 className="mt-2 text-lg font-semibold">안녕하세요, 선생님! 👋</h2>
       <p className="mt-2 text-sm text-muted-foreground">이름과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요.</p>
@@ -469,9 +461,9 @@ function Home({
           ) : null}
         </div>
         <div className="col">
-          <div className="sec-t">👤 {app.checkerName ? `${app.checkerName} 선생님 담당` : "내 담당 장소"} <small><button className="linkb" type="button" onClick={onSwitch}>{app.checkerName ? "🔄 다른 사람으로 접속" : "이름 고르기"}</button></small></div>
+          <div className="sec-t">👤 {mine.length && app.checkerName ? `${app.checkerName} 선생님 담당` : "내 담당 장소"} <small><button className="linkb" type="button" onClick={onSwitch}>{mine.length && app.checkerName ? "🔄 다른 사람으로 접속" : "이름 고르기"}</button></small></div>
           <div className="card" style={{ padding: "4px 14px" }}>
-            {mine.length ? mine.slice(0, 6).map((loc) => <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />) : <div className="empty" style={{ padding: "18px 6px" }}><div className="art">🗂️</div>맡은 장소가 아직 없어요.<br />고장은 [신고]에서 알려 주세요.</div>}
+            {mine.length ? mine.slice(0, 6).map((loc) => <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />) : <div className="empty" style={{ padding: "18px 6px" }}><div className="art">🗂️</div>이름을 고르면 내 담당 장소만 먼저 보여 드려요.</div>}
           </div>
           {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 내 장소 {left.length}곳 모두 이상 없음</button> : null}
         </div>
@@ -504,26 +496,53 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
   );
 }
 
-function CheckList({ onOk, onBad, onAll }: { onOk: (id: string) => void; onBad: (id: string) => void; onAll: (ids: string[]) => void }) {
+function CheckList({ onPick, onOk, onBad, onAll }: { onPick: () => void; onOk: (id: string) => void; onBad: (id: string) => void; onAll: (ids: string[]) => void }) {
   const app = useApp();
   const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.checkerName, app.user?.email || "").includes(loc.id));
   const left = mine.filter((loc) => placeCycle(loc, app.records, app.settings?.checkDay || 4).state !== "done");
   const done = mine.length - left.length;
   const pctMine = mine.length ? Math.round((done * 100) / mine.length) : 0;
+  if (!mine.length) {
+    return (
+      <div>
+        <section className="card">
+          <div className="mehead">
+            <span className="me-av">?</span>
+            <div className="me-tx">
+              <b>이름을 골라 주세요</b>
+              <small>담당 장소가 정해지지 않았어요</small>
+            </div>
+            <button className="mini" type="button" onClick={onPick}>고르기</button>
+          </div>
+          <p className="note">아무 장소나 점검할 수 있어요</p>
+        </section>
+        <div className="empty">
+          <div className="art">🗂️</div>
+          <b>담당 장소가 아직 없어요</b>
+          고장은 [신고]에서 어느 장소든 고를 수 있어요.
+        </div>
+      </div>
+    );
+  }
   return (
-    <div className="space-y-3">
+    <div>
       <section className="card">
-        <b>{app.checkerName} 선생님</b>
-        <p className="text-sm text-muted-foreground">담당 장소 {mine.length}곳 · 이번 주기 {done}곳 완료</p>
-        <div className="mt-2 h-2 overflow-hidden rounded-full bg-muted"><div className="h-full bg-green-600" style={{ width: `${pctMine}%` }} /></div>
-        {left.length ? (
-          <Button className="mt-3 w-full bg-green-600 hover:bg-green-700" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 남은 {left.length}곳 모두 이상 없음</Button>
-        ) : (
-          <p className="mt-3 text-center text-sm">🎉 이번 주기 내 장소 점검을 모두 마쳤어요!</p>
-        )}
+        <div className="mehead">
+          <span className="me-av">{(app.checkerName || "?").slice(0, 1)}</span>
+          <div className="me-tx">
+            <b>{app.checkerName} 선생님</b>
+            <small>담당 장소 {mine.length}곳 · 이번 주기 {done}곳 완료</small>
+          </div>
+          <button className="mini" type="button" onClick={onPick}>바꾸기</button>
+        </div>
       </section>
-      <h2 className="text-sm font-semibold">📌 내 담당 장소</h2>
-      <div className="rounded-2xl bg-white p-2 shadow-sm">
+      <section className="card">
+        <div className="prog-h"><span>내 점검 진행률</span><b>{done}/{mine.length} · {pctMine}%</b></div>
+        <div className="pbar big"><i style={{ width: `${pctMine}%` }} /></div>
+        {left.length ? null : <p className="note">🎉 이번 주기 내 장소 점검을 모두 마쳤어요!</p>}
+      </section>
+      {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 남은 {left.length}곳 모두 이상 없음</button> : null}
+      <div className="card" style={{ padding: "4px 14px", marginTop: 12 }}>
         {mine.map((loc) => (
           <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />
         ))}
@@ -559,7 +578,7 @@ function OtherPlaces({ onOk, onBad }: { onOk: (id: string) => void; onBad: (id: 
             ["over", "지연"],
           ] as const
         ).map(([id, label]) => (
-          <button key={id} className={`rounded-full px-3 py-1 ${kind === id ? "bg-primary text-white" : "bg-[#f4f6fb]"}`} onClick={() => setKind(id)}>{label}</button>
+          <button key={id} className={`rounded-full px-3 py-1 ${kind === id ? "bg-primary text-primary-foreground" : "bg-[var(--gray-bg)]"}`} onClick={() => setKind(id)}>{label}</button>
         ))}
       </div>
       {buildings.map((building) => (
@@ -680,9 +699,17 @@ function OpenList({
         })}
         {!list.length ? <div className="empty"><div className="art">🎉</div>처리할 고장이 없어요!<br />모든 시설이 안전하게 관리되고 있어요.</div> : null}
       </div>
-      <Modal open={Boolean(current)} title={current ? `${FIELD_ICON[current.field] || ""} ${current.etc || current.item}` : ""} onClose={() => setOpenId(null)}>
-        {current ? <FaultDetail row={current} compressing={compressing} setCompressing={setCompressing} onClose={() => setOpenId(null)} /> : null}
-      </Modal>
+      {current ? (
+        <div className="sheet-bg" onClick={() => setOpenId(null)}>
+          <div className="sheet" role="dialog" aria-modal="true" aria-label={current.etc || current.item} onClick={(event) => event.stopPropagation()}>
+            <h3>
+              {FIELD_ICON[current.field] || ""} {current.etc || current.item}
+              <button className="xbtn" type="button" aria-label="닫기" onClick={() => setOpenId(null)}>✕</button>
+            </h3>
+            <FaultDetail row={current} compressing={compressing} setCompressing={setCompressing} onClose={() => setOpenId(null)} />
+          </div>
+        </div>
+      ) : null}
     </div>
   );
 }
@@ -702,42 +729,53 @@ function FaultDetail({
   const [note, setNote] = useState(row.doneNote);
   const [after, setAfter] = useState<Blob | undefined>();
   const [thumb, setThumb] = useState(row.afterUrl);
+  const today = localDay(new Date().toISOString());
+  const days = row.due ? Math.round((Date.parse(row.due) - Date.parse(today)) / 86400000) : null;
+  const duePill = days === null ? "기한 없음" : days < 0 ? `⏰ ${-days}일 지남` : days === 0 ? "⏰ 오늘 마감" : `D-${days}`;
   return (
     <div>
-      <p className="mb-2"><span className="rounded-full bg-[#f4f6fb] px-2 py-0.5 text-sm">{statusBadge(row.status, row.urgent)}</span></p>
-      <p>위치 {row.location}</p>
-      <p>분야 {row.field}</p>
-      <p>담당자 {row.owner || "-"}</p>
-      <p>조치기한 {row.due || "-"}</p>
-      <p>신고 {formatWhen(row.at)} · {row.checker}</p>
-      {row.memo ? <p>메모 {row.memo}</p> : null}
-      <div className="mt-3 grid grid-cols-2 gap-2 text-center text-xs">
-        <div>
-          <div className="grid h-24 place-items-center rounded-xl bg-muted">{row.beforeUrl ? <img src={row.beforeUrl} alt="조치 전" className="max-h-24" /> : "사진 없음"}</div>
+      <div className="pills">
+        {row.urgent ? <span className="pill urg">🚨 긴급·사용 금지</span> : null}
+        <span className={`pill ${row.status === "수리중" ? "rep" : "new"}`}>{statusBadge(row.status, false)}</span>
+        <span className={`pill ${days !== null && days <= 0 ? "red" : "gray"}`}>{duePill}</span>
+      </div>
+      <div className="kv">
+        <div><b>위치</b> {row.location}</div>
+        <div><b>분야</b> {row.field}</div>
+        <div><b>담당자</b> {row.owner || "-"}</div>
+        <div><b>조치기한</b> {row.due || "-"}</div>
+        <div><b>신고</b> {formatWhen(row.at)} · {row.checker}</div>
+        {row.memo ? <div><b>메모</b> {row.memo}</div> : null}
+      </div>
+      <div className="pair">
+        <figure>
+          <div className="ph">{row.beforeUrl ? <img src={row.beforeUrl} alt="조치 전" /> : "사진 없음"}</div>
           조치 전
-        </div>
-        <label>
-          <div className="grid h-24 place-items-center rounded-xl bg-muted">{thumb ? <img src={thumb} alt="조치 후" className="max-h-24" /> : "📷 조치 후"}</div>
+        </figure>
+        <figure>
+          <label className="ph">
+            {thumb ? <img src={thumb} alt="조치 후" /> : "📷 조치 후 사진 찍기"}
+            <input
+              className="sr-only"
+              type="file"
+              accept="image/*"
+              capture="environment"
+              aria-label="조치 후 사진"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (!file) return;
+                setCompressing(true);
+                void compressPhoto(file, qualityOf(app.settings), `조치 후 · ${todayStamp()} · ${row.location}`)
+                  .then(({ blob }) => {
+                    setAfter(blob);
+                    setThumb(URL.createObjectURL(blob));
+                  })
+                  .finally(() => setCompressing(false));
+              }}
+            />
+          </label>
           조치 후 (완료 시 필수)
-          <input
-            className="sr-only"
-            type="file"
-            accept="image/*"
-            capture="environment"
-            aria-label="조치 후 사진"
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              if (!file) return;
-              setCompressing(true);
-              void compressPhoto(file, qualityOf(app.settings), `조치 후 · ${todayStamp()} · ${row.location}`)
-                .then(({ blob }) => {
-                  setAfter(blob);
-                  setThumb(URL.createObjectURL(blob));
-                })
-                .finally(() => setCompressing(false));
-            }}
-          />
-        </label>
+        </figure>
       </div>
       <Field label="진행·조치 내용">
         <TextArea placeholder="예: 업체 연락함 / 소화기 교체 완료" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -783,7 +821,11 @@ function Dash() {
     .sort((a, b) => order[a.result as keyof typeof order] - order[b.result as keyof typeof order]);
   const overdue = open.filter((row) => row.due && row.due < localDay(new Date().toISOString())).length;
   const circ = 2 * Math.PI * 34;
+  const rate = active.length ? Math.round((done / active.length) * 100) : 0;
   const arc = active.length ? (done / active.length) * circ : 0;
+  const checkDue = periodOf("월간", localDay(new Date().toISOString()), settings.checkDay).due;
+  const remindDue = addDays(checkDue, settings.followDays || 0);
+  const slash = (ymd: string) => ymd.slice(5).replace("-", "/");
   const newN = open.filter((row) => row.status === "접수").length;
   const repN = open.filter((row) => row.status === "수리중").length;
   return (
@@ -794,23 +836,27 @@ function Dash() {
         <div className="stat green"><b>{doneMonth}</b><small>이번 달 완료</small></div>
       </div>
       <div className="card" style={{ marginTop: 12 }}>
-        <div className="ring">
+        <div className="donut">
           <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden>
             <circle cx="44" cy="44" r="34" fill="none" stroke="var(--gray-bg)" strokeWidth="10" />
             <circle cx="44" cy="44" r="34" fill="none" stroke="var(--green)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
+            <text x="44" y="49" textAnchor="middle" fontSize="18" fontWeight="800" fill="var(--text)">{rate}%</text>
           </svg>
-          <div className="tx"><b>이번 달 점검 {done}/{active.length}곳</b><small>안전점검일 {settings.checkDay}일</small>
+          <div className="tx"><b>이번 달 점검 {done}/{active.length}곳</b><small>안전점검일 {slash(checkDue)} · 재알림 {slash(remindDue)}</small>
             <div className="pills"><span className="pill new">📥 접수 {newN}</span><span className="pill rep">🔧 수리중 {repN}</span></div>
           </div>
         </div>
       </div>
       <div className="card"><h4>장소별 점검 현황 <small>미점검 먼저</small></h4>
-        {monthRows.map((row) => (
+        {monthRows.map((row) => {
+          const banned = app.records.some((fault) => fault.locId === row.id && fault.urgent && !fault.test && (fault.status === "접수" || fault.status === "수리중"));
+          return (
           <div key={row.id} className="row">
-            <div className="nm">📍 {row.name}<small>담당 {row.owner}</small></div>
+            <div className="nm">{banned ? "🚫" : "📍"} {row.name}<small>담당 {row.owner}</small></div>
             {row.result === "이상없음" ? <span className="pill ok">✅ 이상없음</span> : row.result === "이상발견" ? <span className="pill bad">⚠️ 이상발견</span> : <span className="pill gray">⬜ 미점검</span>}
           </div>
-        ))}
+          );
+        })}
       </div>
       <div className="card"><h4>이번 달 분야별 고장</h4>
         {fields.length ? fields.map((row) => (
@@ -1026,7 +1072,6 @@ function Admin({
       {adm === "dash" ? <OpsDash /> : null}
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
       {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
-      <button className="btn soft" type="button" disabled={Boolean(app.busy)} onClick={() => void app.refresh()}>↻ 새로고침</button>
       <div className="mt-4 space-y-2 text-center text-sm">
         <button className="linkb" type="button" onClick={onManual}>📖 사용설명서</button>
         <LegalLinks />
@@ -1040,11 +1085,6 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
   const [coMail, setCoMail] = useState(Boolean(app.settings?.coMail));
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"on" | "off">("on");
-  const [preview, setPreview] = useState<ReturnType<typeof diffPlaces> | null>(null);
-  const [parsed, setParsed] = useState<ReturnType<typeof parsePlaceRows> | null>(null);
-  const [deactivate, setDeactivate] = useState(true);
-  const [importError, setImportError] = useState("");
-  const [fileName, setFileName] = useState("");
   const shown = app.locations.filter((loc) => (activeTab === "on" ? loc.active : !loc.active) && (!query.trim() || `${locText(loc)} ${loc.owner}`.includes(query.trim())));
   const buildings = [...new Set(shown.map((loc) => (loc.type === "교외" ? "🌳 교외" : `🏢 ${loc.building || "기타"}`)))];
   const free = [...new Set(app.records.filter((row) => !row.locId && row.location).map((row) => row.location))];
@@ -1052,7 +1092,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
   return (
     <div>
       <section className="card">
-        <h4>👥 담당자 · 공동관리자</h4>
+        <h4>👥 담당자 · 공동관리자 <small>{app.people.filter((person) => person.coAdmin).length}명 지정</small></h4>
         <p className="note">
           ① 선생님 옆 공동관리자를 체크해요. ② 그 선생님이 이름 확인 뒤 🔐에서 처음 비밀번호 1234로 들어와요. ③ 들어온 뒤 내 PIN으로 바꾸면 본인 PIN으로 들어와요. PIN을 잊었으면 PIN 초기화를 눌러 주세요.
         </p>
@@ -1076,6 +1116,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
           </div>
         ))}
       </section>
+      <PlaceImport />
       <section className="card">
         <h4>📍 점검 장소 <small>{using}곳 사용 중</small></h4>
         <div className="srch"><input type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} /></div>
@@ -1116,69 +1157,105 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         ) : null}
         <button className="btn" type="button" onClick={onAdd}>＋ 장소 추가</button>
       </section>
-      <section className="card">
-        <h4>📥 엑셀로 한 번에 등록 <small>선택</small></h4>
-        <p className="note">양식에 <b>구역/건물 · 층 · 장소명 · 점검분야 · 점검주기 · 담당자 · 연락/메일 · 비고</b>를 채워 올리면, 바뀌는 내용을 먼저 보여 드려요.</p>
-        <button className="mini" type="button" onClick={() => {
-          const blob = new Blob([PLACE_TEMPLATE], { type: "text/csv;charset=utf-8" });
-          const url = URL.createObjectURL(blob);
-          const link = document.createElement("a");
-          link.href = url;
-          link.download = "점검장소_양식.csv";
-          link.click();
-          URL.revokeObjectURL(url);
-        }}>⬇ CSV 양식</button>
-        <label className="mt-2 flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={deactivate} onChange={(event) => {
-            const next = event.target.checked;
-            setDeactivate(next);
-            if (parsed) setPreview(diffPlaces(parsed.items, app.locations, next, parsed.skipped));
-          }} />
-          파일에 없는 장소는 사용 안 함
-        </label>
-        <label className="mt-2 inline-flex h-11 cursor-pointer items-center rounded-xl border border-border bg-card px-4 text-sm font-semibold">
-          파일 고르기
-          <input className="sr-only" type="file" accept=".csv,.xlsx,.xls,text/csv" aria-label="장소 파일" onChange={(event) => {
-          const file = event.target.files?.[0];
-          if (!file) return;
-          setFileName(file.name);
-          setImportError("");
-          void (async () => {
-            try {
-              const rows = /\.csv$/i.test(file.name) || file.type.includes("csv")
-                ? parseCsv(await file.text())
-                : await rowsFromWorkbook(file);
-              const next = parsePlaceRows(rows);
-              setParsed(next);
-              setPreview(diffPlaces(next.items, app.locations, deactivate, next.skipped));
-            } catch (error) {
-              setPreview(null);
-              setImportError(error instanceof Error ? error.message : "파일을 읽지 못했어요.");
-            }
-          })();
-        }} />
-        </label>
-        {fileName ? <p className="mt-1 text-xs text-muted-foreground">{fileName}</p> : null}
-        {importError ? <p className="mt-2 text-sm text-destructive">{importError}</p> : null}
-        {preview ? (
-          <div className="mt-3 space-y-2 text-sm">
-            <p>추가 {preview.add.length} · 변경 {preview.change.length} · 사용 안 함 {preview.off.length} · 그대로 {preview.same}</p>
-            {preview.add.slice(0, 8).map((row) => <p key={row.name}>＋ {row.name}</p>)}
-            {preview.change.slice(0, 8).map((row) => <p key={row.id}>✎ {row.name}: {row.diffs.join(", ")}</p>)}
-            {preview.off.slice(0, 8).map((row) => <p key={row.id}>－ {row.name}</p>)}
-            {preview.skipped.slice(0, 5).map((row) => <p key={`${row.line}-${row.name}`}>{row.line}행 {row.name}: {row.why}</p>)}
-            <Button disabled={!parsed} onClick={() => {
-              if (!parsed || !preview) return;
-              const next = applyPlaceDiff(app.locations, parsed.items, preview, () => nid("L"));
-              void app.replaceLocations(next, { op: "placesApply", deactivate }).then(() => {
-                setPreview(null);
-                setParsed(null);
-              });
-            }}>이대로 반영</Button>
-          </div>
-        ) : null}
-      </section>
     </div>
+  );
+}
+
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = name;
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
+function PlaceImport() {
+  const app = useApp();
+  const [over, setOver] = useState(false);
+  const [deactivate, setDeactivate] = useState(true);
+  const [preview, setPreview] = useState<ReturnType<typeof diffPlaces> | null>(null);
+  const [parsed, setParsed] = useState<ReturnType<typeof parsePlaceRows> | null>(null);
+  const [importError, setImportError] = useState("");
+  const [fileName, setFileName] = useState("");
+  async function take(file: File) {
+    setFileName(file.name);
+    setImportError("");
+    try {
+      const rows = /\.csv$/i.test(file.name) || file.type.includes("csv") ? parseCsv(await file.text()) : await rowsFromWorkbook(file);
+      const next = parsePlaceRows(rows);
+      setParsed(next);
+      setPreview(diffPlaces(next.items, app.locations, deactivate, next.skipped));
+    } catch (error) {
+      setPreview(null);
+      setParsed(null);
+      setImportError(error instanceof Error ? error.message : "파일을 읽지 못했어요.");
+    }
+  }
+  return (
+    <section className="card">
+      <h4>📥 엑셀로 한 번에 등록 <small>선택</small></h4>
+      <p className="note">양식에 <b>구역/건물 · 층 · 장소명 · 점검분야 · 점검주기 · 담당자 · 연락/메일 · 비고</b>를 채워 올리면, 바뀌는 내용을 먼저 보여 드려요.</p>
+      <div className="btnrow">
+        <button className="mini" type="button" onClick={() => void import("xlsx").then((XLSX) => {
+          const rows = PLACE_TEMPLATE.trim().split("\n").map((line) => line.split(","));
+          const book = XLSX.utils.book_new();
+          XLSX.utils.book_append_sheet(book, XLSX.utils.aoa_to_sheet(rows), "장소");
+          const bytes = XLSX.write(book, { type: "array", bookType: "xlsx" }) as ArrayBuffer;
+          downloadBlob(new Blob([bytes], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), "점검장소_양식.xlsx");
+        })}>⬇ 엑셀 양식</button>
+        <button className="mini" type="button" onClick={() => downloadBlob(new Blob([PLACE_TEMPLATE], { type: "text/csv;charset=utf-8" }), "점검장소_양식.csv")}>⬇ CSV 양식</button>
+      </div>
+      <label
+        className={`drop${over ? " on" : ""}`}
+        onDragOver={(event) => {
+          event.preventDefault();
+          setOver(true);
+        }}
+        onDragLeave={() => setOver(false)}
+        onDrop={(event) => {
+          event.preventDefault();
+          setOver(false);
+          const file = event.dataTransfer.files?.[0];
+          if (file) void take(file);
+        }}
+      >
+        파일을 여기에 놓거나 눌러 고르세요
+        <small>xlsx · csv</small>
+        <input type="file" accept=".csv,.xlsx,.xls,text/csv" aria-label="장소 파일" onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) void take(file);
+        }} />
+      </label>
+      <label className="chk">
+        <input type="checkbox" checked={deactivate} onChange={(event) => {
+          const next = event.target.checked;
+          setDeactivate(next);
+          if (parsed) setPreview(diffPlaces(parsed.items, app.locations, next, parsed.skipped));
+        }} />
+        파일에 없는 장소는 사용 안 함
+      </label>
+      {fileName ? <p className="note">{fileName}</p> : null}
+      {importError ? <p className="note" style={{ color: "var(--red-tx)" }}>{importError}</p> : null}
+      {preview ? (
+        <div>
+          <div className="dsum">
+            <div className="a"><b>{preview.add.length}</b>추가</div>
+            <div className="c"><b>{preview.change.length}</b>변경</div>
+            <div className="o"><b>{preview.off.length}</b>사용 안 함</div>
+            <div><b>{preview.same}</b>그대로</div>
+          </div>
+          <Button disabled={!parsed} onClick={() => {
+            if (!parsed || !preview) return;
+            const next = applyPlaceDiff(app.locations, parsed.items, preview, () => nid("L"));
+            void app.replaceLocations(next, { op: "placesApply", deactivate }).then(() => {
+              setPreview(null);
+              setParsed(null);
+            });
+          }}>이대로 반영</Button>
+        </div>
+      ) : null}
+    </section>
   );
 }
 
@@ -1195,8 +1272,8 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
-        <button type="button" className={`rounded-full px-3 py-1 ${loc.type === "교내" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => setLoc({ ...loc, type: "교내" })}>🏫 교내</button>
-        <button type="button" className={`rounded-full px-3 py-1 ${loc.type === "교외" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => setLoc({ ...loc, type: "교외" })}>🌳 교외</button>
+        <button type="button" className={`rounded-full px-3 py-1 ${loc.type === "교내" ? "bg-primary text-primary-foreground" : "bg-muted"}`} onClick={() => setLoc({ ...loc, type: "교내" })}>🏫 교내</button>
+        <button type="button" className={`rounded-full px-3 py-1 ${loc.type === "교외" ? "bg-primary text-primary-foreground" : "bg-muted"}`} onClick={() => setLoc({ ...loc, type: "교외" })}>🌳 교외</button>
       </div>
       <Field label="구역/건물"><Input value={loc.building} placeholder="예: 본관, 운동장" onChange={(e) => setLoc({ ...loc, building: e.target.value })} /></Field>
       <Field label="층"><Input value={loc.floor} placeholder="예: 2층" onChange={(e) => setLoc({ ...loc, floor: e.target.value })} /></Field>
@@ -1208,7 +1285,7 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
           {FIELDS.map((field) => {
             const on = loc.fields.split(/[·,/\s]+/).includes(field);
             return (
-              <button key={field} type="button" className={`rounded-full px-3 py-1 ${on ? "bg-primary text-white" : "bg-muted"}`} onClick={() => {
+              <button key={field} type="button" className={`rounded-full px-3 py-1 ${on ? "bg-primary text-primary-foreground" : "bg-muted"}`} onClick={() => {
                 const current = loc.fields.split(/[·,/\s]+/).filter(Boolean);
                 const next = on ? current.filter((item) => item !== field) : [...current, field];
                 setLoc({ ...loc, fields: next.join("·") });
@@ -1291,7 +1368,6 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const hand = app.connection ? handoverUrl(app.connection) : "";
   return (
     <div className="space-y-3">
-      {app.user ? <ModeNote email={settings.adminEmail || app.user.email} /> : null}
       <section className="card">
         <h4>🏫 학교 설정</h4>
         <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 행복초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
@@ -1300,14 +1376,17 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">화면 위쪽, 보고서 제목에 “{yearLabel(yearMode)}”처럼 들어가요.</p>
-        <div className="mt-2 grid grid-cols-3 gap-2">
-          <Field label="안전점검의 날"><Input inputMode="numeric" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+        <p className="note">화면 위쪽, 보고서 제목에 “{yearLabel(yearMode)}”처럼 들어가요.</p>
+        <details className="more">
+          <summary>점검일 · 기한 · 재알림</summary>
+          <div className="row2">
+            <Field label="안전점검의 날"><Input inputMode="numeric" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+            <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+          </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-        </div>
+        </details>
         <Button className="mt-3" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</Button>
-        <div className="row"><div className="nm">🔐 관리자 모드<small>헤더의 자물쇠로 전환해요. 앱 소유자와 공동관리자만 들어올 수 있어요.</small></div><span className="pill m">켜짐</span></div>
+        <div className="row"><div className="nm">🔐 관리자 모드<small>헤더의 자물쇠로 전환해요. 앱 소유자와 공동관리자만 들어올 수 있어요.</small></div><button className="mini" type="button">보기</button></div>
         <EtcPromote />
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={settings.testMode} disabled={Boolean(app.busy)} onChange={(event) => void app.saveSchoolSettings({ testMode: event.target.checked })} />
@@ -1396,8 +1475,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <h4>사진</h4>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">원래 앱의 미리보기 방식은 셀이미지(권장, 사진은 비공개)와 IMAGE 수식(링크 공개)입니다. 이 웹앱은 시트 칸에 그림을 넣지 못하고, 다른 선생님 화면에서도 보이게 사진마다 링크 읽기 권한을 줍니다. 긴 변 1280px JPEG로 줄인 뒤 올립니다.</p>
         <div className="mt-2 flex gap-2">
-          <button className={`rounded-full px-3 py-1 text-sm ${quality === "기본" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => setQuality("기본")}>기본</button>
-          <button className={`rounded-full px-3 py-1 text-sm ${quality === "선명하게" ? "bg-primary text-white" : "bg-muted"}`} onClick={() => setQuality("선명하게")}>선명하게</button>
+          <button className={`rounded-full px-3 py-1 text-sm ${quality === "기본" ? "bg-primary text-primary-foreground" : "bg-muted"}`} onClick={() => setQuality("기본")}>기본</button>
+          <button className={`rounded-full px-3 py-1 text-sm ${quality === "선명하게" ? "bg-primary text-primary-foreground" : "bg-muted"}`} onClick={() => setQuality("선명하게")}>선명하게</button>
         </div>
         <label className="mt-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={cleanupOn} onChange={(e) => setCleanupOn(e.target.checked)} />

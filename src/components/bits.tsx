@@ -15,6 +15,15 @@ export function Logo({ className }: { className?: string }) {
   );
 }
 
+export function Toast({ text }: { text: string | null }) {
+  if (!text) return null;
+  return (
+    <div id="toast" className="show" role="status">
+      {text}
+    </div>
+  );
+}
+
 export function ModeNote({ email }: { email: string }) {
   return <p className="rounded-2xl bg-accent px-4 py-3 text-sm leading-6">{modeNote(email)}</p>;
 }
