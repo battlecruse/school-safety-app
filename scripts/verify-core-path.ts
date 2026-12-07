@@ -1214,7 +1214,8 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.match(html, /class="chip x"/);
   assert.equal(html.includes("교감"), false);
   assert.equal(html.includes("교장"), false);
-  assert.equal(summaryHtml(result, { photos: false }).includes("<img"), false);
+  assert.equal(summaryHtml(result, { photos: false }).includes("guide/1.1.1-1.webp"), false);
+  assert.match(summaryHtml(result, { photos: false }), /class="markimg"/);
   assert.match(result.docTitle, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
   assert.match(html, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
   assert.match(html, /위치·부위/);
@@ -1233,8 +1234,21 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.match(html, /교육지원청 협조 필요 사항/);
   assert.equal(findingSpot({ entered: "창틀", building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "창틀");
   assert.equal(findingSpot({ building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "본관 2층");
-  assert.equal(findingSpot({ itemTitle: "바닥 (균열)", place: "1반" }), "바닥");
+  assert.equal(findingSpot({ itemTitle: "바닥 (균열)", place: "1반" }), "1반");
+  assert.equal(findingSpot({ itemTitle: "바닥 (균열)" }), "바닥");
+  assert.equal(findingSpot({ itemTitle: "거치대가 기울어짐", place: "본관 뒤 자전거 보관대" }), "본관 뒤 자전거 보관대");
   assert.equal(findingSpot({ entered: "-", place: "1반" }), "1반");
+  const loose = buildMonthResult({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations: [],
+    checklists: [],
+    records: [{ ...sampleFault("rack"), memo: "", etc: "거치대가 기울어짐", item: "기타(직접 입력)", location: "본관 뒤 자전거 보관대", locId: "" }],
+  });
+  const rack = loose.findings.find((row) => row.source === "other");
+  assert.equal(rack?.spot, "본관 뒤 자전거 보관대");
+  assert.equal(rack?.memo, "거치대가 기울어짐");
+  assert.match(summaryHtml(loose, { photos: false }), /본관 뒤 자전거 보관대[\s\S]*거치대가 기울어짐/);
   assert.equal(suggestPlan({ urgent: true, status: "접수", mark: "✕", method: "자체 조치" }), "정밀안전진단");
   assert.equal(suggestPlan({ status: "접수", mark: "✕", method: "업체 수리" }), "보수보강");
   assert.equal(suggestPlan({ status: "접수", mark: "△", method: "업체 수리" }), "현지시정");
@@ -1312,6 +1326,8 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   const missedLocations = missedNames.map((name, index) => place(`M${index}`, name, "교실"));
   const empty = buildMonthResult({ school: "현덕초등학교", ym: "2026-11", locations: missedLocations, records: [], checklists: [] });
   const emptyHtml = summaryHtml(empty, { photos: false });
+  assert.match(emptyHtml, /제출된 체크리스트가 없어 지적사항이 없습니다/);
+  assert.equal(emptyHtml.includes('class="finds"'), false);
   assert.equal(emptyHtml.includes("항목 판정"), false);
   assert.equal(emptyHtml.includes("기타·총평"), false);
   assert.equal(emptyHtml.includes("사진대지"), false);
