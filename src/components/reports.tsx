@@ -2,17 +2,16 @@
 
 import { useEffect, useRef, useState } from "react";
 import { basePath } from "@/lib/base-path";
-import { localDay, monthKey, yearLabel } from "@/lib/format";
+import { localDay, yearLabel } from "@/lib/format";
 import { downloadBlob, embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { buildReport, recentMonths, type BuiltReport } from "@/lib/report";
 import type { LegalItem } from "@/lib/types";
 import { useApp } from "./context";
 import { Button, Field, Input, Modal } from "./ui";
 
-export function AdminReports() {
+export function AdminReports({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
   const app = useApp();
   const settings = app.settings;
-  const [ym, setYm] = useState(monthKey(new Date()));
   const [report, setReport] = useState<BuiltReport | null>(null);
   const [evidence, setEvidence] = useState<LegalItem | null>(null);
   if (!settings) return null;
@@ -24,7 +23,7 @@ export function AdminReports() {
         <p className="mt-1 text-xs leading-5 text-muted-foreground">‘안전점검보고서PDF_그록’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요.</p>
         <label className="mt-2 block text-sm">
           월
-          <select className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2" value={ym} onChange={(event) => setYm(event.target.value)}>
+          <select className="mt-1 w-full rounded-xl border border-border bg-card px-3 py-2" value={ym} onChange={(event) => onYm(event.target.value)}>
             {recentMonths().map((month) => (
               <option key={month} value={month}>{month}</option>
             ))}

@@ -50,7 +50,7 @@ export function Facility() {
   const mineOpen = open.filter((row) => row.owner === app.checkerName || row.ownerEmail === app.user?.email).length;
   const head = headerCopy(app.tab, settings.schoolName, yl, wizard, open.length, mineOpen, statMonth);
   return (
-    <div>
+    <div className="app">
       <header className={`hd${app.tab === "home" ? " home" : ""}`}>
         <div className="hd-in">
           {app.tab === "home" ? (
@@ -935,7 +935,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         <button className="btn ghost" type="button" disabled={!app.connection || app.demo} onClick={() => app.connection && window.open(`https://docs.google.com/spreadsheets/d/${app.connection.spreadsheetId}`, "_blank", "noopener")}>📗 구글 시트</button>
         <button className="btn ghost" type="button" onClick={() => document.getElementById("pdf-report")?.scrollIntoView({ behavior: "smooth", block: "start" })}>📄 PDF 보고서</button>
       </div>
-      <AdminReports />
+      <AdminReports ym={ym} onYm={onYm} />
       {flow ? <MonthReportEntry label={snap.label} onClose={() => setFlow(false)} /> : null}
     </div>
   );
