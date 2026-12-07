@@ -233,7 +233,7 @@ export function HandoverView() {
       </button>
       <h1 className="mt-3 text-xl font-semibold">관리자 넘겨받기</h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        새 관리자 드라이브에 장소와 점검 기록을 복사합니다. 개인 Gmail과 학교 계정이 달라도 이 방법으로 넘깁니다. 사진도 내 드라이브로 복사돼요. 예전 폴더는 그대로 두세요.
+        새 관리자 드라이브에 장소와 점검 기록을 복사합니다. 개인 구글 계정과 학교 계정이 달라도 이 방법으로 넘깁니다. 사진도 내 드라이브로 복사돼요. 예전 폴더는 그대로 두세요.
       </p>
       {app.busy?.includes("사진 복사") ? (
         <p className="mt-4 rounded-xl bg-primary/10 px-4 py-3 text-sm font-semibold text-primary" role="status">
