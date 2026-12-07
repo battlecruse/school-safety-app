@@ -24,9 +24,11 @@ import {
   findSchools,
   loadSchool,
   rememberStaff,
+  saveLegal,
   saveLocations,
   saveRecords,
   saveReportPdf,
+  recopySchoolFiles,
   shareWithEmails,
   uploadEvidenceFile,
   uploadPhoto,
@@ -93,6 +95,18 @@ function usedRows(rows: string[][]) {
 
 const fetchImpl: Fetcher = async (input, init) => {
   const url = new URL(input);
+  if (url.hostname === "drive.google.com" && (url.pathname === "/uc" || url.pathname === "/thumbnail")) {
+    const id = url.searchParams.get("id") || "";
+    const file = files.get(id);
+    const shared = permissions.some((item) => item.fileId === id && item.body.type === "anyone");
+    if (!file || !shared || !file.bytes || file.appProperties.blockRead === "1" || file.appProperties.blockPublic === "1") {
+      return json(403, { error: { message: "shared link is not permitted" } });
+    }
+    return new Response(new Blob([file.bytes]), {
+      status: 200,
+      headers: { "Content-Type": file.mimeType || "application/octet-stream" },
+    });
+  }
   const token = new Headers(init?.headers).get("Authorization");
   if (token !== "Bearer test-token") {
     return json(401, { error: { message: "unauthorized" } });
@@ -119,6 +133,14 @@ const fetchImpl: Fetcher = async (input, init) => {
     const listed = [...files.values()].filter((file) => matches(file, q));
     return json(200, { files: listed });
   }
+  const mediaUpdate = url.pathname.match(/^\/upload\/drive\/v3\/files\/([^/]+)$/);
+  if (mediaUpdate && method === "PATCH") {
+    const file = files.get(decodeURIComponent(mediaUpdate[1]));
+    if (!file) return json(404, { error: { message: "not found" } });
+    const blob = init?.body as Blob;
+    file.bytes = new TextEncoder().encode(await blob.text());
+    return json(200, { id: file.id, name: file.name });
+  }
   if (url.pathname === "/upload/drive/v3/files" && method === "POST") {
     const blob = init?.body as Blob;
     const text = await blob.text();
@@ -139,8 +161,11 @@ const fetchImpl: Fetcher = async (input, init) => {
       appProperties: body.appProperties ?? {},
       bytes: new Uint8Array([1, 2, 3, 4]),
     };
+    const jsonBody = text.match(/Content-Type: application\/json\r\n\r\n([\s\S]*?)\r\n--/);
+    if (body.mimeType === "application/json" && jsonBody) file.bytes = new TextEncoder().encode(jsonBody[1]);
+    else file.bytes = new Uint8Array([1, 2, 3, 4]);
     files.set(file.id, file);
-    assert.ok(text.includes("image/jpeg") || text.includes("application/pdf"));
+    assert.ok(text.includes("image/jpeg") || text.includes("application/pdf") || text.includes("application/json"));
     assert.ok(blob.size > 20);
     return json(200, { id: file.id, name: file.name });
   }
@@ -148,8 +173,11 @@ const fetchImpl: Fetcher = async (input, init) => {
   const fileMatch = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)$/);
   if (fileMatch && method === "GET" && url.searchParams.get("alt") === "media") {
     const file = files.get(decodeURIComponent(fileMatch[1]));
-    if (!file?.bytes) return json(404, { error: { message: "not found" } });
-    return new Response(new Blob([file.bytes]), { status: 200 });
+    if (!file || file.appProperties.blockRead === "1" || file.appProperties.blockApi === "1") {
+      return json(403, { error: { message: "drive.file cannot read this file" } });
+    }
+    if (!file.bytes) return json(404, { error: { message: "not found" } });
+    return new Response(new Blob([file.bytes]), { status: 200, headers: { "Content-Type": file.mimeType || "application/octet-stream" } });
   }
   if (fileMatch && method === "GET") {
     const file = files.get(decodeURIComponent(fileMatch[1]));
@@ -164,7 +192,25 @@ const fetchImpl: Fetcher = async (input, init) => {
     return json(200, file);
   }
   const copyMatch = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)\/copy$/);
-  if (copyMatch) return json(403, { error: { message: "drive.file cannot copy another owner's photo" } });
+  if (copyMatch && method === "POST") {
+    const source = files.get(decodeURIComponent(copyMatch[1]));
+    if (!source || source.trashed) return json(404, { error: { message: "not found" } });
+    if (source.appProperties.blockCopy === "1" || source.appProperties.blockRead === "1") {
+      return json(403, { error: { message: "drive.file cannot copy another owner's photo" } });
+    }
+    const body = JSON.parse(String(init?.body)) as { name?: string; parents?: string[]; appProperties?: Record<string, string> };
+    const copied: DriveFile = {
+      id: nextId(),
+      name: body.name || source.name,
+      mimeType: source.mimeType,
+      parents: body.parents ?? [],
+      trashed: false,
+      appProperties: body.appProperties ?? {},
+      bytes: source.bytes,
+    };
+    files.set(copied.id, copied);
+    return json(200, { id: copied.id, name: copied.name, mimeType: copied.mimeType });
+  }
   const permMatch = url.pathname.match(/^\/drive\/v3\/files\/([^/]+)\/permissions$/);
   if (permMatch && method === "POST") {
     permissions.push({ fileId: decodeURIComponent(permMatch[1]), body: JSON.parse(String(init?.body)) });
@@ -264,7 +310,14 @@ function matches(file: DriveFile, q: string) {
     if (parent && !file.parents.includes(parent)) return false;
     return true;
   }
-  return false;
+  const parent = q.match(/'([^']+)' in parents/)?.[1];
+  const name = q.match(/name = '([^']+)'/)?.[1];
+  const sourceId = q.match(/key='sourceId' and value='([^']*)'/)?.[1];
+  if (!parent && !name && sourceId === undefined) return false;
+  if (parent && !file.parents.includes(parent)) return false;
+  if (name && file.name !== name) return false;
+  if (sourceId !== undefined && file.appProperties.sourceId !== sourceId) return false;
+  return true;
 }
 
 function json(status: number, body: unknown) {
@@ -392,6 +445,96 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   assert.equal(evidence.folderUrl, `https://drive.google.com/drive/folders/${evidenceItem?.id}`);
   await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-05_점검.pdf", "application/pdf");
   assert.equal([...files.values()].filter((file) => file.name === "증빙서류" && !file.trashed).length, 1);
+});
+
+test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예전 링크를 남기며, 다시 실행해도 중복되지 않는다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "복사초등학교",
+    admin: { email: "old@school.kr", name: "이전" },
+    pin: "1111",
+  });
+  const photo = await uploadPhoto(api, connection.photoFolderId, new Blob([new Uint8Array(32)], { type: "image/jpeg" }), "교무실-전.jpg");
+  const blocked = await uploadPhoto(api, connection.photoFolderId, new Blob([new Uint8Array(32)], { type: "image/jpeg" }), "보건실-후.jpg");
+  const sharedOnly = await uploadPhoto(api, connection.photoFolderId, new Blob([new Uint8Array(32)], { type: "image/jpeg" }), "급식실-전.jpg");
+  const blockedFile = files.get(blocked.id);
+  const sharedFile = files.get(sharedOnly.id);
+  if (!blockedFile || !sharedFile) throw new Error("사진이 없습니다");
+  blockedFile.appProperties.blockRead = "1";
+  sharedFile.appProperties.blockCopy = "1";
+  sharedFile.appProperties.blockApi = "1";
+  const pdf = new Blob([new TextEncoder().encode("%PDF-1.4 copy")], { type: "application/pdf" });
+  const report = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_복사초등학교_안전점검보고서_연간_그록.pdf");
+  const evidence = await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-04_점검.pdf", "application/pdf");
+  const sourcePhoto = JSON.stringify(files.get(photo.id));
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  await saveLegal(
+    api,
+    connection.spreadsheetId,
+    loaded.legal.map((item) => (item.name === "소방시설 작동점검" ? { ...item, evidence: evidence.folderUrl } : item)),
+  );
+  const record = (id: string, beforeId: string, beforeUrl: string, afterId = "", afterUrl = ""): Fault => ({
+    ...sampleFault(id),
+    beforeId,
+    beforeUrl,
+    afterId,
+    afterUrl,
+    location: "본관 1층 교무실",
+  });
+  await saveRecords(api, connection.spreadsheetId, [
+    record("copy-1", photo.id, photo.url, blocked.id, "https://drive.google.com/thumbnail?id=blocked&sz=w1280"),
+    record("copy-2", sharedOnly.id, sharedOnly.url),
+  ]);
+  const progress: string[] = [];
+  const handover = await copySchool(api, connection.spreadsheetId, { email: "new@school.kr", name: "새관리" }, "2468", {
+    onProgress: (text) => progress.push(text),
+  });
+  assert.equal(handover.photosCopied, 4);
+  assert.equal(handover.photosLinked, 1);
+  assert.equal(handover.failed.length, 1);
+  assert.equal(handover.failed[0]?.name, "본관 1층 교무실-후.jpg");
+  assert.ok(progress.some((text) => text === "사진 복사 중 1/5"));
+  assert.equal(progress.at(-1), "사진 복사 중 5/5");
+  const copied = await loadSchool(api, handover.connection.spreadsheetId);
+  const first = copied.records.find((row) => row.id === "copy-1");
+  const second = copied.records.find((row) => row.id === "copy-2");
+  assert.ok(first?.beforeId && first.beforeId !== photo.id);
+  assert.equal(first?.afterId, blocked.id);
+  assert.equal(first?.afterUrl, "https://drive.google.com/thumbnail?id=blocked&sz=w1280");
+  assert.ok(second?.beforeId && second.beforeId !== sharedOnly.id);
+  assert.equal(files.get(photo.id)?.trashed, false);
+  assert.equal(JSON.stringify(files.get(photo.id)), sourcePhoto);
+  assert.equal(files.get(first.beforeId)?.parents[0], handover.connection.photoFolderId);
+  assert.equal(files.get(first.beforeId)?.appProperties.sourceId, photo.id);
+  const evidenceCopy = [...files.values()].find((file) => file.appProperties.sourceId === evidence.id && !file.trashed);
+  assert.ok(evidenceCopy);
+  assert.notEqual(evidenceCopy?.parents[0], files.get(evidence.id)?.parents[0]);
+  const legal = copied.legal.find((item) => item.name === "소방시설 작동점검");
+  assert.ok(legal?.evidence.startsWith("https://drive.google.com/drive/folders/"));
+  assert.notEqual(legal?.evidence, evidence.folderUrl);
+  const reportCopy = [...files.values()].find((file) => file.appProperties.sourceId === report.id && !file.trashed);
+  assert.equal(reportCopy?.name, "2026학년도_복사초등학교_안전점검보고서_연간_그록.pdf");
+  assert.equal([...files.values()].filter((file) => file.appProperties.sourceId === photo.id && !file.trashed).length, 1);
+
+  const again = await recopySchoolFiles(api, handover.connection);
+  assert.equal(again.failed.length, 1);
+  assert.ok(again.photosCopied >= 2);
+  assert.equal([...files.values()].filter((file) => file.appProperties.sourceId === photo.id && !file.trashed).length, 1);
+  assert.equal(files.get(blocked.id)?.trashed, false);
+
+  const resumed = await copySchool(api, connection.spreadsheetId, { email: "new@school.kr", name: "새관리" }, "2468", {
+    destination: handover.connection,
+    requestFolderAccess: async () => {
+      if (blockedFile.appProperties.blockRead) delete blockedFile.appProperties.blockRead;
+      return ["old-data-folder"];
+    },
+  });
+  assert.equal(resumed.failed.length, 0);
+  assert.equal([...files.values()].filter((file) => file.appProperties.sourceId === blocked.id && !file.trashed).length, 1);
+  assert.equal(files.get(blocked.id)?.trashed, false);
+  const afterResume = await loadSchool(api, handover.connection.spreadsheetId);
+  const rewritten = afterResume.records.find((row) => row.id === "copy-1");
+  assert.ok(rewritten?.afterId && rewritten.afterId !== blocked.id);
 });
 
 function sampleFault(id: string, status: Fault["status"] = "접수"): Fault {

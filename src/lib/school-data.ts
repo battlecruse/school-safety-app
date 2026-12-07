@@ -1,9 +1,8 @@
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
+import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
-  driveCopy,
   driveCreate,
-  driveDownload,
   driveGet,
   driveList,
   drivePermission,
@@ -827,11 +826,21 @@ export type HandoverResult = {
   records: number;
   photosCopied: number;
   photosLinked: number;
+  failed: CopyFailure[];
 };
 
-export async function copySchool(api: Api, oldSpreadsheetId: string, admin: User, pin: string): Promise<HandoverResult> {
+export async function copySchool(
+  api: Api,
+  oldSpreadsheetId: string,
+  admin: User,
+  pin: string,
+  options?: CopyOptions & { destination?: Connection; onDestination?: (connection: Connection) => void },
+): Promise<HandoverResult> {
   const old = await loadSchool(api, oldSpreadsheetId);
-  const connection = await createSchoolBundle(api, { schoolName: old.settings.schoolName, admin, pin }, { seedLists: false });
+  const sourceFile = await driveGet(f(api), api.token, oldSpreadsheetId).catch(() => null);
+  const sourceRootId = sourceFile?.parents?.[0] || "";
+  const connection = options?.destination ?? (await createSchoolBundle(api, { schoolName: old.settings.schoolName, admin, pin }, { seedLists: false }));
+  options?.onDestination?.(connection);
   await saveLocations(api, connection.spreadsheetId, old.locations);
   await savePeople(api, connection.spreadsheetId, [
     {
@@ -845,55 +854,49 @@ export async function copySchool(api: Api, oldSpreadsheetId: string, admin: User
     },
     ...old.people.filter((row) => row.email !== admin.email.toLowerCase()),
   ]);
-  await saveLegal(api, connection.spreadsheetId, old.legal);
-  let photosCopied = 0;
-  let photosLinked = 0;
-  const records: Fault[] = [];
-  for (const record of old.records) {
-    const next = { ...record };
-    const before = await copyOnePhoto(api, record.beforeId, record.beforeUrl, connection.photoFolderId, `${record.location}-전.jpg`);
-    const after = await copyOnePhoto(api, record.afterId, record.afterUrl, connection.photoFolderId, `${record.location}-후.jpg`);
-    photosCopied += before.copied + after.copied;
-    photosLinked += before.linked + after.linked;
-    next.beforeId = before.id;
-    next.beforeUrl = before.url;
-    next.afterId = after.id;
-    next.afterUrl = after.url;
-    records.push(next);
-  }
-  await saveRecords(api, connection.spreadsheetId, records);
+  const migrated = await copySchoolFiles(
+    api,
+    { spreadsheetId: oldSpreadsheetId, rootFolderId: sourceRootId, snapshot: old },
+    connection,
+    options,
+  );
+  await saveRecords(api, connection.spreadsheetId, migrated.records);
+  await saveLegal(api, connection.spreadsheetId, migrated.legal);
   const settings: Settings = {
     ...old.settings,
     adminEmail: admin.email.toLowerCase(),
     pinHash: await hashPin(pin, connection.spreadsheetId),
-    photoFolderId: connection.photoFolderId,
+    photoFolderId: migrated.photoFolderId || connection.photoFolderId,
     version: DATA_VERSION,
   };
   await saveSettings(api, connection.spreadsheetId, settings);
-  return { connection, records: records.length, photosCopied, photosLinked };
+  return {
+    connection: { ...connection, photoFolderId: settings.photoFolderId },
+    records: migrated.records.length,
+    photosCopied: migrated.photosCopied,
+    photosLinked: migrated.photosLinked,
+    failed: migrated.failed,
+  };
 }
 
-async function copyOnePhoto(api: Api, fileId: string, url: string, folderId: string, name: string) {
-  if (!fileId && !url) return { id: "", url: "", copied: 0, linked: 0 };
-  if (!fileId) return { id: "", url, copied: 0, linked: 1 };
-  const copied = await tryCopyPhoto(api, fileId, folderId, name);
-  if (copied) return { id: copied.id, url: copied.url, copied: 1, linked: 0 };
-  return { id: "", url, copied: 0, linked: 1 };
-}
-
-async function tryCopyPhoto(api: Api, fileId: string, folderId: string, name: string) {
-  try {
-    const copied = await driveCopy(f(api), api.token, fileId, { name, parents: [folderId] });
-    await drivePermission(f(api), api.token, copied.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
-    return { id: copied.id, url: publicPhotoUrl(copied.id) };
-  } catch {
-    try {
-      const blob = await driveDownload(f(api), api.token, fileId);
-      return uploadPhoto(api, folderId, blob, name);
-    } catch {
-      return null;
-    }
-  }
+export async function recopySchoolFiles(api: Api, connection: Connection, options?: CopyOptions): Promise<HandoverResult> {
+  const current = await loadSchool(api, connection.spreadsheetId);
+  const sourceFile = await driveGet(f(api), api.token, connection.spreadsheetId).catch(() => null);
+  const migrated = await copySchoolFiles(
+    api,
+    { spreadsheetId: "", rootFolderId: "", snapshot: current },
+    { ...connection, rootFolderId: connection.rootFolderId || sourceFile?.parents?.[0] || "" },
+    options,
+  );
+  await saveRecords(api, connection.spreadsheetId, migrated.records);
+  await saveLegal(api, connection.spreadsheetId, migrated.legal);
+  return {
+    connection,
+    records: migrated.records.length,
+    photosCopied: migrated.photosCopied,
+    photosLinked: migrated.photosLinked,
+    failed: migrated.failed,
+  };
 }
 
 export async function resolvePhotoFolder(api: Api, spreadsheetId: string) {

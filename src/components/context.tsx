@@ -59,6 +59,8 @@ export type AppModel = {
   openFound: (school: FoundSchool) => Promise<void>;
   connectJoin: () => Promise<void>;
   runHandover: (pin: string) => Promise<void>;
+  recopyPhotos: () => Promise<void>;
+  copyReport: string | null;
   go: (phase: Phase) => void;
   setTab: (tab: Tab) => void;
   setChecker: (name: string) => void;

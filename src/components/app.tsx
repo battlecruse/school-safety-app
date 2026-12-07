@@ -24,6 +24,8 @@ import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
   canAccess,
   copySchool,
+  recopySchoolFiles,
+  type HandoverResult,
   createSchoolBundle,
   ensureOwnPhotoFolder,
   findSchools,
@@ -83,6 +85,39 @@ function readConnection(): Connection | null {
   } catch {
     return null;
   }
+}
+
+const HANDOVER_KEY = "safety.handover.resume";
+
+function readHandoverResume(sourceId: string): Connection | null {
+  try {
+    const parsed = JSON.parse(sessionStorage.getItem(HANDOVER_KEY) || "") as { sourceId?: string; connection?: Connection };
+    if (parsed.sourceId !== sourceId || !parsed.connection?.spreadsheetId) return null;
+    return parsed.connection;
+  } catch {
+    return null;
+  }
+}
+
+function writeHandoverResume(sourceId: string, connection: Connection) {
+  sessionStorage.setItem(HANDOVER_KEY, JSON.stringify({ sourceId, connection }));
+}
+
+async function requestOldDataFolder(token: string) {
+  try {
+    const id = await pickDriveFile(token, "folder", "예전 학교안전점검_데이터 폴더를 선택하세요");
+    return [id];
+  } catch {
+    return [];
+  }
+}
+
+function describeCopy(result: HandoverResult) {
+  const names = result.failed.map((file) => file.name).filter(Boolean);
+  const listed = names.slice(0, 8).join(", ");
+  const more = names.length > 8 ? ` 외 ${names.length - 8}개` : "";
+  const missed = names.length ? ` 복사하지 못한 파일: ${listed}${more}. 예전 링크는 그대로 뒀습니다.` : "";
+  return `기록 ${result.records}건을 복사했습니다. 사진·증빙·보고서 ${result.photosCopied}개를 내 드라이브로 복사했고, ${result.photosLinked}개는 예전 링크로 남겨 두었습니다.${missed} 옛 폴더는 지우지 마세요. 선생님 초대는 다시 해 주세요.`;
 }
 
 function writeConnection(connection: Connection | null) {
@@ -195,6 +230,7 @@ function useSchoolApp(): AppModel {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  const [copyReport, setCopyReport] = useState<string | null>(null);
   useEffect(() => {
     if (!notice) return;
     const timer = window.setTimeout(() => setNotice(null), 2200);
@@ -393,6 +429,8 @@ function useSchoolApp(): AppModel {
           setTab("admin");
           setAdminMode(true);
           setPhase("ready");
+        } else if (view === "handover") {
+          setPhase("handover");
         } else if (view === "inspect" || view === "photo") {
           setTab("report");
           setReportBoot(view === "photo" ? "photo" : "menu");
@@ -610,16 +648,20 @@ function useSchoolApp(): AppModel {
         }
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+        setCopyReport(null);
         if (bag.current.demo) {
-          setNotice("체험 모드에서는 드라이브를 바꾸지 않습니다. 실제로는 장소·점검 기록·사진을 새 관리자 드라이브로 복사합니다. 개인 Gmail과 학교 계정이 달라도 같습니다.");
-          setPhase("ready");
-          setTab("admin");
-          setAdminMode(true);
+          for (const step of [12, 37, 80, 120]) {
+            setBusy(`사진 복사 중 ${step}/120`);
+            await new Promise((resolve) => window.setTimeout(resolve, 700));
+          }
+          const text = "체험 모드에서는 드라이브를 바꾸지 않습니다. 사진도 내 드라이브로 복사돼요. 예전 폴더는 그대로 두세요.";
+          setCopyReport(text);
+          setNotice(text);
           return;
         }
         const token = await apiToken(true);
         const hint = bag.current.link;
-        let sheetId = hint?.spreadsheetId || "";
+        let sheetId = hint?.spreadsheetId || bag.current.connection?.spreadsheetId || "";
         if (!sheetId || !(await canAccess({ token }, sheetId))) {
           const picked = await pickDriveFile(token, "sheet");
           if (hint?.spreadsheetId && picked !== hint.spreadsheetId) {
@@ -627,16 +669,57 @@ function useSchoolApp(): AppModel {
           }
           sheetId = picked;
         }
-        const result = await copySchool({ token }, sheetId, profile, pin);
+        const saved = readHandoverResume(sheetId);
+        const result = await copySchool({ token }, sheetId, profile, pin, {
+          destination: saved || undefined,
+          onDestination: (connection) => writeHandoverResume(sheetId, connection),
+          onProgress: (text) => setBusy(text),
+          requestFolderAccess: () => requestOldDataFolder(token),
+        });
         await openSnapshot(result.connection, profile, true);
-        setPhase("ready");
-        setTab("admin");
-        setAdminMode(true);
-        setNotice(`기록 ${result.records}건을 복사했습니다. 사진 ${result.photosCopied}장을 새 폴더로 옮겼고, ${result.photosLinked}장은 원래 링크로 남겨 두었습니다. 옛 폴더는 지우지 마세요. 선생님 초대는 다시 해 주세요.`);
+        writeHandoverResume(sheetId, result.connection);
+        const text = describeCopy(result);
+        setCopyReport(text);
+        setNotice(text);
+        setPhase("handover");
       });
     },
     [guard, openSnapshot],
   );
+
+  const recopyPhotos = useCallback(async () => {
+    await guard("사진 다시 복사하는 중", async () => {
+      const profile = bag.current.user;
+      if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+      const adminEmail = bag.current.settings?.adminEmail || "";
+      if (!adminRef.current && !isSchoolOwner(profile.email, adminEmail)) {
+        throw new Error("관리자만 사진을 다시 복사할 수 있어요.");
+      }
+      setCopyReport(null);
+      if (bag.current.demo) {
+        for (const step of [12, 37, 80, 120]) {
+          setBusy(`사진 복사 중 ${step}/120`);
+          await new Promise((resolve) => window.setTimeout(resolve, 700));
+        }
+        const text = "체험 모드에서는 사진을 다시 복사하지 않습니다. 사진도 내 드라이브로 복사돼요. 예전 폴더는 그대로 두세요.";
+        setCopyReport(text);
+        setNotice(text);
+        setPhase("handover");
+        return;
+      }
+      const current = bag.current.connection;
+      if (!current) throw new Error("연결된 학교 데이터가 없어요.");
+      const token = await apiToken(true);
+      const result = await recopySchoolFiles({ token }, current, {
+        onProgress: (text) => setBusy(text),
+        requestFolderAccess: () => requestOldDataFolder(token),
+      });
+      const text = describeCopy(result);
+      setCopyReport(text);
+      setNotice(text);
+      setPhase("handover");
+    });
+  }, [guard]);
 
   const persist = useCallback(async (patch: Partial<Bag>) => {
     Object.assign(bag.current, patch);
@@ -716,6 +799,7 @@ function useSchoolApp(): AppModel {
     installEvent,
     hasInvite: linkKind === "join",
     hasHandover: linkKind === "handover",
+    copyReport,
     clearError: () => setError(null),
     clearNotice: () => setNotice(null),
     login,
@@ -744,6 +828,7 @@ function useSchoolApp(): AppModel {
     openFound,
     connectJoin,
     runHandover,
+    recopyPhotos,
     go: (next) => {
       setError(null);
       setPhase(next);

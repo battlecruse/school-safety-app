@@ -183,7 +183,7 @@ export async function fetchProfile(token: string): Promise<User> {
   return { email: data.email.toLowerCase(), name: data.name || data.email, picture: data.picture };
 }
 
-export async function pickDriveFile(token: string, kind: "sheet" | "folder") {
+export async function pickDriveFile(token: string, kind: "sheet" | "folder", title?: string) {
   const { apiKey, appId } = getClientConfig();
   if (!apiKey || !appId) {
     throw new Error("파일 선택에는 config.js의 GOOGLE_API_KEY와 GOOGLE_APP_ID가 필요합니다. 설치 안내서를 봐 주세요.");
@@ -207,7 +207,7 @@ export async function pickDriveFile(token: string, kind: "sheet" | "folder") {
       .setAppId(appId)
       .setOAuthToken(token)
       .setDeveloperKey(apiKey)
-      .setTitle(kind === "sheet" ? "학교안전점검 시트를 선택하세요" : "사진 폴더를 선택하세요")
+      .setTitle(title || (kind === "sheet" ? "학교안전점검 시트를 선택하세요" : "사진 폴더를 선택하세요"))
       .addView(view)
       .setCallback((data) => {
         if (data.action === google.picker.Action.PICKED && data.docs?.[0]) {

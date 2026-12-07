@@ -162,14 +162,44 @@ export function driveCopy(
   fetchImpl: Fetcher,
   token: string,
   fileId: string,
-  body: { name: string; parents: string[] },
+  body: { name: string; parents: string[]; appProperties?: Record<string, string> },
 ) {
   return request<DriveFile>(
     fetchImpl,
     token,
-    `${DRIVE}/files/${encodeURIComponent(fileId)}/copy?fields=id,name`,
+    `${DRIVE}/files/${encodeURIComponent(fileId)}/copy?fields=id,name,mimeType`,
     { method: "POST", body: JSON.stringify(body) },
   );
+}
+
+export async function driveListAll(fetchImpl: Fetcher, token: string, q: string) {
+  const files: DriveFile[] = [];
+  let pageToken = "";
+  for (let page = 0; page < 20; page += 1) {
+    const url = new URL(`${DRIVE}/files`);
+    url.searchParams.set("q", q);
+    url.searchParams.set("fields", "files(id,name,parents,mimeType,appProperties),nextPageToken");
+    url.searchParams.set("pageSize", "100");
+    url.searchParams.set("spaces", "drive");
+    if (pageToken) url.searchParams.set("pageToken", pageToken);
+    const listed = await request<{ files?: DriveFile[]; nextPageToken?: string }>(fetchImpl, token, url.toString());
+    files.push(...(listed.files ?? []));
+    pageToken = listed.nextPageToken || "";
+    if (!pageToken) break;
+  }
+  return files;
+}
+
+export async function driveUpdateMedia(fetchImpl: Fetcher, token: string, fileId: string, bytes: Blob) {
+  const res = await fetchImpl(`${UPLOAD}/${encodeURIComponent(fileId)}?uploadType=media`, {
+    method: "PATCH",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": bytes.type || "application/json",
+    },
+    body: bytes,
+  });
+  return parseJson<DriveFile>(res);
 }
 
 export function drivePermission(

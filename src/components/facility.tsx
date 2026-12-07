@@ -1524,6 +1524,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         ) : null}
         {hand ? <p className="mt-3 text-xs text-muted-foreground">관리자 넘겨받기 주소: {hand}</p> : null}
         <Button className="mt-2" variant="secondary" onClick={() => app.go("handover")}>내가 새 관리자로 복사하기</Button>
+        <Button className="mt-2" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.recopyPhotos()}>사진 다시 복사하기</Button>
       </section>
       <Modal open={confirmClean} title="사진을 휴지통으로 옮길까요?" onClose={() => setConfirmClean(false)}>
         <p>{years}년보다 오래된 사진을 구글 드라이브 휴지통으로 옮깁니다. 점검 글은 남습니다. 선생님이 올린 사진은 그 계정에서만 지워질 수 있습니다.</p>
