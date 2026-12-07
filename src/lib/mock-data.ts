@@ -197,7 +197,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
   ];
   const snapshot: SchoolSnapshot = {
     settings: defaultSettings({
-      schoolName: "행복초등학교",
+      schoolName: "현덕초등학교",
       adminEmail: user.email,
       pinHash,
       photoFolderId: DEMO_CONNECTION.photoFolderId,

@@ -42,6 +42,8 @@
   .hd-tt small { display: block; opacity: .82; font-size: 13px; font-weight: 500; }
   .hd-tt b { display: block; font-size: 20px; font-weight: 800; letter-spacing: -.3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .manrow { display: flex; justify-content: center; margin: 18px 0 6px; }
+  .devcredit { margin: 22px 0 4px; text-align: center; font-size: 13px; line-height: 1.5; color: var(--muted); }
+  .devmail { color: var(--muted); font-weight: 600; text-decoration: underline; text-underline-offset: 2px; }
   .manb { border: 1px solid #d9def0; background: #fff; color: #2b3fc4; font-weight: 700; font-size: 14px; padding: 9px 18px; border-radius: 999px; }
   .admbtns { display: flex; gap: 6px; flex-wrap: wrap; }
   .mantabs { margin: 0 0 12px; }

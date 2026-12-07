@@ -4,7 +4,7 @@ import { useState } from "react";
 import { WifiOff } from "lucide-react";
 import { isPin } from "@/lib/format";
 import { Button, Field, Input } from "./ui";
-import { LegalLinks, Logo, ModeNote } from "./bits";
+import { DeveloperCredit, LegalLinks, Logo, ModeNote } from "./bits";
 import { useApp } from "./context";
 
 export function LoadingView() {
@@ -57,7 +57,8 @@ export function DriveScopeView() {
 export function WelcomeView() {
   const app = useApp();
   return (
-    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col justify-center px-5 py-10">
+    <div className="mx-auto flex min-h-dvh w-full max-w-md flex-col px-5 py-8">
+      <div className="flex flex-1 flex-col justify-center">
       <Logo />
       <h1 className="mt-5 text-2xl font-semibold">학교 시설 안전점검</h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
@@ -87,6 +88,8 @@ export function WelcomeView() {
         </p>
       )}
       <LegalLinks className="mt-6" />
+      </div>
+      <DeveloperCredit />
     </div>
   );
 }
@@ -161,7 +164,7 @@ export function SetupView() {
         }}
       >
         <Field label="학교 이름">
-          <Input value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="행복초등학교" required />
+          <Input value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="현덕초등학교" required />
         </Field>
         <Field label="확인 번호 4자리">
           <Input

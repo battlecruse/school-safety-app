@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Shield } from "lucide-react";
+import { DEVELOPER_EMAIL, developerContact } from "@/lib/appInfo";
 import { withBase } from "@/lib/base-path";
 import { modeNote } from "@/lib/format";
 import type { Settings as SchoolSettings } from "@/lib/types";
@@ -31,6 +32,14 @@ export function ModeNote({ email }: { email: string }) {
 export function manualHref(settings: SchoolSettings | null) {
   const custom = settings?.manualUrl.trim();
   return custom || withBase("/manual/");
+}
+
+export function DeveloperCredit() {
+  return (
+    <p className="devcredit">
+      만든 사람 · <a className="devmail" href={`mailto:${DEVELOPER_EMAIL}`}>{developerContact()}</a>
+    </p>
+  );
 }
 
 export function LegalLinks({ className }: { className?: string }) {

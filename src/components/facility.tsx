@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
+import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib/appInfo";
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
-import { LegalLinks, QrImage } from "./bits";
+import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
 import { ManualSheet } from "./manual-sheet";
@@ -110,8 +111,12 @@ export function Facility() {
       ) : null}
       <main className="wrap">
         {!app.checkerName && !app.adminMode ? (
-          <NameGate onPick={() => setNameOpen(true)} />
+          <>
+            <NameGate onPick={() => setNameOpen(true)} />
+            <DeveloperCredit />
+          </>
         ) : app.tab === "home" ? (
+          <>
           <Home
             viewAs={viewAs}
             onEndView={() => {
@@ -143,6 +148,8 @@ export function Facility() {
             onQr={() => setQrOpen(true)}
             onManual={() => setManualOpen(true)}
           />
+          <DeveloperCredit />
+          </>
         ) : null}
 
         {app.checkerName && app.tab === "check" ? (
@@ -1386,7 +1393,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
     <div className="space-y-3">
       <section className="card">
         <h4>🏫 학교 설정</h4>
-        <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 행복초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
+        <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 현덕초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
         <p className="mt-2 text-sm">연도 표시</p>
         <div className="seg">
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
@@ -1525,6 +1532,12 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         {hand ? <p className="mt-3 text-xs text-muted-foreground">관리자 넘겨받기 주소: {hand}</p> : null}
         <Button className="mt-2" variant="secondary" onClick={() => app.go("handover")}>내가 새 관리자로 복사하기</Button>
         <Button className="mt-2" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.recopyPhotos()}>사진 다시 복사하기</Button>
+      </section>
+      <section className="card">
+        <h4>앱 정보</h4>
+        <p className="note">{APP_NAME}</p>
+        <p className="note">버전 {shortVersion()}</p>
+        <p className="note">만든 사람 <a className="devmail" href={`mailto:${DEVELOPER_EMAIL}`}>{developerContact()}</a></p>
       </section>
       <Modal open={confirmClean} title="사진을 휴지통으로 옮길까요?" onClose={() => setConfirmClean(false)}>
         <p>{years}년보다 오래된 사진을 구글 드라이브 휴지통으로 옮깁니다. 점검 글은 남습니다. 선생님이 올린 사진은 그 계정에서만 지워질 수 있습니다.</p>

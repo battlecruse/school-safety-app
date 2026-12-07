@@ -3,6 +3,7 @@ import { test } from "node:test";
 import { readFileSync } from "node:fs";
 import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
 import { hasRemoteUpdate } from "../src/lib/app-version";
+import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
@@ -335,7 +336,7 @@ test("공개 파일 경로는 비어 있는 base path를 그대로 두고 값이
 test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽는다", async () => {
   const api = { token: "test-token", fetchImpl };
   const connection = await createSchoolBundle(api, {
-    schoolName: "행복초등학교",
+    schoolName: "현덕초등학교",
     admin: { email: "safety.admin@gmail.com", name: "김민지" },
     pin: "2468",
   });
@@ -349,7 +350,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   assert.equal(sheet?.parents[0], connection.rootFolderId);
 
   const loaded = await loadSchool(api, connection.spreadsheetId);
-  assert.equal(loaded.settings.schoolName, "행복초등학교");
+  assert.equal(loaded.settings.schoolName, "현덕초등학교");
   assert.equal(loaded.settings.adminEmail, "safety.admin@gmail.com");
   assert.equal(loaded.settings.pinHash, await hashPin("2468", connection.spreadsheetId));
   assert.ok(loaded.locations.some((loc) => loc.place === "교무실"));
@@ -397,7 +398,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
 
   const found = await findSchools(api);
   assert.equal(found.length, 1);
-  assert.equal(found[0]?.schoolName, "행복초등학교");
+  assert.equal(found[0]?.schoolName, "현덕초등학교");
 
   const shareErrors = await shareWithEmails(api, connection, ["park@happy.school.kr"]);
   assert.equal(shareErrors.length, 0);
@@ -421,7 +422,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   assert.equal(copied.records[0]?.afterUrl, "https://example.test/old.jpg");
 
   const pdf = new Blob([new TextEncoder().encode("%PDF-1.4 demo")], { type: "application/pdf" });
-  const saved = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_행복초등학교_안전점검보고서_2026-12_그록.pdf");
+  const saved = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_현덕초등학교_안전점검보고서_2026-12_그록.pdf");
   const reportFolder = [...files.values()].find((file) => file.name === "안전점검보고서PDF_그록" && !file.trashed);
   assert.equal(reportFolder?.parents[0], connection.rootFolderId);
   assert.equal(files.get(saved.id)?.parents[0], reportFolder?.id);
@@ -737,6 +738,11 @@ test("초대받은 선생님은 관리자가 아니고, 새 버전만 업데이�
   assert.equal(hasRemoteUpdate("abc", "abc"), false);
   assert.equal(hasRemoteUpdate("abc", "def"), true);
   assert.equal(hasRemoteUpdate("abc", ""), false);
+  assert.equal(DEVELOPER_NAME, "");
+  assert.equal(developerContact(), DEVELOPER_EMAIL);
+  assert.equal(developerContact("홍길동", DEVELOPER_EMAIL), `홍길동 · ${DEVELOPER_EMAIL}`);
+  assert.equal(shortVersion("0f2c8b75c8fbe549d1a7f445a6a2aa7b9cfe1610"), "0f2c8b7");
+  assert.equal(shortVersion("dev"), "dev");
   const worker = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
   assert.match(worker, /SKIP_WAITING/);
   assert.doesNotMatch(worker, /then\(\(\) => self\.skipWaiting\(\)\)/);
@@ -820,7 +826,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   const bad: Fault = { ...ok, id: "b", status: "수리중", field: "전기", item: "콘센트 파손", urgent: true };
   const hidden: Fault = { ...ok, id: "c", test: true, status: "접수" };
   const built = buildReport({
-    school: "행복초등학교",
+    school: "현덕초등학교",
     yearMode: "school",
     locations: [loc],
     records: [ok, bad, hidden],
@@ -829,7 +835,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     today: "2026-12-04",
     author: "safety.admin@gmail.com",
   });
-  assert.match(built.html, /2026학년도 행복초등학교 시설 안전점검 보고서/);
+  assert.match(built.html, /2026학년도 현덕초등학교 시설 안전점검 보고서/);
   assert.match(built.html, /점검 장소/);
   assert.match(built.html, /점검한 장소/);
   assert.match(built.html, /이상 없음/);
@@ -843,9 +849,9 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.match(built.html, /조치중/);
   assert.match(built.html, /콘센트 파손 \(긴급\)/);
   assert.equal(built.html.includes(">접수<"), false);
-  assert.equal(built.filename, "2026학년도_행복초등학교_안전점검보고서_2026-12_그록.pdf");
+  assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검보고서_2026-12_그록.pdf");
   const year = buildReport({
-    school: "행복초등학교",
+    school: "현덕초등학교",
     yearMode: "school",
     locations: [loc],
     records: [ok],
