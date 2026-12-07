@@ -895,17 +895,24 @@ async function findNamedFolder(api: Api, parentId: string, name: string) {
   return listed.files?.find((file) => file.name === name)?.id || "";
 }
 
+export async function lookupReportFolderName(api: Api, parentId: string) {
+  if (await findNamedFolder(api, parentId, REPORT_FOLDER_NAME)) return REPORT_FOLDER_NAME;
+  if (await findNamedFolder(api, parentId, REPORT_FOLDER_LEGACY)) return REPORT_FOLDER_LEGACY;
+  return REPORT_FOLDER_NAME;
+}
+
 export async function resolveReportFolder(api: Api, parentId: string) {
   const current = await findNamedFolder(api, parentId, REPORT_FOLDER_NAME);
-  if (current) return current;
+  if (current) return { id: current, name: REPORT_FOLDER_NAME };
   const legacy = await findNamedFolder(api, parentId, REPORT_FOLDER_LEGACY);
-  if (legacy) return legacy;
-  return ensureChildFolder(api, parentId, REPORT_FOLDER_NAME);
+  if (legacy) return { id: legacy, name: REPORT_FOLDER_LEGACY };
+  return { id: await ensureChildFolder(api, parentId, REPORT_FOLDER_NAME), name: REPORT_FOLDER_NAME };
 }
 
 export async function saveReportPdf(api: Api, rootId: string, bytes: Blob, filename: string) {
-  const folderId = await resolveReportFolder(api, rootId);
-  return uploadDriveFile(api, folderId, bytes, filename, "application/pdf");
+  const folder = await resolveReportFolder(api, rootId);
+  const file = await uploadDriveFile(api, folder.id, bytes, filename, "application/pdf");
+  return { ...file, folderName: folder.name };
 }
 
 export async function uploadEvidenceFile(api: Api, rootId: string, itemName: string, bytes: Blob, filename: string, mime: string) {

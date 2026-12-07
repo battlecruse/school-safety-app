@@ -206,8 +206,8 @@ h1, h2, h3, h4, .hd-tt b, .hello, .card h4, .sec-t, .btn, .nav button.on {
 .monthbar button { width: 44px; height: 44px; border: 0; border-radius: 12px; background: var(--gray-100); }
 .docprev { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: var(--bg); }
 .docprev-stage { flex: 1; overflow: auto; }
-.docprev-scale { margin: 8px auto; }
-.docprev-scale iframe { border: 0; background: #fff; transform-origin: top left; }
+.docprev-scale { position: relative; margin: 8px auto; overflow: hidden; }
+.docprev-scale iframe { position: absolute; top: 0; left: 0; border: 0; background: #fff; transform-origin: top left; }
 .docprev-foot { padding: 8px 12px; background: var(--card); }
 .docprev-foot-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .modal-sheet { position: fixed; z-index: 50; left: 0; right: 0; bottom: 0; max-height: 88dvh; overflow: auto; background: var(--card); border-radius: 24px 24px 0 0; padding: 8px 16px 24px; box-shadow: var(--shadow-2); }

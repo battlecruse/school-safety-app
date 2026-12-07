@@ -441,6 +441,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
 
   const pdf = new Blob([new TextEncoder().encode("%PDF-1.4 demo")], { type: "application/pdf" });
   const saved = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_현덕초등학교_안전점검보고서_2026-12.pdf");
+  assert.equal(saved.folderName, "안전점검보고서PDF");
   const reportFolder = [...files.values()].find((file) => file.name === "안전점검보고서PDF" && !file.trashed);
   assert.equal(reportFolder?.parents[0], connection.rootFolderId);
   assert.equal(files.get(saved.id)?.parents[0], reportFolder?.id);
@@ -479,6 +480,7 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   const legacyFolder = await ensureChildFolder(api, connection.rootFolderId, "안전점검보고서PDF_그록");
   const report = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_복사초등학교_안전점검보고서_연간.pdf");
   assert.equal(files.get(report.id)?.parents[0], legacyFolder);
+  assert.equal(report.folderName, "안전점검보고서PDF_그록");
   const evidence = await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-04_점검.pdf", "application/pdf");
   const sourcePhoto = JSON.stringify(files.get(photo.id));
   const loaded = await loadSchool(api, connection.spreadsheetId);

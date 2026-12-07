@@ -6,7 +6,7 @@ import { localDay, yearLabel } from "@/lib/format";
 import { downloadBlob, embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { officerLabel } from "@/lib/result-report";
 import { buildReport, type BuiltReport } from "@/lib/report";
-import { REPORT_FOLDER_NAME, type LegalItem } from "@/lib/types";
+import { type LegalItem } from "@/lib/types";
 import { DocPreview } from "./doc-preview";
 import { useApp } from "./context";
 import { Button, Field, Input, Modal } from "./ui";
@@ -22,7 +22,7 @@ export function AdminReports({ ym }: { ym: string; onYm?: (ym: string) => void }
     <div className="space-y-3">
       <section className="rounded-2xl bg-card p-4 shadow-sm">
         <h2 id="pdf-report" className="font-semibold">보고서 만들기</h2>
-        <p className="note">‘{REPORT_FOLDER_NAME}’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요. 월은 위쪽 선택과 같아요.</p>
+        <p className="note">‘{app.reportFolderName}’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요. 월은 위쪽 선택과 같아요.</p>
         <div className="mt-2 grid grid-cols-1 gap-2">
           <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>월간 보고서</Button>
           <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>{yl} 전체 보고서</Button>

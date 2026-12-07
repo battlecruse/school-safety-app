@@ -12,7 +12,7 @@ import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
-import { FIELDS, METHODS, REPORT_FOLDER_NAME, type Fault, type Location, type Person } from "@/lib/types";
+import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { askConfirm } from "./confirm";
 import { DocPreview } from "./doc-preview";

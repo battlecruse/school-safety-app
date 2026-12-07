@@ -70,7 +70,7 @@ export function DocPreview({
       <div ref={stageRef} className="docprev-stage">
         {html ? (
           <div className="docprev-scale" style={{ width: Math.ceil(794 * shown), height: Math.ceil(frameH * shown) }}>
-            <iframe ref={frameRef} title={frameTitle} srcDoc={html} style={{ width: 794, height: frameH, transform: `scale(${shown})` }} />
+            <iframe ref={frameRef} title={frameTitle} srcDoc={html} style={{ position: "absolute", top: 0, left: 0, width: 794, height: frameH, transform: `scale(${shown})`, transformOrigin: "top left" }} />
           </div>
         ) : (
           <p className="note">그리는 중…</p>

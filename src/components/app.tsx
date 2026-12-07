@@ -39,6 +39,7 @@ import {
   saveLegal,
   saveMenu,
   saveLocations,
+  lookupReportFolderName,
   saveReportPdf,
   savePeople,
   saveChecklists,
@@ -237,6 +238,26 @@ function useSchoolApp(): AppModel {
   const [checklists, setChecklists] = useState<Checklist[]>([]);
   const [legal, setLegal] = useState<LegalItem[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
+  const [reportFolder, setReportFolder] = useState(REPORT_FOLDER_NAME);
+  useEffect(() => {
+    const root = connection?.rootFolderId;
+    if (demo || !root) {
+      setReportFolder(REPORT_FOLDER_NAME);
+      return;
+    }
+    let live = true;
+    void (async () => {
+      try {
+        const name = await lookupReportFolderName({ token: await apiToken(false) }, root);
+        if (live) setReportFolder(name);
+      } catch {
+        if (live) setReportFolder(REPORT_FOLDER_NAME);
+      }
+    })();
+    return () => {
+      live = false;
+    };
+  }, [connection?.rootFolderId, demo]);
   const [found, setFound] = useState<FoundSchool[]>([]);
   const [tab, setTab] = useState<Tab>("home");
   const [reportBoot, setReportBoot] = useState<ReportBoot>(null);
@@ -796,6 +817,7 @@ function useSchoolApp(): AppModel {
     checklists,
     legal,
     connection,
+    reportFolderName: reportFolder,
     found,
     tab,
     reportBoot,
@@ -998,8 +1020,9 @@ function useSchoolApp(): AppModel {
         }
         if (!bag.current.connection?.rootFolderId) throw new Error("데이터 폴더가 없습니다.");
         const token = await apiToken(false);
-        await saveReportPdf({ token }, bag.current.connection.rootFolderId, blob, filename);
-        setNotice(`${REPORT_FOLDER_NAME} 폴더에 보고서를 저장했습니다.`);
+        const saved = await saveReportPdf({ token }, bag.current.connection.rootFolderId, blob, filename);
+        setReportFolder(saved.folderName);
+        setNotice(`${saved.folderName} 폴더에 보고서를 저장했습니다.`);
       });
     },
     uploadEvidence: async (name, file, done) => {
