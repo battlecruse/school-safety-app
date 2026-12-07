@@ -25,7 +25,18 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
-export type PdfBlock = { top: number; bottom: number; head?: boolean };
+export type PdfBlock = { top: number; bottom: number; head?: boolean; table?: string };
+
+export function repeatedHeader(start: number, blocks: PdfBlock[]) {
+  if (start <= 0) return undefined;
+  let found: PdfBlock | undefined;
+  for (const block of blocks) {
+    if (!block.head || !block.table || block.bottom > start + 1) continue;
+    const continues = blocks.some((row) => row.table === block.table && row !== block && row.bottom > start + 1);
+    if (continues) found = block;
+  }
+  return found;
+}
 
 export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
   const cuts = [0];
@@ -62,7 +73,7 @@ function blockBoxes(node: HTMLElement): PdfBlock[] {
   const host = node.getBoundingClientRect();
   return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
     const rect = el.getBoundingClientRect();
-    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head" };
+    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head", table: el.dataset.pdfTable || undefined };
   }).filter((block) => block.bottom > block.top + 1);
 }
 
@@ -94,7 +105,9 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   const cssWidth = node.clientWidth || 794;
   const pageCss = cssWidth * (contentMm / pageWidth);
   const totalCss = Math.max(node.scrollHeight, node.offsetHeight, 1);
-  const starts = pageBreaks(totalCss, pageCss, blockBoxes(node));
+  const blocks = blockBoxes(node);
+  const headerReserve = 56;
+  const starts = pageBreaks(totalCss, Math.max(240, pageCss - headerReserve), blocks);
   const ratio = canvas.height / totalCss;
   const offsets = starts.map((cut) => Math.round(cut * ratio));
   const pageCanvas = document.createElement("canvas");
@@ -106,11 +119,15 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
     const end = index + 1 < offsets.length ? offsets[index + 1] ?? canvas.height : canvas.height;
     const slice = Math.max(0, end - offset);
     if (slice < 2) continue;
+    const head = repeatedHeader(starts[index] ?? 0, blocks);
+    const headTop = head ? Math.round(head.top * ratio) : 0;
+    const headHeight = head ? Math.max(0, Math.round(head.bottom * ratio) - headTop) : 0;
     pageCanvas.width = canvas.width;
-    pageCanvas.height = slice;
+    pageCanvas.height = slice + headHeight;
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
-    context.drawImage(canvas, 0, offset, canvas.width, slice, 0, 0, canvas.width, slice);
+    if (head && headHeight > 0) context.drawImage(canvas, 0, headTop, canvas.width, headHeight, 0, 0, canvas.width, headHeight);
+    context.drawImage(canvas, 0, offset, canvas.width, slice, 0, headHeight, canvas.width, slice);
     const full = context.getImageData(0, 0, pageCanvas.width, pageCanvas.height).data;
     let ink = 0;
     for (let pixel = 0; pixel < full.length; pixel += 64) {

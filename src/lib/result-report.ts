@@ -15,13 +15,17 @@ export type ResultFinding = {
   fixNote: string;
   doneNote: string;
   status: "완료" | "조치 중" | "조치 예정";
-  plan: "현지시정";
+  plan: ActionPlan;
+  spot: string;
   when: string;
+  budget: string;
   photo: string;
   photoId: string;
   afterPhoto: string;
   afterPhotoId: string;
 };
+
+export type ActionPlan = "현지시정" | "보수보강" | "정밀안전진단";
 
 export type MonthResult = {
   ym: string;
@@ -67,6 +71,18 @@ function reportStatus(fault?: Fault): ResultFinding["status"] {
   if (fault?.status === "완료") return "완료";
   if (fault?.status === "수리중") return "조치 중";
   return "조치 예정";
+}
+
+export function actionPlan(method: string): ActionPlan {
+  if (method === "현지시정" || method === "보수보강" || method === "정밀안전진단") return method;
+  return "현지시정";
+}
+
+function actionWhen(fault?: Fault) {
+  const raw = fault?.doneAt || fault?.due || "";
+  if (!raw) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(raw)) return raw;
+  return localDay(raw);
 }
 
 function actionNotes(record: string, sheet: string, done: string) {
@@ -182,8 +198,10 @@ export function buildMonthResult(input: {
         fixNote: actionNotes(fault?.fixNote.trim() || "", sheetNote, fault?.doneNote.trim() || ""),
         doneNote: fault?.doneNote.trim() || "",
         status: reportStatus(fault),
-        plan: "현지시정",
-        when: fault?.doneAt ? localDay(fault.doneAt) : "",
+        plan: actionPlan(fault?.method || ""),
+        spot: "",
+        when: actionWhen(fault),
+        budget: "",
         photo: photo?.url || fault?.beforeUrl || "",
         photoId: photo?.id || fault?.beforeId || "",
         afterPhoto: fault?.afterUrl || "",
@@ -205,8 +223,10 @@ export function buildMonthResult(input: {
       fixNote: actionNotes(fault.fixNote.trim(), sheetNote, fault.doneNote.trim()),
       doneNote: fault.doneNote.trim(),
       status: reportStatus(fault),
-      plan: "현지시정",
-      when: fault.doneAt ? localDay(fault.doneAt) : "",
+      plan: actionPlan(fault.method),
+      spot: "",
+      when: actionWhen(fault),
+      budget: "",
       photo: fault.beforeUrl || "",
       photoId: fault.beforeId || "",
       afterPhoto: fault.afterUrl || "",
@@ -234,11 +254,19 @@ export function buildMonthResult(input: {
     author: input.author?.trim() || checkers.join(", ") || "담당 교원",
     written: input.today || localDay(new Date().toISOString()),
     open: findings.filter((row) => row.status !== "완료").length,
-    docTitle: `${year}년 ${Number(month)}월 학교 안전점검 결과 총괄표`,
+    docTitle: `${year}년 ${Number(month)}월 학교 안전점검의 날 점검 총괄표`,
     findings,
     summaryFile: `${base}_점검총괄표_${input.ym}_그록.pdf`,
     gianFile: `${base}_기안문_${input.ym}_그록.pdf`,
   };
+}
+
+function planLine(result: MonthResult) {
+  const repair = result.findings.filter((row) => row.plan === "보수보강").length;
+  const detail = result.findings.filter((row) => row.plan === "정밀안전진단").length;
+  const local = result.findings.length - repair - detail;
+  if (!repair && !detail) return `  지적 ${result.findings.length}건. 조치 구분은 현지시정. 조치일자·소요예산은 붙임 점검 총괄표 참조.`;
+  return `  지적 ${result.findings.length}건. 현지시정 ${local}건, 보수보강 ${repair}건, 정밀안전진단 ${detail}건. 조치일자·소요예산은 붙임 점검 총괄표 참조.`;
 }
 
 export function buildGian(result: MonthResult, office: string) {
@@ -268,7 +296,7 @@ export function buildGian(result: MonthResult, office: string) {
   lines.push("", "4. 지적사항 및 조치계획");
   if (result.submitted === 0) lines.push("  제출된 체크리스트가 없어요.");
   else if (!result.findings.length) lines.push("  해당 없음.");
-  else lines.push(`  지적 ${result.findings.length}건. 조치 구분은 현지시정. 조치일자·소요예산은 붙임 점검 총괄표 참조.`);
+  else lines.push(planLine(result));
   lines.push("  세부 내용은 붙임 점검 총괄표 참조.");
   const next: string[] = [];
   if (result.submitted === 0) next.push("제출된 체크리스트가 없어요.");
@@ -284,47 +312,59 @@ export function buildGian(result: MonthResult, office: string) {
 const CSS = [
   `/*__FONTS__*/@font-face{font-family:"Noto Sans KR";src:url("__FONT__") format("woff2");font-weight:400;font-style:normal}`,
   `@font-face{font-family:"Noto Sans KR";src:url("__FONT__") format("woff2");font-weight:700;font-style:normal}`,
-  `.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:10pt;color:#1f2937;background:#fff;width:794px;box-sizing:border-box;padding:26px 28px 16px}`,
-  `.report-pdf-sheet h1{font-size:16pt;line-height:1.35;margin:0;color:#1e3a5f;letter-spacing:-.3px}`,
-  `.report-pdf-sheet .kicker{margin:0 0 4px;font-size:9pt;font-weight:700;letter-spacing:.12em;color:#1e3a5f}`,
-  `.report-pdf-sheet .meta{margin:6px 0 0;color:#334155;font-size:9.5pt;line-height:1.65}`,
-  `.report-pdf-sheet h2{font-size:11.5pt;color:#1e3a5f;margin:16px 0 6px;padding-bottom:3px;border-bottom:2px solid #1e3a5f}`,
-  `.report-pdf-sheet table{border-collapse:collapse;width:100%;margin:0 0 4px}`,
-  `.report-pdf-sheet th,.report-pdf-sheet td{border:1px solid #d5deea;padding:4px 5px;font-size:8pt;text-align:left;vertical-align:top;word-break:keep-all}`,
-  `.report-pdf-sheet th{background:#f3f6fb;color:#1e3a5f;font-weight:700;text-align:center}`,
+  `.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:10pt;color:#1f2937;background:#fff;width:794px;box-sizing:border-box;padding:28px 32px 18px}`,
+  `.report-pdf-sheet h1{font-size:16pt;line-height:1.4;margin:6px 0 2px;color:#16324f;letter-spacing:-.3px;text-align:center}`,
+  `.report-pdf-sheet .kicker{margin:8px 0 0;font-size:9pt;font-weight:700;letter-spacing:.08em;color:#1b6f8a;text-align:center}`,
+  `.report-pdf-sheet .school{margin:0;text-align:center;font-size:11pt;font-weight:700;color:#16324f}`,
+  `.report-pdf-sheet .bar{height:3px;background:#1b6f8a;margin:0}`,
+  `.report-pdf-sheet .meta{margin:8px 0 0;color:#334155;font-size:9.5pt;line-height:1.7;text-align:center}`,
+  `.report-pdf-sheet h2{font-size:11.5pt;color:#16324f;margin:16px 0 7px;padding:0;border:0}`,
+  `.report-pdf-sheet h2 .sq{display:inline-block;width:8px;height:8px;border:1.5px solid #1b6f8a;margin:0 6px 1px 0;vertical-align:middle}`,
+  `.report-pdf-sheet table{border-collapse:collapse;width:100%;margin:0 0 6px;border:1px solid #c5d2e0}`,
+  `.report-pdf-sheet th,.report-pdf-sheet td{border:1px solid #d5deea;padding:7px 7px;font-size:8.5pt;text-align:left;vertical-align:top;word-break:keep-all;line-height:1.4}`,
+  `.report-pdf-sheet th{background:#e4edf5;color:#16324f;font-weight:700;text-align:center;border-color:#c5d2e0}`,
   `.report-pdf-sheet .nw,.report-pdf-sheet .num{white-space:nowrap}`,
   `.report-pdf-sheet .num{text-align:center}`,
-  `.report-pdf-sheet .cards{display:flex;gap:6px;margin:12px 0 2px}`,
-  `.report-pdf-sheet .cards div{flex:1;border:1px solid #d5deea;border-top:3px solid #1e3a5f;border-radius:8px;text-align:center;padding:8px 2px}`,
+  `.report-pdf-sheet .cards{display:flex;gap:8px;margin:14px 0 0}`,
+  `.report-pdf-sheet .cards div{flex:1;border:1px solid #d5deea;border-top:3px solid #1e3a5f;border-radius:8px;text-align:center;padding:9px 2px 8px;background:#fff}`,
   `.report-pdf-sheet .cards b{display:block;font-size:15pt;line-height:1.1;color:#1e3a5f}`,
   `.report-pdf-sheet .cards span{font-size:8pt;color:#475569}`,
   `.report-pdf-sheet .cards .ok{border-top-color:#15803d}.report-pdf-sheet .cards .ok b{color:#15803d}`,
   `.report-pdf-sheet .cards .watch{border-top-color:#c2410c}.report-pdf-sheet .cards .watch b{color:#c2410c}`,
   `.report-pdf-sheet .cards .bad{border-top-color:#b91c1c}.report-pdf-sheet .cards .bad b{color:#b91c1c}`,
-  `.report-pdf-sheet .badge{display:inline-block;border-radius:999px;padding:1px 7px;font-weight:700;font-size:7.5pt;white-space:nowrap}`,
-  `.report-pdf-sheet .badge.ok{color:#166534;background:#dcfce7}`,
-  `.report-pdf-sheet .badge.watch{color:#9a3412;background:#ffedd5}`,
-  `.report-pdf-sheet .badge.need{color:#991b1b;background:#fee2e2}`,
-  `.report-pdf-sheet .badge.miss{color:#475569;background:#f1f5f9}`,
-  `.report-pdf-sheet .mark{display:inline-block;min-width:1.6em;text-align:center;border-radius:999px;font-weight:700;padding:0 4px}`,
-  `.report-pdf-sheet .mark.t{color:#9a3412;background:#ffedd5}`,
-  `.report-pdf-sheet .mark.x{color:#991b1b;background:#fee2e2}`,
-  `.report-pdf-sheet table.places{table-layout:fixed}`,
-  `.report-pdf-sheet .glance{border:1px solid #d5deea;border-radius:8px;padding:6px 8px 2px;margin:0 0 6px}`,
-  `.report-pdf-sheet .glabel{margin:0 0 4px;font-size:8.5pt}`,
-  `.report-pdf-sheet .chiprow{line-height:1.45}`,
+  `.report-pdf-sheet .tally{margin:8px 0 2px;padding:7px 12px;background:#f4f7fb;border:1px solid #d5deea;border-radius:8px;font-size:8.5pt;line-height:1.55;color:#16324f}`,
+  `.report-pdf-sheet .badge{display:inline-block;border-radius:999px;padding:1px 7px;font-weight:700;font-size:7.5pt;white-space:nowrap;border:1px solid transparent}`,
+  `.report-pdf-sheet .badge.ok{color:#166534;background:#dcfce7;border-color:#86efac}`,
+  `.report-pdf-sheet .badge.watch{color:#9a3412;background:#ffedd5;border-color:#fdba74}`,
+  `.report-pdf-sheet .badge.need{color:#991b1b;background:#fee2e2;border-color:#fca5a5}`,
+  `.report-pdf-sheet .badge.miss{color:#475569;background:#f1f5f9;border-color:#cbd5e1}`,
+  `.report-pdf-sheet .mark{display:inline-block;min-width:1.5em;text-align:center;border-radius:999px;font-weight:700;padding:0 5px;border:1px solid transparent}`,
+  `.report-pdf-sheet .mark.o{color:#166534;background:#f0fdf4;border-color:#15803d}`,
+  `.report-pdf-sheet .mark.t{color:#9a3412;background:#ffedd5;border-color:#c2410c}`,
+  `.report-pdf-sheet .mark.x{color:#991b1b;background:#fee2e2;border-color:#b91c1c}`,
+  `.report-pdf-sheet tr.x td{background:#fff8f8}`,
+  `.report-pdf-sheet table.places,.report-pdf-sheet table.finds,.report-pdf-sheet table.help{table-layout:fixed}`,
+  `.report-pdf-sheet .glance{border:1px solid #d5deea;border-radius:8px;padding:8px 10px 4px;margin:0 0 8px;background:#fff}`,
+  `.report-pdf-sheet .glabel{margin:0 0 5px;font-size:8.5pt}`,
+  `.report-pdf-sheet .chiprow{line-height:1.5}`,
   `.report-pdf-sheet .chip{display:inline-block;margin:0 4px 4px 0;padding:2px 6px;border-radius:6px;border:1px solid #e2e8f0;background:#fff;font-size:8pt;line-height:1.35;vertical-align:top}`,
-  `.report-pdf-sheet .chip.o{border-color:#86efac;background:#f0fdf4;color:#166534}`,
-  `.report-pdf-sheet .chip.t{border-color:#fdba74;background:#fff7ed;color:#9a3412}`,
-  `.report-pdf-sheet .chip.x{border-color:#fca5a5;background:#fef2f2;color:#991b1b}`,
-  `.report-pdf-sheet .chip.b{color:#64748b;background:#f8fafc}`,
-  `.report-pdf-sheet table.finds{table-layout:fixed}`,
-  `.report-pdf-sheet table.finds td{font-size:7.5pt}`,
+  `.report-pdf-sheet .chip.o{border-color:#15803d;background:#f0fdf4;color:#166534}`,
+  `.report-pdf-sheet .chip.t{border-color:#c2410c;background:#fff7ed;color:#9a3412}`,
+  `.report-pdf-sheet .chip.x{border-color:#b91c1c;background:#fef2f2;color:#991b1b}`,
+  `.report-pdf-sheet .chip.b{color:#64748b;background:#f8fafc;border-color:#cbd5e1}`,
+  `.report-pdf-sheet table.finds td,.report-pdf-sheet table.help td{font-size:7.5pt}`,
   `.report-pdf-sheet .pics{white-space:nowrap}`,
   `.report-pdf-sheet .pics figure{display:inline-block;margin:0 3px 0 0;text-align:center;font-size:7pt;color:#64748b}`,
-  `.report-pdf-sheet .pics img{width:36px;height:36px;object-fit:cover;border-radius:3px;display:block}`,
-  `.report-pdf-sheet .para{margin:0;font-size:9pt;line-height:1.55}`,
-  `.report-pdf-sheet .legend{margin:4px 0 0;color:#475569;font-size:8pt;line-height:1.55}`,
+  `.report-pdf-sheet .pics img{width:34px;height:34px;object-fit:cover;border-radius:3px;border:1px solid #e2e8f0;display:block}`,
+  `.report-pdf-sheet .para{margin:0;font-size:9pt;line-height:1.6}`,
+  `.report-pdf-sheet .note{margin:0 0 3px;font-size:9pt;line-height:1.55}`,
+  `.report-pdf-sheet .legend{margin:8px 0 0;color:#475569;font-size:8pt;line-height:1.55}`,
+  `.report-pdf-sheet .sheetpic{border:1px solid #c5d2e0;margin:0 0 8px}`,
+  `.report-pdf-sheet .sheetpic p{margin:0;padding:6px 8px;background:#e4edf5;color:#16324f;font-size:8.5pt}`,
+  `.report-pdf-sheet .pair{width:100%;border-collapse:collapse;margin:0;border:0}`,
+  `.report-pdf-sheet .pair td{width:50%;text-align:center;vertical-align:middle;padding:8px;border:0;border-top:1px solid #d5deea;font-size:8pt;color:#475569}`,
+  `.report-pdf-sheet .pair img{width:240px;height:150px;object-fit:cover;border:1px solid #e2e8f0;display:block;margin:0 auto 4px}`,
+  `.report-pdf-sheet .ph{display:block;width:240px;height:150px;margin:0 auto 4px;border:1px dashed #cbd5e1;background:#f8fafc;line-height:150px;color:#94a3b8}`,
   `.report-pdf-sheet .gian p{margin:0;font-size:11pt;line-height:1.55;min-height:1.55em}`,
 ].join("");
 
@@ -366,39 +406,79 @@ function shortPlan(result: MonthResult) {
   return "이 달 지적사항은 없습니다. 다음 달에도 같은 항목으로 점검합니다.";
 }
 
+function areaResult(row: MonthResult["areas"][number]): MonthResult["places"][number]["result"] {
+  if (row.submitted === 0) return "미제출";
+  if (row.X > 0) return "조치필요";
+  if (row.T > 0) return "관찰";
+  return "이상없음";
+}
+
+function heading(title: string) {
+  return `<h2 data-pdf-block="head"><span class="sq"></span>${title}</h2>`;
+}
+
+function tallyLine(result: MonthResult) {
+  const count = (plan: ActionPlan) => result.findings.filter((row) => row.plan === plan).length;
+  const status = (name: ResultFinding["status"]) => result.findings.filter((row) => row.status === name).length;
+  const budgets = result.findings.map((row) => row.budget.trim()).filter(Boolean);
+  const budget = budgets.length ? ` · 소요예산 ${budgets.map((item) => esc(item)).join(", ")}` : "";
+  return `조치 구분 현지시정 ${count("현지시정")} · 보수보강 ${count("보수보강")} · 정밀안전진단 ${count("정밀안전진단")} · 상태 완료 ${status("완료")} · 조치 중 ${status("조치 중")} · 조치 예정 ${status("조치 예정")}${budget}`;
+}
+
 export function summaryHtml(result: MonthResult, options: { origin?: string; photos?: boolean; embedded?: Map<string, string> } = {}) {
   const origin = options.origin || "";
   const embedded = options.embedded || new Map<string, string>();
   const photos = options.photos !== false;
   const rate = result.total ? Math.round((result.submitted * 100) / result.total) : 0;
   const areaRows = result.areas
-    .map((row) => `<tr data-pdf-block><td>${esc(row.area)}</td><td class="num">${row.places}</td><td class="num">${row.submitted}</td><td class="num">${row.O}</td><td class="num">${row.T}</td><td class="num">${row.X}</td></tr>`)
+    .map((row) => `<tr data-pdf-block data-pdf-table="areas"><td>${esc(row.area)}</td><td class="num">${row.places}</td><td class="num">${row.submitted}</td><td class="num">${row.O}</td><td class="num">${row.T}</td><td class="num">${row.X}</td><td class="nw">${resultBadge(areaResult(row))}</td></tr>`)
     .join("");
   const placeRows = result.places
-    .map((row) => `<tr data-pdf-block><td>${esc(row.name)}</td><td class="nw">${esc(row.area)}</td><td class="nw">${esc(row.owner)}</td><td class="nw">${row.submitted ? "제출" : "미제출"}</td><td class="nw">${row.submittedAt ? esc(dotDate(row.submittedAt)) : ""}</td><td class="num">${row.O}</td><td class="num">${row.T}</td><td class="num">${row.X}</td><td class="nw">${resultBadge(row.result)}</td><td>${esc(row.fixNote)}</td></tr>`)
+    .map((row) => `<tr data-pdf-block data-pdf-table="places"><td>${esc(row.name)}</td><td class="nw">${esc(row.area)}</td><td class="nw">${esc(row.owner)}</td><td class="nw">${row.submitted ? "제출" : "미제출"}</td><td class="nw">${row.submittedAt ? esc(dotDate(row.submittedAt)) : ""}</td><td class="num">${row.O}</td><td class="num">${row.T}</td><td class="num">${row.X}</td><td class="nw">${resultBadge(row.result)}</td><td>${esc(row.fixNote)}</td></tr>`)
     .join("");
   const glance = result.places.filter((row) => row.submitted && row.items.length).map((row) => {
     const chips = row.items.map((item) => itemChip(item)).join("");
     return `<div class="glance" data-pdf-block><p class="glabel"><b>${esc(row.name)}</b> · ${esc(row.area)} · ${esc(row.owner)} · ◯ ${row.O} · △ ${row.T} · ✕ ${row.X}</p><div class="chiprow">${chips}</div></div>`;
   }).join("");
-  const findingRows = result.findings.map((row, index) => {
+  const shots = result.findings.map((row) => {
     const before = embeddedSrc(`${row.key}:before`, row.photo, origin, embedded, photos) || embeddedSrc(row.key, row.photo, origin, embedded, photos);
     const after = embeddedSrc(`${row.key}:after`, row.afterPhoto, origin, embedded, photos);
+    return { row, before, after };
+  });
+  const findingRows = shots.map(({ row, before, after }, index) => {
     const pics = `${thumb(before, "전")}${thumb(after, "후")}` || "없음";
     const markClass = row.mark === "✕" ? "x" : "t";
-    return `<tr data-pdf-block><td class="num">${index + 1}</td><td>${esc(row.place)}</td><td>${esc(row.title)}</td><td class="num"><span class="mark ${markClass}">${row.mark}</span></td><td>${esc(row.memo)}</td><td class="nw">${esc(row.plan)}</td><td>${esc(row.fixNote)}</td><td class="nw">${row.when ? esc(dotDate(row.when)) : ""}</td><td class="nw">${esc(row.status)}</td><td class="pics">${pics}</td></tr>`;
+    return `<tr class="${row.mark === "✕" ? "x" : ""}" data-pdf-block data-pdf-table="finds"><td class="num">${index + 1}</td><td>${esc(row.place)}</td><td>${esc(row.spot)}</td><td>${esc(row.title)}</td><td class="num"><span class="mark ${markClass}">${row.mark}</span></td><td>${esc(row.memo)}</td><td class="nw">${esc(row.plan)}</td><td>${esc(row.fixNote)}</td><td class="nw">${row.when ? esc(dotDate(row.when)) : ""}</td><td class="nw">${esc(row.status)}</td><td class="pics">${pics}</td></tr>`;
   }).join("");
+  const helpRows = result.findings.filter((row) => row.plan === "보수보강" || row.plan === "정밀안전진단");
+  const showBudget = helpRows.some((row) => row.budget.trim());
+  const helpBody = helpRows.map((row, index) => `<tr data-pdf-block data-pdf-table="help"><td class="num">${index + 1}</td><td>${esc(row.place)}</td><td>${esc(row.spot)}</td><td>${esc(row.title)}</td><td class="nw">${esc(row.plan)}</td><td>${esc(row.fixNote || row.memo)}</td>${showBudget ? `<td class="nw">${esc(row.budget)}</td>` : ""}</tr>`).join("");
+  const help = helpRows.length
+    ? `${heading("교육지원청 협조 필요 사항")}<table class="help"><tr data-pdf-block="head" data-pdf-table="help"><th>번호</th><th>장소</th><th>위치·부위</th><th>내용</th><th>조치 구분</th><th>요청사항</th>${showBudget ? "<th>소요예산</th>" : ""}</tr>${helpBody}</table>`
+    : "";
+  const album = shots.filter((item) => item.before || item.after).map(({ row, before, after }) => {
+    const frame = (src: string, caption: string) => src ? `<img src="${esc(src)}" alt="">${caption}` : `<span class="ph">사진 없음</span>${caption}`;
+    const where = row.spot ? esc(row.spot) : "부위 없음";
+    return `<div class="sheetpic" data-pdf-block><p><b>${esc(row.place)}</b> · ${where} · <span class="mark ${row.mark === "✕" ? "x" : "t"}">${row.mark}</span> ${esc(row.title)}</p><table class="pair"><tr><td>${frame(before, "조치 전")}</td><td>${frame(after, "조치 후")}</td></tr></table></div>`;
+  }).join("");
+  const notes = result.places.filter((row) => row.fixNote.trim()).map((row) => `<p class="note" data-pdf-block>${esc(row.name)}: ${esc(row.fixNote.trim())}</p>`).join("");
+  const closing = notes ? `${heading("기타·총평")}${notes}` : "";
   const emptyNote = result.submitted === 0 ? "제출된 체크리스트가 없어요." : "지적사항이 없습니다.";
   const missed = result.missed.length ? result.missed.map((name) => esc(name)).join(", ") : "없음";
   return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${CSS}</style></head><body>
-<header data-pdf-block="head"><p class="kicker">점검 총괄표</p><h1>${esc(result.docTitle)}</h1><p class="meta"><span class="nw">학교명 ${esc(result.school)}</span><br><span class="nw">점검 기간 ${esc(dotDate(result.from))} ~ ${esc(dotDate(result.to))}</span><br><span class="nw">작성일 ${esc(dotDate(result.written))}</span> · 작성자 ${esc(result.author)}</p></header>
+<header data-pdf-block="head"><div class="bar"></div><p class="kicker">붙임 1 · 점검 총괄표</p><h1>${esc(result.docTitle)}</h1><p class="school">${esc(result.school)}</p><div class="bar"></div><p class="meta"><span class="nw">점검 기간 ${esc(dotDate(result.from))} ~ ${esc(dotDate(result.to))}</span> · <span class="nw">작성일 ${esc(dotDate(result.written))}</span> · 작성자 ${esc(result.author)}</p></header>
 <div class="cards" data-pdf-block><div><b>${result.total}</b><span>점검 대상</span></div><div><b>${result.submitted}</b><span>제출 ${rate}%</span></div><div class="ok"><b>${result.marks.O}</b><span>◯ 적합</span></div><div class="watch"><b>${result.marks.T}</b><span>△ 관찰</span></div><div class="bad"><b>${result.marks.X}</b><span>✕ 부적합</span></div><div><b>${result.open}</b><span>미조치</span></div></div>
-<h2 data-pdf-block="head">분야별 결과</h2><table><tr data-pdf-block="head"><th>분야</th><th>장소</th><th>제출</th><th>◯</th><th>△</th><th>✕</th></tr>${areaRows || '<tr data-pdf-block><td colspan="6">분야가 없습니다.</td></tr>'}</table>
-<h2 data-pdf-block="head">장소별 결과</h2><table class="places"><colgroup><col style="width:16%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:25%"></colgroup><tr data-pdf-block="head"><th>장소</th><th>분야</th><th>담당</th><th>제출</th><th>제출일</th><th>◯</th><th>△</th><th>✕</th><th>결과</th><th>조치 메모</th></tr>${placeRows || '<tr data-pdf-block><td colspan="10">장소가 없습니다.</td></tr>'}</table>
-<h2 data-pdf-block="head">항목 판정</h2>${glance || '<p class="para" data-pdf-block>제출된 체크리스트가 없어요.</p>'}
-<h2 data-pdf-block="head">지적사항 및 조치사항</h2><table class="finds"><colgroup><col style="width:4%"><col style="width:11%"><col style="width:14%"><col style="width:6%"><col style="width:13%"><col style="width:8%"><col style="width:14%"><col style="width:9%"><col style="width:8%"><col style="width:13%"></colgroup><tr data-pdf-block="head"><th>번호</th><th>장소</th><th>점검항목</th><th>판정</th><th>지적 내용</th><th>조치 구분</th><th>조치 내용</th><th>조치일자</th><th>상태</th><th>사진</th></tr>${findingRows || `<tr data-pdf-block><td colspan="10">${emptyNote}</td></tr>`}</table>
-<h2 data-pdf-block="head">미제출 장소</h2><p class="para" data-pdf-block>${result.missed.length}곳. ${missed}</p>
-<div data-pdf-block><h2>향후 조치계획</h2><p class="para">${esc(shortPlan(result))}</p><p class="legend">◯ 상태 좋음/이상 없음 · △ 보통/관리자 확인 필요 · ✕ 결함/이상 있음</p></div>
+<p class="tally" data-pdf-block>${tallyLine(result)}</p>
+${heading("분야별 결과")}<table><tr data-pdf-block="head" data-pdf-table="areas"><th>분야</th><th>장소</th><th>제출</th><th>◯</th><th>△</th><th>✕</th><th>결과</th></tr>${areaRows || '<tr data-pdf-block data-pdf-table="areas"><td colspan="7">분야가 없습니다.</td></tr>'}</table>
+${heading("장소별 결과")}<table class="places"><colgroup><col style="width:16%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:25%"></colgroup><tr data-pdf-block="head" data-pdf-table="places"><th>장소</th><th>분야</th><th>담당</th><th>제출</th><th>제출일</th><th>◯</th><th>△</th><th>✕</th><th>결과</th><th>조치 메모</th></tr>${placeRows || '<tr data-pdf-block data-pdf-table="places"><td colspan="10">장소가 없습니다.</td></tr>'}</table>
+${heading("항목 판정")}${glance || '<p class="para" data-pdf-block>제출된 체크리스트가 없어요.</p>'}
+${heading("지적사항 및 조치사항")}<table class="finds"><colgroup><col style="width:4%"><col style="width:10%"><col style="width:9%"><col style="width:13%"><col style="width:5%"><col style="width:12%"><col style="width:8%"><col style="width:13%"><col style="width:9%"><col style="width:7%"><col style="width:10%"></colgroup><tr data-pdf-block="head" data-pdf-table="finds"><th>번호</th><th>장소</th><th>위치·부위</th><th>점검항목</th><th>판정</th><th>지적 내용</th><th>조치 구분</th><th>조치 내용</th><th>조치(예정)일자</th><th>상태</th><th>사진</th></tr>${findingRows || `<tr data-pdf-block data-pdf-table="finds"><td colspan="11">${emptyNote}</td></tr>`}</table>
+${help}
+${heading("미제출 장소")}<p class="para" data-pdf-block>${result.missed.length}곳. ${missed}</p>
+<div data-pdf-block>${heading("향후 조치계획")}<p class="para">${esc(shortPlan(result))}</p></div>
+${album ? `${heading("사진대지")}${album}` : ""}
+${closing}
+<p class="legend" data-pdf-block>◯ 상태 좋음/이상 없음 · △ 보통/관리자 확인 필요 · ✕ 결함/이상 있음</p>
 </body></html>`;
 }
 

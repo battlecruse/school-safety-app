@@ -11,8 +11,8 @@ import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
-import { buildGian, buildMonthResult, findingAction, placeFixNote, summaryHtml, termLabel } from "../src/lib/result-report";
-import { pageBreaks } from "../src/lib/pdf";
+import { actionPlan, buildGian, buildMonthResult, findingAction, placeFixNote, summaryHtml, termLabel } from "../src/lib/result-report";
+import { pageBreaks, repeatedHeader } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -1213,6 +1213,69 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.equal(html.includes("교감"), false);
   assert.equal(html.includes("교장"), false);
   assert.equal(summaryHtml(result, { photos: false }).includes("<img"), false);
+  assert.match(result.docTitle, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
+  assert.match(html, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
+  assert.match(html, /위치·부위/);
+  assert.match(html, /조치\(예정\)일자/);
+  assert.match(html, /현지시정 2/);
+  assert.match(html, /사진대지/);
+  assert.match(html, /기타·총평/);
+  assert.equal(html.includes("교육지원청 협조"), false);
+  assert.equal(html.includes("소요예산"), false);
+  assert.equal(summaryHtml(result, { photos: false }).includes("사진대지"), false);
+  const helped = buildMonthResult({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations,
+    checklists,
+    records: [{
+      id: "rx",
+      at: "2026-12-04T03:00:00.000Z",
+      checker: "김",
+      locType: "교내",
+      location: "본관 1층 1학년 1반",
+      field: "교실",
+      item: "바닥",
+      etc: "",
+      memo: "균열",
+      status: "접수",
+      due: "2026-12-20",
+      owner: "김",
+      ownerEmail: "",
+      beforeId: "",
+      beforeUrl: "",
+      afterId: "",
+      afterUrl: "",
+      doneAt: "",
+      doneNote: "",
+      locId: "L003",
+      urgent: true,
+      method: "보수보강",
+      test: false,
+      fixNote: "보수 요청",
+      guideItemId: "1.1.1",
+    }],
+  });
+  const helpedCrack = helped.findings.find((row) => row.mark === "✕");
+  assert.equal(helpedCrack?.plan, "보수보강");
+  assert.equal(actionPlan("업체 수리"), "현지시정");
+  assert.equal(actionPlan("정밀안전진단"), "정밀안전진단");
+  assert.equal(helpedCrack?.when, "2026-12-20");
+  const helpedHtml = summaryHtml(helped, { photos: false });
+  assert.match(helpedHtml, /교육지원청 협조 필요 사항/);
+  assert.match(helpedHtml, /2026\.12\.20\./);
+  assert.equal(helpedHtml.includes("소요예산"), false);
+  assert.equal(repeatedHeader(0, [{ top: 0, bottom: 20, head: true, table: "finds" }]), undefined);
+  assert.equal(repeatedHeader(180, [
+    { top: 100, bottom: 130, head: true, table: "finds" },
+    { top: 130, bottom: 170, table: "finds" },
+    { top: 170, bottom: 220, table: "finds" },
+  ])?.top, 100);
+  assert.equal(repeatedHeader(200, [
+    { top: 40, bottom: 70, head: true, table: "finds" },
+    { top: 70, bottom: 120, table: "finds" },
+    { top: 200, bottom: 230, head: true, table: "areas" },
+  ]), undefined);
   assert.match(result.summaryFile, /점검총괄표_2026-12/);
   assert.match(result.gianFile, /기안문_2026-12/);
   const later = place("L900", "새교실", "교실");
@@ -1229,6 +1292,9 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   const missedNames = ["가실", "나실", "다실", "라실", "마실", "바실", "사실", "아실", "자실"];
   const missedLocations = missedNames.map((name, index) => place(`M${index}`, name, "교실"));
   const empty = buildMonthResult({ school: "현덕초등학교", ym: "2026-11", locations: missedLocations, records: [], checklists: [] });
+  const emptyHtml = summaryHtml(empty, { photos: false });
+  assert.equal(emptyHtml.includes("기타·총평"), false);
+  assert.equal(emptyHtml.includes("사진대지"), false);
   const emptyText = buildGian(empty, "");
   assert.match(emptyText, /제출된 체크리스트가 없어요/);
   assert.equal(emptyText.includes("이 달 지적사항은 없습니다"), false);
