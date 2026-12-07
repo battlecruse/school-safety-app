@@ -27,7 +27,7 @@ export function ChecklistBoard({ ym, label }: { ym: string; label: string }) {
   return (
     <section className="card ck-board">
       <h4>체크리스트 한눈에</h4>
-      <p className="ck-sum">제출 {board.submitted}/{board.total} 장소 · ◯ {board.marks.O} / △ {board.marks.T} / ✕ {board.marks.X} · 미조치 ✕ {board.openX}</p>
+      <p className="ck-sum">제출 {board.submitted}/{board.total} 장소 · ◯ {board.marks.O} / △ {board.marks.T} / ✕ {board.marks.X} · 조치 미완료 ✕ {board.openX}</p>
       <div className="ck-filters" role="tablist" aria-label="체크리스트 필터">
         {([
           ["all", "전체"],

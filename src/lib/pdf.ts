@@ -69,6 +69,33 @@ export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
   return cuts;
 }
 
+export function layoutPages(total: number, page: number, blocks: PdfBlock[]) {
+  const cuts = [0];
+  let start = 0;
+  while (cuts.length < 40) {
+    const head = start > 0 ? repeatedHeader(start, blocks) : undefined;
+    const headH = head ? Math.min(72, Math.max(24, head.bottom - head.top + 2)) : 0;
+    const room = Math.max(240, page - headH);
+    if (total - start <= room + 8) break;
+    const shifted = blocks
+      .filter((block) => block.bottom > start + 1)
+      .map((block) => ({ ...block, top: Math.max(0, block.top - start), bottom: block.bottom - start }));
+    const local = pageBreaks(total - start, room, shifted);
+    const rel = local[1] ?? Math.min(total - start, room);
+    const cut = Math.min(total, start + Math.max(rel, 1));
+    if (cut <= start + 8) {
+      const forced = Math.min(total, start + room);
+      if (forced <= start + 8) break;
+      cuts.push(forced);
+      start = forced;
+      continue;
+    }
+    cuts.push(cut);
+    start = cut;
+  }
+  return cuts;
+}
+
 function blockBoxes(node: HTMLElement): PdfBlock[] {
   const host = node.getBoundingClientRect();
   return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
@@ -106,8 +133,7 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   const pageCss = cssWidth * (contentMm / pageWidth);
   const totalCss = Math.max(node.scrollHeight, node.offsetHeight, 1);
   const blocks = blockBoxes(node);
-  const headerReserve = 56;
-  const starts = pageBreaks(totalCss, Math.max(240, pageCss - headerReserve), blocks);
+  const starts = layoutPages(totalCss, pageCss, blocks);
   const ratio = canvas.height / totalCss;
   const offsets = starts.map((cut) => Math.round(cut * ratio));
   const pageCanvas = document.createElement("canvas");

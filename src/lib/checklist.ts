@@ -30,7 +30,7 @@ export function parseAnswers(raw: string): CheckAnswer[] {
     if (!Array.isArray(parsed)) return [];
     return parsed.flatMap((row) => {
       if (!row || typeof row !== "object") return [];
-      const item = row as { itemId?: unknown; mark?: unknown; memo?: unknown; photos?: unknown };
+      const item = row as { itemId?: unknown; mark?: unknown; memo?: unknown; spot?: unknown; photos?: unknown };
       const itemId = typeof item.itemId === "string" ? item.itemId.trim() : "";
       if (!itemId) return [];
       const mark = item.mark === "O" || item.mark === "T" || item.mark === "X" ? item.mark : "";
@@ -44,7 +44,8 @@ export function parseAnswers(raw: string): CheckAnswer[] {
             return [{ id, url }];
           })
         : [];
-      return [{ itemId, mark, memo: typeof item.memo === "string" ? item.memo.slice(0, 80) : "", photos }];
+      const spot = typeof item.spot === "string" ? item.spot.trim().slice(0, 40) : "";
+      return [{ itemId, mark, memo: typeof item.memo === "string" ? item.memo.slice(0, 80) : "", ...(spot ? { spot } : {}), photos }];
     });
   } catch {
     return [];
@@ -57,6 +58,7 @@ export function answersJson(answers: CheckAnswer[]) {
       itemId: row.itemId,
       mark: row.mark,
       memo: row.memo.slice(0, 80),
+      ...(row.spot?.trim() ? { spot: row.spot.trim().slice(0, 40) } : {}),
       photos: row.photos.filter((photo) => photo.id || photo.url).map((photo) => ({ id: photo.id, url: photo.url })),
     })),
   );

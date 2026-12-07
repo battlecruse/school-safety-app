@@ -11,8 +11,8 @@ import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
-import { actionPlan, buildGian, buildMonthResult, findingAction, placeFixNote, summaryHtml, termLabel } from "../src/lib/result-report";
-import { pageBreaks, repeatedHeader } from "../src/lib/pdf";
+import { buildGian, buildMonthResult, findingAction, findingSpot, openBreakdown, placeFixNote, suggestPlan, summaryHtml, termLabel } from "../src/lib/result-report";
+import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -1146,7 +1146,7 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   const locations = [place("L003", "1학년 1반", "교실"), place("L005", "과학실", "실험실")];
   const items = applicableItems("교실", "");
   const answers = items.map((item) => {
-    if (item.id === "1.1.1") return { itemId: item.id, mark: "X" as const, memo: "바닥 <script> 균열", photos: [{ id: "", url: "guide/1.1.1-1.webp" }] };
+    if (item.id === "1.1.1") return { itemId: item.id, mark: "X" as const, memo: "바닥 <script> 균열", spot: "창틀 아래", photos: [{ id: "", url: "guide/1.1.1-1.webp" }] };
     if (item.id === "1.2.3") return { itemId: item.id, mark: "T" as const, memo: "먼지", photos: [] };
     return { itemId: item.id, mark: "O" as const, memo: "", photos: [] };
   });
@@ -1183,7 +1183,7 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.deepEqual(result.missed, ["본관 1층 과학실"]);
   assert.equal(result.areas.find((row) => row.area === "교실")?.X, 1);
   const crack = result.findings.find((row) => row.mark === "✕");
-  assert.equal(crack?.plan, "현지시정");
+  assert.equal(crack?.plan, "보수보강");
   assert.equal(crack?.fixNote, "덮개를 고정함");
   const text = buildGian(result, "경기도평택교육지원청");
   assert.match(text, /수신: 내부결재/);
@@ -1216,11 +1216,29 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.match(result.docTitle, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
   assert.match(html, /2026년 12월 학교 안전점검의 날 점검 총괄표/);
   assert.match(html, /위치·부위/);
-  assert.match(html, /조치\(예정\)일자/);
-  assert.match(html, /현지시정 2/);
+  assert.match(html, /<th>상태<\/th>/);
+  assert.equal(html.includes("조치(예정)일자"), false);
+  assert.match(html, /창틀 아래/);
+  assert.match(html, /본관 1층/);
+  assert.match(html, /현지시정 1/);
+  assert.match(html, /보수보강 1/);
+  assert.match(html, /조치 미완료 2건\(✕ 1·△ 1·그 밖 고장 0\)/);
   assert.match(html, /사진대지/);
+  assert.match(html, /사진 없음/);
+  assert.equal(html.includes("부위 없음"), false);
+  assert.match(html, /<h2[^>]*>.*범례/);
   assert.match(html, /기타·총평/);
-  assert.equal(html.includes("교육지원청 협조"), false);
+  assert.match(html, /교육지원청 협조 필요 사항/);
+  assert.equal(findingSpot({ entered: "창틀", building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "창틀");
+  assert.equal(findingSpot({ building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "본관 2층");
+  assert.equal(findingSpot({ itemTitle: "바닥 (균열)", place: "1반" }), "바닥");
+  assert.equal(findingSpot({ entered: "-", place: "1반" }), "1반");
+  assert.equal(suggestPlan({ urgent: true, status: "접수", mark: "✕", method: "자체 조치" }), "정밀안전진단");
+  assert.equal(suggestPlan({ status: "접수", mark: "✕", method: "업체 수리" }), "보수보강");
+  assert.equal(suggestPlan({ status: "접수", mark: "△", method: "업체 수리" }), "현지시정");
+  assert.equal(suggestPlan({ status: "완료", urgent: true, mark: "✕" }), "현지시정");
+  assert.equal(suggestPlan({ plan: "현지시정", urgent: true, status: "접수", mark: "✕" }), "현지시정");
+  assert.equal(openBreakdown(result).cross, 1);
   assert.equal(html.includes("소요예산"), false);
   assert.equal(summaryHtml(result, { photos: false }).includes("사진대지"), false);
   const helped = buildMonthResult({
@@ -1249,8 +1267,8 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
       doneAt: "",
       doneNote: "",
       locId: "L003",
-      urgent: true,
-      method: "보수보강",
+      urgent: false,
+      method: "업체 수리",
       test: false,
       fixNote: "보수 요청",
       guideItemId: "1.1.1",
@@ -1258,8 +1276,7 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   });
   const helpedCrack = helped.findings.find((row) => row.mark === "✕");
   assert.equal(helpedCrack?.plan, "보수보강");
-  assert.equal(actionPlan("업체 수리"), "현지시정");
-  assert.equal(actionPlan("정밀안전진단"), "정밀안전진단");
+  assert.equal(helpedCrack?.spot, "창틀 아래");
   assert.equal(helpedCrack?.when, "2026-12-20");
   const helpedHtml = summaryHtml(helped, { photos: false });
   assert.match(helpedHtml, /교육지원청 협조 필요 사항/);
@@ -1308,6 +1325,7 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   ]), [0, 900]);
   assert.deepEqual(pageBreaks(800, 500, [{ top: 450, bottom: 700 }]), [0, 450]);
   assert.deepEqual(pageBreaks(800, 500, [{ top: 0, bottom: 800 }]), [0, 500]);
+  assert.deepEqual(layoutPages(900, 1000, []), [0]);
   assert.deepEqual(pageBreaks(1120, 1000, [
     { top: 0, bottom: 40, head: true },
     { top: 860, bottom: 900, head: true },
@@ -1362,10 +1380,11 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   });
   const loaded = await loadSchool(api, connection.spreadsheetId);
   assert.equal(loaded.settings.office, "경기도평택교육지원청");
-  const record = { ...sampleFault("note-1"), fixNote: "화장실 세면대 수도꼭지 누수를 수리했습니다.", locId: "L004", location: "화장실" };
+  const record = { ...sampleFault("note-1"), fixNote: "화장실 세면대 수도꼭지 누수를 수리했습니다.", locId: "L004", location: "화장실", plan: "정밀안전진단" as const };
   await appendRecord(api, connection.spreadsheetId, record);
   const again = await loadSchool(api, connection.spreadsheetId);
   assert.equal(again.records.find((row) => row.id === "note-1")?.fixNote, "화장실 세면대 수도꼭지 누수를 수리했습니다.");
+  assert.equal(again.records.find((row) => row.id === "note-1")?.plan, "정밀안전진단");
   assert.equal(again.locations.find((loc) => loc.place === "과학실")?.guideArea, "실험실");
   const handover = await copySchool(api, connection.spreadsheetId, { email: "kim@happy.school.kr", name: "김민지" }, "1357");
   const copied = await loadSchool(api, handover.connection.spreadsheetId);
@@ -1382,8 +1401,10 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   const legacy = await loadSchool(api, connection.spreadsheetId);
   assert.equal(legacy.settings.office, "");
   assert.equal(legacy.records.find((row) => row.id === "note-1")?.fixNote, "");
+  assert.equal(legacy.records.find((row) => row.id === "note-1")?.plan, "");
   const headed = book?.get("점검기록")?.[0] || [];
-  assert.equal(headed.at(-1), "안내항목");
+  assert.equal(headed.at(-1), "조치구분");
+  assert.ok(headed.includes("안내항목"));
   assert.ok(headed.includes("조치수정내용"));
   const placeHeader = book?.get("위치")?.[0] || [];
   assert.equal(placeHeader.at(-1), "제외항목");
@@ -1393,7 +1414,7 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
     locId: "L005",
     ym: "2026-12",
     checker: "김민지",
-    answers: [{ itemId: "2.2.2", mark: "X" as const, memo: "가려짐", photos: [{ id: "old-photo", url: "https://drive.google.com/file/d/old-photo/view" }] }],
+    answers: [{ itemId: "2.2.2", mark: "X" as const, memo: "가려짐", spot: "실험대 옆", photos: [{ id: "old-photo", url: "https://drive.google.com/file/d/old-photo/view" }] }],
     fixNote: "덮개를 고정했습니다.",
     submittedAt: "2026-12-04T00:00:00.000Z",
     status: "제출" as const,
@@ -1401,6 +1422,7 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   await saveChecklists(api, connection.spreadsheetId, checks);
   const withChecks = await loadSchool(api, connection.spreadsheetId);
   assert.equal(withChecks.checklists[0]?.answers[0]?.memo, "가려짐");
+  assert.equal(withChecks.checklists[0]?.answers[0]?.spot, "실험대 옆");
   const moved = applyCopiedChecklists(withChecks.checklists, {
     sourceSpreadsheetId: "",
     sourceRootId: "",

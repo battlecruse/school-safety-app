@@ -81,8 +81,8 @@ export type AppModel = {
   shareEmails: (emails: string[]) => Promise<void>;
   shareDomain: () => Promise<void>;
   saveFaults: (drafts: FaultDraft[]) => Promise<void>;
-  updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string }) => Promise<void>;
-  saveFixNote: (id: string, fixNote: string) => Promise<void>;
+  updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string; plan?: Fault["plan"] }) => Promise<void>;
+  saveFixNote: (id: string, fixNote: string, plan?: Fault["plan"]) => Promise<void>;
   saveChecklist: (input: {
     locId: string;
     ym: string;

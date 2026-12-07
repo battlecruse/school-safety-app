@@ -1177,12 +1177,13 @@ function useSchoolApp(): AppModel {
             status: patch.status,
             doneNote: patch.note || row.doneNote,
             fixNote: note !== undefined ? note : row.fixNote,
+            plan: patch.plan !== undefined ? patch.plan : row.plan,
             doneAt: patch.status === "완료" ? nowIso() : row.doneAt,
             afterId: afterId || row.afterId,
             afterUrl: afterUrl || row.afterUrl,
           };
         });
-        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote || row.id === id);
+        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote || row.plan !== current.records[index]?.plan || row.id === id);
         await persist({ records: next });
         if (!current.demo && current.connection && changed.length) {
           const token = await apiToken(false);
@@ -1194,14 +1195,14 @@ function useSchoolApp(): AppModel {
         setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
       });
     },
-    saveFixNote: async (id, fixNote) => {
+    saveFixNote: async (id, fixNote, plan) => {
       await guard("저장 중…", async () => {
         const current = bag.current;
         const note = clipFixNote(fixNote);
         const target = current.records.find((row) => row.id === id);
         if (!target) return;
-        const next = spreadFixNote(current.records, target.locId, monthKey(target.at), note, "replace", target.test).map((row) => (row.id === id ? { ...row, fixNote: note } : row));
-        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote);
+        const next = spreadFixNote(current.records, target.locId, monthKey(target.at), note, "replace", target.test).map((row) => (row.id === id ? { ...row, fixNote: note, ...(plan !== undefined ? { plan } : {}) } : row));
+        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote || row.plan !== current.records[index]?.plan);
         await persist({ records: next });
         if (!current.demo && current.connection && changed.length) {
           const token = await apiToken(false);
@@ -1236,7 +1237,7 @@ function useSchoolApp(): AppModel {
               photos.push({ id: uploaded.id, url: uploaded.url });
             }
           }
-          answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), photos });
+          answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), spot: (row.spot || "").slice(0, 40), photos });
         }
         const testing = Boolean(current.settings?.testMode);
         const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);

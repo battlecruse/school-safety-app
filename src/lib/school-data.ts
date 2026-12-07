@@ -104,8 +104,9 @@ const RECORD_HEADERS = [
   "시험",
   "조치수정내용",
   "안내항목",
+  "조치구분",
 ];
-const RECORD_COL = "Y";
+const RECORD_COL = "Z";
 const CHECK_HEADERS = ["기록ID", "장소ID", "년월", "담당자", "결과", "조치수정내용", "제출시각", "상태", "시험"];
 const CHECK_COL = "I";
 const LEGAL_HEADERS = ["항목", "주기(개월)", "최근실시일", "다음예정일", "담당자", "담당자이메일", "증빙링크", "비고"];
@@ -332,12 +333,18 @@ function recordRow(record: Fault): string[] {
     record.test ? "Y" : "",
     record.fixNote || "",
     record.guideItemId || "",
+    record.plan || "",
   ];
 }
 
 function parseStatus(value: string): Fault["status"] {
   if (value === "수리중" || value === "완료" || value === "양호") return value;
   return "접수";
+}
+
+function parsePlan(value: string): Fault["plan"] {
+  if (value === "현지시정" || value === "보수보강" || value === "정밀안전진단") return value;
+  return "";
 }
 
 function parseRecords(rows: string[][]): Fault[] {
@@ -369,6 +376,7 @@ function parseRecords(rows: string[][]): Fault[] {
       test: isYes(cell(row, 22)),
       fixNote: cell(row, 23).slice(0, 300),
       guideItemId: cell(row, 24),
+      plan: parsePlan(cell(row, 25)),
     }));
 }
 

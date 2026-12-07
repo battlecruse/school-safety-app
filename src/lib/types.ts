@@ -105,6 +105,8 @@ export type Fault = {
   fixNote: string;
   /** 체크리스트 항목 id. 예전 신고에는 없습니다. */
   guideItemId?: string;
+  /** 관리자가 고른 조치 구분. 비어 있으면 총괄표가 제안값을 씁니다. */
+  plan?: "" | "현지시정" | "보수보강" | "정밀안전진단";
 };
 
 export type LegalItem = {
@@ -138,6 +140,8 @@ export type CheckAnswer = {
   itemId: string;
   mark: CheckMark | "";
   memo: string;
+  /** 담당자가 △·✕에 적는 위치·부위. 비워도 됩니다. */
+  spot?: string;
   photos: CheckPhoto[];
 };
 

@@ -5,7 +5,7 @@ import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
-import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, summaryHtml } from "@/lib/result-report";
+import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
@@ -747,6 +747,8 @@ function FaultDetail({
   const app = useApp();
   const [note, setNote] = useState(row.doneNote);
   const [fixNote, setFixNote] = useState(row.fixNote);
+  const [plan, setPlan] = useState<"" | "현지시정" | "보수보강" | "정밀안전진단">(row.plan || "");
+  const suggested = suggestPlan({ plan: "", urgent: row.urgent, status: row.status, mark: "✕", method: row.method });
   const [after, setAfter] = useState<Blob | undefined>();
   const [thumb, setThumb] = useState(row.afterUrl);
   const today = localDay(new Date().toISOString());
@@ -803,13 +805,21 @@ function FaultDetail({
       <Field label="조치·수정 내용 (선택)">
         <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." value={fixNote} style={{ minHeight: "4.6rem" }} onChange={(e) => setFixNote(e.target.value.slice(0, 300))} />
       </Field>
-      <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.saveFixNote(row.id, fixNote)}>이 내용 저장</button>
+      <Field label="조치 구분">
+        <select className="h-11 w-full rounded-xl border border-border bg-card px-3" aria-label="조치 구분" value={plan} onChange={(event) => setPlan(event.target.value as "" | "현지시정" | "보수보강" | "정밀안전진단")}>
+          <option value="">제안: {suggested}</option>
+          <option value="현지시정">현지시정</option>
+          <option value="보수보강">보수보강</option>
+          <option value="정밀안전진단">정밀안전진단</option>
+        </select>
+      </Field>
+      <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.saveFixNote(row.id, fixNote, plan)}>이 내용 저장</button>
       {row.status !== "수리중" ? (
-        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, fixNote, stamp: "" }).then(onClose)}>
+        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, fixNote, plan, stamp: "" }).then(onClose)}>
           🔧 조치중으로 바꾸기
         </Button>
       ) : null}
-      <button className="btn green" type="button" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, fixNote, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
+      <button className="btn green" type="button" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, fixNote, plan, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
         {after ? "✅ 조치 완료" : "조치 후 사진을 찍으면 완료할 수 있어요"}
       </button>
     </div>

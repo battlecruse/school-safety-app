@@ -123,6 +123,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       locId: "L005",
       urgent: true,
       method: "자체 조치",
+      plan: "정밀안전진단",
       test: false,
     },
     {
@@ -149,6 +150,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       locId: "L005",
       urgent: false,
       method: "",
+      plan: "보수보강",
       test: false,
       guideItemId: "2.2.2",
     },
@@ -202,6 +204,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       locId: "L004",
       urgent: false,
       method: "업체 수리",
+      plan: "보수보강",
       test: false,
     },
     {
@@ -228,6 +231,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       locId: "",
       urgent: false,
       method: "자체 조치",
+      plan: "현지시정",
       test: false,
     },
     {
@@ -258,7 +262,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
     },
   ];
   const ym = monthKey(new Date());
-  const marked = (id: string, locId: string, area: string, special: Record<string, { mark: "O" | "T" | "X"; memo?: string; photo?: string }>, fixNote = ""): Checklist => ({
+  const marked = (id: string, locId: string, area: string, special: Record<string, { mark: "O" | "T" | "X"; memo?: string; photo?: string; spot?: string }>, fixNote = ""): Checklist => ({
     id,
     locId,
     ym,
@@ -272,13 +276,14 @@ export async function buildDemo(kind: AccountKind = "gmail") {
         itemId: item.id,
         mark: row?.mark || "O",
         memo: row?.memo || "",
+        ...(row?.spot ? { spot: row.spot } : {}),
         photos: row?.photo ? [{ id: "", url: row.photo }] : [],
       };
     }),
   });
   const checklists: Checklist[] = [
     marked("c-class", "L003", "교실", {
-      "1.1.1": { mark: "X", memo: "바닥 균열이 보여요", photo: "guide/1.1.1-1.webp" },
+      "1.1.1": { mark: "X", memo: "바닥 균열이 보여요", photo: "guide/1.1.1-1.webp", spot: "앞문쪽 창틀 아래" },
       "1.2.3": { mark: "T", memo: "콘센트 먼지가 있어요", photo: "guide/1.2.3-1.webp" },
     }),
     marked("c-lab", "L005", "실험실", {

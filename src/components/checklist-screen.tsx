@@ -12,7 +12,7 @@ import { Field, TextArea } from "./ui";
 
 type PhotoDraft = { id: string; url: string; file?: Blob };
 
-type DraftRow = { mark: CheckMark | ""; memo: string; photos: PhotoDraft[] };
+type DraftRow = { mark: CheckMark | ""; memo: string; spot: string; photos: PhotoDraft[] };
 
 const MARKS: { id: CheckMark; label: string; name: string }[] = [
   { id: "O", label: "◯", name: "이상 없음" },
@@ -61,7 +61,7 @@ export function ChecklistScreen({
 
   useEffect(() => {
     const fromSheet = saved
-      ? Object.fromEntries(saved.answers.map((row) => [row.itemId, { mark: row.mark, memo: row.memo, photos: row.photos.map((photo) => ({ ...photo })) }]))
+      ? Object.fromEntries(saved.answers.map((row) => [row.itemId, { mark: row.mark, memo: row.memo, spot: row.spot || "", photos: row.photos.map((photo) => ({ ...photo })) }]))
       : null;
     let fromLocal: { rows?: Record<string, DraftRow>; fixNote?: string; edited?: boolean; baseSubmittedAt?: string } | null = null;
     try {
@@ -75,7 +75,7 @@ export function ChecklistScreen({
     const next: Record<string, DraftRow> = {};
     for (const item of items) {
       const row = source[item.id];
-      next[item.id] = { mark: row?.mark || "", memo: row?.memo || "", photos: row?.photos || [] };
+      next[item.id] = { mark: row?.mark || "", memo: row?.memo || "", spot: row?.spot || "", photos: row?.photos || [] };
     }
     setRows(next);
     setFixNote(resume ? resume.fixNote : saved ? saved.fixNote : fromLocal?.fixNote || "");
@@ -86,7 +86,7 @@ export function ChecklistScreen({
   useEffect(() => {
     if (!ready || skipDraft.current) return;
     if (saved?.status === "제출" && !dirty.current) return;
-    const answers = Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, { mark: row.mark, memo: row.memo, photos: row.photos.filter((photo) => !photo.file) }]));
+    const answers = Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, { mark: row.mark, memo: row.memo, spot: row.spot, photos: row.photos.filter((photo) => !photo.file) }]));
     const draft = saved?.status === "제출"
       ? { rows: answers, fixNote, edited: true, baseSubmittedAt: saved.submittedAt }
       : { rows: answers, fixNote };
@@ -97,6 +97,7 @@ export function ChecklistScreen({
     itemId: item.id,
     mark: rows[item.id]?.mark || "",
     memo: rows[item.id]?.memo || "",
+    spot: rows[item.id]?.spot || "",
     photos: (rows[item.id]?.photos || []).map(({ id, url }) => ({ id, url })),
   }));
   const progress = progressOf(items, answers);
@@ -106,7 +107,7 @@ export function ChecklistScreen({
     if (locked) return;
     dirty.current = true;
     setRows((current) => {
-      const prev = current[itemId] || { mark: "" as const, memo: "", photos: [] as PhotoDraft[] };
+      const prev = current[itemId] || { mark: "" as const, memo: "", spot: "", photos: [] as PhotoDraft[] };
       return { ...current, [itemId]: { ...prev, ...next } };
     });
   }
@@ -131,6 +132,7 @@ export function ChecklistScreen({
         itemId: item.id,
         mark: rows[item.id]?.mark || ("" as const),
         memo: rows[item.id]?.memo || "",
+        spot: rows[item.id]?.spot || "",
         photos: (rows[item.id]?.photos || []).filter((photo) => !photo.file).map(({ id, url }) => ({ id, url })),
         files: (rows[item.id]?.photos || []).flatMap((photo) => (photo.file ? [photo.file] : [])),
       })),
@@ -155,7 +157,7 @@ export function ChecklistScreen({
       setRows((current) => {
         const next = { ...current };
         for (const answer of stored) {
-          const prev = next[answer.itemId] || { mark: "" as const, memo: "", photos: [] as PhotoDraft[] };
+          const prev = next[answer.itemId] || { mark: "" as const, memo: "", spot: "", photos: [] as PhotoDraft[] };
           const extras = prev.photos.filter((photo) => photo.file && !inflight.has(photo.url));
           next[answer.itemId] = { ...prev, photos: [...answer.photos.map((photo) => ({ id: photo.id, url: photo.url })), ...extras] };
         }
@@ -169,7 +171,10 @@ export function ChecklistScreen({
     if (!window.confirm("모든 항목을 ◯ 이상 없음으로 표시할까요?")) return;
     dirty.current = true;
     const next: Record<string, DraftRow> = {};
-    for (const item of items) next[item.id] = { ...(rows[item.id] || { memo: "", photos: [] }), mark: "O" };
+    for (const item of items) {
+      const row = rows[item.id];
+      next[item.id] = { mark: "O", memo: row?.memo || "", spot: row?.spot || "", photos: row?.photos || [] };
+    }
     setRows(next);
   }
 
@@ -199,7 +204,7 @@ export function ChecklistScreen({
         <section key={group.id} className="ck-group">
           <h3>{group.title}</h3>
           {group.items.map((item) => {
-            const row = rows[item.id] || { mark: "", memo: "", photos: [] };
+            const row = rows[item.id] || { mark: "", memo: "", spot: "", photos: [] };
             return (
               <article key={item.id} className="ck-item">
                 <p>{item.title}</p>
@@ -233,6 +238,7 @@ export function ChecklistScreen({
                       </div>
                     ) : null}
                     <input className="fld" maxLength={80} placeholder="한 줄 메모" disabled={locked} aria-label={`${item.title} 메모`} value={row.memo} onChange={(event) => patch(item.id, { memo: event.target.value.slice(0, 80) })} />
+                    <input className="fld" maxLength={40} placeholder="위치·부위 (선택)" disabled={locked} aria-label={`${item.title} 위치·부위`} value={row.spot} onChange={(event) => patch(item.id, { spot: event.target.value.slice(0, 40) })} />
                   </div>
                 ) : null}
               </article>
