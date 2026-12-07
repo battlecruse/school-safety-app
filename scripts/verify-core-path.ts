@@ -30,6 +30,7 @@ import {
   loadChecklists,
   loadSchool,
   locationGuideArea,
+  sheetOutage,
   rememberStaff,
   saveChecklists,
   saveLegal,
@@ -1363,6 +1364,34 @@ test("체크리스트 오류·시험 제출·이름·검색은 한눈에와 어�
     test: false,
   });
   assert.equal(changed.create.length, 1);
+  const missingIntake = planChecklistFaults({
+    existing: [],
+    loc,
+    locationText: "1반",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "1.1.1", mark: "X", memo: "접수가 없어요", photos: [] }],
+    previous: [{ itemId: "1.1.1", mark: "X", memo: "예전", photos: [] }],
+    now: "2026-12-07T09:10:00.000Z",
+    test: false,
+  });
+  assert.equal(missingIntake.create.length, 1);
+  assert.equal(sheetOutage(new GoogleApiError(503, "backend error")), true);
+  assert.equal(sheetOutage(new GoogleApiError(400, "없는 탭")), false);
+  setRetryWait(async () => {});
+  try {
+    await assert.rejects(() => findSchools({
+      token: "test-token",
+      fetchImpl: async (input, init) => {
+        const url = String(input);
+        if (url.includes("values:batchGet")) return json(503, { error: { message: "backend error" } });
+        return fetchImpl(input, init);
+      },
+    }));
+  } finally {
+    setRetryWait(wait);
+  }
   const api = { token: "test-token", fetchImpl };
   const connection = await createSchoolBundle(api, {
     schoolName: "시험초등학교",

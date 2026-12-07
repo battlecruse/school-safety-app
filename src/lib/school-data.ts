@@ -417,6 +417,11 @@ export function checklistTabMissing(error: unknown) {
   return error instanceof GoogleApiError && error.status === 400 && /Unable to parse range/i.test(error.message);
 }
 
+/** 잠깐의 시트 오류다. 학교 목록에서 빼지 않고 그대로 보여 준다. */
+export function sheetOutage(error: unknown) {
+  return error instanceof GoogleApiError && (error.status === 429 || error.status >= 500);
+}
+
 export function locationGuideArea(stored: string, building: string, place: string) {
   return isPlaceGuideId(stored) ? stored : suggestGuideArea(`${building} ${place}`);
 }
@@ -493,8 +498,8 @@ export async function findSchools(api: Api): Promise<FoundSchool[]> {
         schoolName: snapshot.settings.schoolName,
         adminEmail: snapshot.settings.adminEmail,
       });
-    } catch {
-      /* skip unrelated sheets */
+    } catch (error) {
+      if (sheetOutage(error)) throw error;
     }
   }
   return found;

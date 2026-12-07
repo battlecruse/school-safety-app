@@ -134,7 +134,7 @@ export function planChecklistFaults(input: {
   checker: string;
   fixNote: string;
   answers: CheckAnswer[];
-  /** 같은 시험 구분으로 이미 제출한 항목. 표시가 그대로면 완료된 ✕를 다시 접수하지 않는다. */
+  /** 같은 시험 구분으로 이미 제출한 항목. 완료된 접수가 있으면 같은 ✕를 다시 접수하지 않는다. */
   previous?: CheckAnswer[];
   now: string;
   test: boolean;
@@ -159,7 +159,7 @@ export function planChecklistFaults(input: {
         continue;
       }
       const prior = (input.previous || []).find((row) => row.itemId === answer.itemId);
-      if (prior?.mark === "X") continue;
+      if (prior?.mark === "X" && linked.some((row) => row.status === "완료")) continue;
       const guide = guideItemById(answer.itemId);
       const photo = latestCheckPhoto(answer.photos);
       create.push({

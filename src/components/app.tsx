@@ -32,6 +32,7 @@ import {
   ensureOwnPhotoFolder,
   findSchools,
   loadSchool,
+  sheetOutage,
   rememberStaff,
   resolvePhotoFolder,
   appendAdminLog,
@@ -495,8 +496,8 @@ function useSchoolApp(): AppModel {
           setPhase("ready");
           return;
         } catch (error) {
-          if (needsDriveConsent(error)) throw error;
-          /* 새로 찾습니다 */
+          if (needsDriveConsent(error) || sheetOutage(error)) throw error;
+          /* 이 연결을 열 수 없으면 학교를 다시 찾습니다 */
         }
       }
       setBusy("드라이브에서 학교 데이터를 찾는 중");
