@@ -440,7 +440,7 @@ const CSS = [
   `.report-pdf-sheet .pair td{width:50%;text-align:center;vertical-align:middle;padding:8px;border:0;border-top:1px solid #d5deea;font-size:8pt;color:#475569}`,
   `.report-pdf-sheet .pair img{width:240px;height:150px;object-fit:cover;border:1px solid #e2e8f0;display:block;margin:0 auto 4px}`,
   `.report-pdf-sheet .ph{display:block;width:240px;height:150px;margin:0 auto 4px;border:1px dashed #cbd5e1;background:#f8fafc;line-height:150px;color:#94a3b8}`,
-  `.report-pdf-sheet .gian p{margin:0;font-size:11pt;line-height:1.55;min-height:1.55em}`,
+  `.report-pdf-sheet .gian p{margin:0;font-size:11pt;line-height:1.55;min-height:1.55em;white-space:pre-wrap}`,
 ].join("");
 
 export function reportPhotoSrc(url: string, origin: string) {
@@ -583,7 +583,12 @@ export function gianHtml(title: string, body: string) {
     const head = /^(수신:|제목:|[1-5]\. |붙임)/.test(line);
     return `<p data-pdf-block${head ? '="head"' : ""}>${esc(line) || "&nbsp;"}</p>`;
   }).join("");
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${CSS}</style></head><body><div class="report-pdf-sheet"><h1 data-pdf-block="head">${esc(title)}</h1><div class="gian">${lines}</div></div></body></html>`;
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${CSS}</style></head><body><h1 data-pdf-block="head">${esc(title)}</h1><div class="gian">${lines}</div></body></html>`;
+}
+
+export function sheetPreviewHtml(html: string) {
+  if (/<body[^>]*>\s*<div class="report-pdf-sheet">/.test(html)) return html;
+  return html.replace(/<body([^>]*)>/, "<body$1><div class=\"report-pdf-sheet\">").replace("</body>", "</div></body>");
 }
 
 export function findingPhotoId(row: ResultFinding) {

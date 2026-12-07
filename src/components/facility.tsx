@@ -6,7 +6,7 @@ import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath } from "@/lib/base-path";
-import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, suggestPlan, summaryHtml } from "@/lib/result-report";
+import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
@@ -913,7 +913,7 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
       const raw = view === "gian"
         ? gianHtml(result.title, body)
         : summaryHtml(result, { origin: window.location.origin, photos, embedded });
-      const next = await embedReportFonts(raw);
+      const next = sheetPreviewHtml(await embedReportFonts(raw));
       if (live) setHtml(next);
     })().catch((error: unknown) => {
       if (live) setNote(error instanceof Error ? error.message : "미리보기를 그리지 못했습니다.");
