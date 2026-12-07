@@ -4,6 +4,7 @@ import { useEffect, useRef, useState } from "react";
 import { basePath } from "@/lib/base-path";
 import { localDay, yearLabel } from "@/lib/format";
 import { downloadBlob, embedReportFonts, htmlToPdf } from "@/lib/pdf";
+import { officerLabel } from "@/lib/result-report";
 import { buildReport, recentMonths, type BuiltReport } from "@/lib/report";
 import type { LegalItem } from "@/lib/types";
 import { useApp } from "./context";
@@ -30,8 +31,8 @@ export function AdminReports({ ym, onYm }: { ym: string; onYm: (ym: string) => v
           </select>
         </label>
         <div className="mt-2 grid grid-cols-1 gap-2">
-          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author: app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>📄 월간 보고서</Button>
-          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author: app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>📚 {yl} 전체 보고서</Button>
+          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>📄 월간 보고서</Button>
+          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>📚 {yl} 전체 보고서</Button>
         </div>
       </section>
       <section className="rounded-2xl bg-card p-4 shadow-sm">

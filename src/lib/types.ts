@@ -33,6 +33,10 @@ export type Settings = {
   manualUrl: string;
   /** 관할 교육지원청. 비어 있으면 아직 없는 학교입니다. */
   office: string;
+  /** 총괄표·기안문 담당자 이름. 비어 있으면 로그인한 이름이나 점검자를 씁니다. */
+  officerName: string;
+  /** 담당자 직위. 이름이 있을 때만 앞에 붙습니다. */
+  officerTitle: string;
   version: string;
 };
 
@@ -177,7 +181,7 @@ export function clipFixNote(value: string) {
 }
 
 export const APP_MARKER = "학교안전점검";
-export const DATA_VERSION = "6.16.3";
+export const DATA_VERSION = "6.17.0";
 export const DATA_FOLDER_NAME = "학교안전점검_데이터";
 export const PHOTO_FOLDER_NAME = "안전점검사진";
 export const EVIDENCE_FOLDER_NAME = "증빙서류";
@@ -214,6 +218,8 @@ export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "sch
     coMail: false,
     manualUrl: "",
     office: "",
+    officerName: "",
+    officerTitle: "",
     version: DATA_VERSION,
     ...partial,
   };

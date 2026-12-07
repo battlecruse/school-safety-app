@@ -762,8 +762,8 @@ function useSchoolApp(): AppModel {
         setNotice("저장했습니다.");
         const detail = (fields: Record<string, string | number | boolean | undefined>) =>
           JSON.stringify(Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null).map(([key, value]) => [key, String(value).slice(0, 60)])));
-        if (["schoolName", "office", "yearMode", "checkDay", "defaultDueDays", "followDays"].some((key) => key in patch)) {
-          await noteAdmin("학교 설정", detail({ school: patch.schoolName, office: patch.office, yearMode: patch.yearMode, checkDay: patch.checkDay, followDays: patch.followDays, defaultDueDays: patch.defaultDueDays }));
+        if (["schoolName", "office", "officerName", "officerTitle", "yearMode", "checkDay", "defaultDueDays", "followDays"].some((key) => key in patch)) {
+          await noteAdmin("학교 설정", detail({ school: patch.schoolName, office: patch.office, officerName: patch.officerName, officerTitle: patch.officerTitle, yearMode: patch.yearMode, checkDay: patch.checkDay, followDays: patch.followDays, defaultDueDays: patch.defaultDueDays }));
         }
         if ("authMode" in patch) await noteAdmin("본인 확인 방식", detail({ mode: patch.authMode }));
         if ("testMode" in patch) await noteAdmin("테스트 모드", patch.testMode ? "켬" : "끔");

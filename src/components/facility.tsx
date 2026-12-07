@@ -1,13 +1,14 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib/appInfo";
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
+import { basePath } from "@/lib/base-path";
 import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
-import { recentMonths } from "@/lib/report";
+import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
@@ -826,23 +827,137 @@ function FaultDetail({
   );
 }
 
+const SUMMARY_MONTHLY_KEY = "safety.summaryMonthly";
+
+function readMonthlyChoice() {
+  if (typeof window === "undefined") return false;
+  try {
+    return localStorage.getItem(SUMMARY_MONTHLY_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+function writeMonthlyChoice(on: boolean) {
+  try {
+    localStorage.setItem(SUMMARY_MONTHLY_KEY, on ? "1" : "0");
+  } catch {
+    /* 이 기기에 남기지 못해도 이번 화면의 선택은 유지합니다. */
+  }
+}
+
 function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; onClose: () => void }) {
   const app = useApp();
   const settings = app.settings!;
   const [photos, setPhotos] = useState(true);
+  const [monthly, setMonthly] = useState(readMonthlyChoice);
+  const [view, setView] = useState<"summary" | "gian">("summary");
   const [busy, setBusy] = useState("");
   const [note, setNote] = useState("");
-  const result = buildMonthResult({
+  const [html, setHtml] = useState("");
+  const [frameH, setFrameH] = useState(1200);
+  const [fit, setFit] = useState(1);
+  const [zoom, setZoom] = useState<number | null>(null);
+  const stageRef = useRef<HTMLDivElement>(null);
+  const frameRef = useRef<HTMLIFrameElement>(null);
+  const readPhoto = useRef(app.readPhoto);
+  readPhoto.current = app.readPhoto;
+  const result = useMemo(() => buildMonthResult({
     school: settings.schoolName,
     ym,
     locations: app.locations,
     records: app.records,
     checklists: app.checklists,
     author: app.checkerName || app.user?.name || "",
+    officerName: settings.officerName,
+    officerTitle: settings.officerTitle,
     today: localDay(new Date().toISOString()),
-  });
-  const body = buildGian(result, settings.office || "");
-  async function pdfOf(kind: "summary" | "gian") {
+  }), [app.checklists, app.checkerName, app.locations, app.records, app.user?.name, settings.officerName, settings.officerTitle, settings.schoolName, ym]);
+  const body = useMemo(() => buildGian(result, settings.office || "", { monthly }), [monthly, result, settings.office]);
+  const shown = zoom ?? fit;
+  useEffect(() => {
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      document.body.style.overflow = prev;
+    };
+  }, []);
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el) return;
+    const measure = () => setFit(Math.max(0.3, Math.min(1, (el.clientWidth - 12) / 794)));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, []);
+  useEffect(() => {
+    let live = true;
+    setHtml("");
+    void (async () => {
+      const embedded = new Map<string, string>();
+      if (view === "summary" && photos && !app.demo) {
+        for (const row of result.findings) {
+          const slots = [
+            { key: `${row.key}:before`, id: findingPhotoId(row), url: row.photo },
+            { key: `${row.key}:after`, id: row.afterPhotoId, url: row.afterPhoto },
+          ];
+          for (const slot of slots) {
+            if (!slot.id || !/^https?:\/\//.test(slot.url)) continue;
+            const blob = await readPhoto.current(slot.id);
+            if (!blob) continue;
+            embedded.set(slot.key, await blobToDataUrl(blob));
+          }
+        }
+      }
+      const raw = view === "gian"
+        ? gianHtml(result.title, body)
+        : summaryHtml(result, { origin: window.location.origin, photos, embedded });
+      const next = await embedReportFonts(raw);
+      if (live) setHtml(next);
+    })().catch((error: unknown) => {
+      if (live) setNote(error instanceof Error ? error.message : "미리보기를 그리지 못했습니다.");
+    });
+    return () => {
+      live = false;
+    };
+  }, [app.demo, body, photos, result, view]);
+  useEffect(() => {
+    const frame = frameRef.current;
+    if (!frame || !html) return;
+    const measure = () => {
+      const doc = frame.contentDocument;
+      const height = Math.max(doc?.body?.scrollHeight || 0, doc?.documentElement?.scrollHeight || 0);
+      if (height > 200) setFrameH(height);
+    };
+    frame.addEventListener("load", measure);
+    measure();
+    return () => frame.removeEventListener("load", measure);
+  }, [html]);
+  function chooseMonthly(next: boolean) {
+    setMonthly(next);
+    writeMonthlyChoice(next);
+  }
+  function nudge(dir: number) {
+    const next = Math.min(2, Math.max(0.35, Math.round((shown + dir * 0.15) * 100) / 100));
+    setZoom(next);
+  }
+  async function pdfOf(kind: "summary" | "gian" | "month") {
+    if (kind === "month") {
+      const report = buildReport({
+        school: settings.schoolName,
+        yearMode: settings.yearMode,
+        locations: app.locations,
+        records: app.records,
+        kind: "month",
+        ym,
+        today: localDay(new Date().toISOString()),
+        author: result.author,
+        fontBase: `${window.location.origin}${basePath()}`,
+      });
+      downloadBlob(await htmlToPdf(await embedReportFonts(report.html)), report.filename);
+      return report.filename;
+    }
     const embedded = new Map<string, string>();
     if (kind === "summary" && photos && !app.demo) {
       for (const row of result.findings) {
@@ -858,19 +973,25 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
         }
       }
     }
-    const html = kind === "summary"
+    const raw = kind === "summary"
       ? summaryHtml(result, { origin: window.location.origin, photos, embedded })
       : gianHtml(result.title, body);
-    const painted = await htmlToPdf(await embedReportFonts(html));
-    downloadBlob(painted, kind === "summary" ? result.summaryFile : result.gianFile);
+    const filename = kind === "summary" ? result.summaryFile : result.gianFile;
+    downloadBlob(await htmlToPdf(await embedReportFonts(raw)), filename);
+    return filename;
   }
-  async function save(kind: "summary" | "gian" | "both") {
+  async function save(kind: "summary" | "gian" | "month" | "both") {
     setBusy("PDF 만드는 중…");
     setNote("");
     try {
-      if (kind !== "gian") await pdfOf("summary");
-      if (kind !== "summary") await pdfOf("gian");
-      setNote(kind === "summary" ? "점검 총괄표 PDF를 받았어요. 기안문 붙임으로 제출하세요." : kind === "gian" ? "기안문 PDF를 받았어요." : "파일을 받았어요.");
+      if (kind === "both") {
+        await pdfOf("summary");
+        await pdfOf("month");
+        setNote("점검 총괄표와 월간보고서를 받았어요.");
+      } else {
+        await pdfOf(kind);
+        setNote(kind === "summary" ? "점검 총괄표 PDF를 받았어요." : kind === "gian" ? "기안문 PDF를 받았어요." : "월간보고서 PDF를 받았어요.");
+      }
     } catch (error) {
       setNote(error instanceof Error ? error.message : "PDF를 만들지 못했습니다.");
     } finally {
@@ -878,28 +999,49 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
     }
   }
   return (
-    <div role="dialog" aria-labelledby="month-report-title" style={{ position: "fixed", inset: 0, zIndex: 70, background: "var(--bg)", overflow: "auto" }}>
-      <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 16px" }}>
-        <b id="month-report-title">{label} 점검 총괄표</b>
+    <div role="dialog" aria-labelledby="month-report-title" style={{ position: "fixed", inset: 0, zIndex: 70, display: "flex", flexDirection: "column", background: "#e8edf7", overflow: "hidden" }}>
+      <div style={{ display: "flex", alignItems: "center", gap: 8, padding: "10px 12px", background: "var(--card)" }}>
+        <b id="month-report-title" style={{ flex: 1, minWidth: 0 }}>{label} 점검 총괄표</b>
         <button type="button" className="mini" onClick={onClose}>닫기</button>
       </div>
-      <div style={{ padding: "0 16px 32px", maxWidth: 720 }}>
-        <p className="note" style={{ marginTop: 0 }}>기안문은 내부결재입니다. 본문을 복사하고, 붙임은 점검 총괄표 PDF로 받아요. 제출 {result.submitted}/{result.total}곳 · ◯ {result.marks.O} · △ {result.marks.T} · ✕ {result.marks.X}</p>
-        {settings.office ? <p className="note">근거에 {settings.office} 공문(문서번호)이 들어갑니다. 수신은 내부결재입니다.</p> : <p className="note">관할 교육지원청이 없으면 근거는 법률과 지침만 적습니다. 수신은 내부결재입니다.</p>}
-        <h4 style={{ margin: "16px 0 6px" }}>1. 기안문 본문</h4>
-        <textarea aria-label="기안문 초안" readOnly value={body} style={{ display: "block", width: "100%", minHeight: 280, boxSizing: "border-box", marginTop: 8, padding: 12, borderRadius: 12, border: "1px solid var(--line2)", background: "var(--card)", color: "var(--text)", whiteSpace: "pre-wrap" }} />
-        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} onClick={() => void navigator.clipboard.writeText(body).then(() => setNote("기안문 본문을 복사했어요."))}>기안문 본문 복사</button>
-        <h4 style={{ margin: "18px 0 6px" }}>2. 붙임. 점검 총괄표</h4>
-        <p className="note" style={{ marginTop: 0 }}>붙임 1. 점검 총괄표 1부. 이 PDF를 기안문과 함께 제출해요.</p>
-        <label className="note" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
-          <input type="checkbox" checked={photos} onChange={(event) => setPhotos(event.target.checked)} />
-          점검 총괄표에 사진 축소본 넣기
-        </label>
-        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("summary")}>붙임: 점검 총괄표 PDF 받기</button>
-        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("gian")}>기안문 PDF 받기</button>
-        {busy ? <p className="note">{busy}</p> : null}
-        {note ? <p className="note">{note}</p> : null}
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "0 12px 8px", background: "var(--card)" }}>
+        <button className="btn" type="button" style={{ flex: "1 1 140px" }} disabled={Boolean(busy)} onClick={() => void save("summary")}>PDF 내려받기</button>
+        <button className="btn ghost" type="button" style={{ flex: "1 1 180px" }} onClick={() => setView((current) => current === "gian" ? "summary" : "gian")}>기안문 보기/내려받기</button>
+        <button className="mini" type="button" onClick={() => setZoom(null)}>맞춤</button>
+        <button className="mini" type="button" aria-label="축소" onClick={() => nudge(-1)}>축소</button>
+        <button className="mini" type="button" aria-label="확대" onClick={() => nudge(1)}>확대</button>
       </div>
+      <div style={{ display: "flex", flexWrap: "wrap", gap: 12, padding: "8px 12px", background: "var(--card)", borderTop: "1px solid var(--line2)" }}>
+        <label className="note" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, margin: 0 }}>
+          <input type="checkbox" checked={monthly} aria-label="월간보고서도 붙임에 포함" onChange={(event) => chooseMonthly(event.target.checked)} />
+          월간보고서도 붙임에 포함
+        </label>
+        <label className="note" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44, margin: 0 }}>
+          <input type="checkbox" checked={photos} onChange={(event) => setPhotos(event.target.checked)} />
+          사진 축소본 넣기
+        </label>
+        {monthly ? (
+          <>
+            <button className="mini" type="button" disabled={Boolean(busy)} onClick={() => void save("month")}>월간보고서 PDF</button>
+            <button className="mini" type="button" disabled={Boolean(busy)} onClick={() => void save("both")}>한 번에 받기</button>
+          </>
+        ) : null}
+      </div>
+      {view === "gian" ? (
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, padding: "8px 12px", background: "#f8fafc" }}>
+          <button className="mini" type="button" disabled={Boolean(busy)} onClick={() => void save("gian")}>기안문 PDF 내려받기</button>
+          <button className="mini" type="button" onClick={() => void navigator.clipboard.writeText(body).then(() => setNote("기안문 본문을 복사했어요."))}>본문 복사</button>
+          <span className="note" style={{ margin: 0 }}>{monthly ? "붙임 1. 점검 총괄표, 2. 월간보고서" : "붙임 1. 점검 총괄표"} · 수신 내부결재</span>
+        </div>
+      ) : null}
+      <div ref={stageRef} style={{ flex: 1, minHeight: 0, width: "100%", overflow: "auto" }}>
+        {html ? (
+          <div style={{ width: Math.ceil(794 * shown), height: Math.ceil(frameH * shown), margin: "8px auto", position: "relative" }}>
+            <iframe ref={frameRef} title={view === "gian" ? "기안문 미리보기" : "점검 총괄표 미리보기"} srcDoc={html} style={{ position: "absolute", top: 0, left: 0, width: 794, height: frameH, border: 0, background: "#fff", transform: `scale(${shown})`, transformOrigin: "top left", boxShadow: "0 8px 24px rgba(15,23,42,.12)" }} />
+          </div>
+        ) : <p className="note" style={{ textAlign: "center" }}>{note || "그리는 중…"}</p>}
+      </div>
+      {busy || note ? <p className="note" style={{ margin: 0, padding: "6px 12px", background: "var(--card)" }}>{busy || note}</p> : null}
     </div>
   );
 }
@@ -1535,6 +1677,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const settings = app.settings!;
   const [school, setSchool] = useState(settings.schoolName);
   const [office, setOffice] = useState(settings.office || "");
+  const [officerName, setOfficerName] = useState(settings.officerName || "");
+  const [officerTitle, setOfficerTitle] = useState(settings.officerTitle || "");
   const [yearMode, setYearMode] = useState(settings.yearMode);
   const [checkDay, setCheckDay] = useState(String(settings.checkDay));
   const [due, setDue] = useState(String(settings.defaultDueDays));
@@ -1556,13 +1700,16 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <h4>🏫 학교 설정</h4>
         <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 현덕초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
         <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
+        <Field label="안전점검 담당자 이름"><Input maxLength={40} value={officerName} placeholder="예: 김민지" aria-label="안전점검 담당자 이름" onChange={(e) => setOfficerName(e.target.value)} /></Field>
+        <Field label="직위"><Input maxLength={20} value={officerTitle} placeholder="예: 보건교사" aria-label="안전점검 담당자 직위" onChange={(e) => setOfficerTitle(e.target.value)} /></Field>
+        <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 로그인한 이름이나 점검한 선생님 이름을 씁니다.</p>
         <p className="mt-2 text-sm">연도 표시</p>
         <div className="seg">
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
         <p className="note">화면 위쪽, 보고서 제목, PDF 파일 이름에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
-        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
+        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
         <div className="row" style={{ border: "none", marginTop: 6 }}><div className="nm">🔐 관리자 모드<small>소유자와 공동관리자(장소·담당자 탭에서 지정)만 본인 PIN으로 들어와요. 바꾼 내용은 [관리기록] 탭에 남아요.</small></div><button className="mini" type="button">보기</button></div>
       </section>
       <section className="card">
@@ -1615,7 +1762,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>기본 설정 저장</button>
+          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>기본 설정 저장</button>
         </details>
         <div className="row" style={{ border: "none" }}>
           <div className="nm">🧪 테스트 모드 {settings.testMode ? <b style={{ color: "var(--red-tx)" }}>켜짐</b> : "꺼짐"}<small>켜 두면 모든 사람의 새 기록이 시험으로 저장돼 통계에서 빠져요.</small></div>

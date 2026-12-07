@@ -44,6 +44,8 @@ export type MonthResult = {
   missed: string[];
   checkers: string[];
   author: string;
+  /** 학교설정에 적은 담당자. 비어 있으면 기안문에 담당자 줄을 넣지 않습니다. */
+  officer: string;
   written: string;
   open: number;
   docTitle: string;
@@ -82,6 +84,21 @@ export function suggestPlan(input: { plan?: string; urgent?: boolean; status?: s
   const external = input.method === "업체 수리" || input.method === "예산 필요";
   if ((input.mark === "✕" && !done) || external) return "보수보강";
   return "현지시정";
+}
+
+export function officerLabel(name?: string, title?: string) {
+  const who = (name || "").replace(/\s+/g, " ").trim();
+  const role = (title || "").replace(/\s+/g, " ").trim();
+  if (!who) return "";
+  return role ? `${role} ${who}` : who;
+}
+
+export function photoHeading(place: string, spot: string) {
+  const where = place.trim();
+  const part = spot.trim();
+  if (!where) return part;
+  if (!part || part === where) return where;
+  return `${where} · ${part}`;
 }
 
 export function findingSpot(input: { entered?: string; building?: string; floor?: string; itemTitle?: string; place?: string }) {
@@ -170,6 +187,8 @@ export function buildMonthResult(input: {
   checklists: Checklist[];
   today?: string;
   author?: string;
+  officerName?: string;
+  officerTitle?: string;
 }): MonthResult {
   const school = input.school || "우리 학교";
   const snap = monthSnapshot({ school, ym: input.ym, locations: input.locations, records: input.records, today: input.today });
@@ -263,6 +282,7 @@ export function buildMonthResult(input: {
     });
   }
   const checkers = [...new Set(input.checklists.filter((row) => row.ym === input.ym && row.status === "제출" && !row.test && row.checker.trim()).map((row) => row.checker.trim()))];
+  const officer = officerLabel(input.officerName, input.officerTitle);
   const base = fileSafe(school);
   const [year, month] = input.ym.split("-");
   return {
@@ -280,7 +300,8 @@ export function buildMonthResult(input: {
     total: board.total,
     missed: board.places.filter((row) => !row.submitted).map((row) => row.name),
     checkers,
-    author: input.author?.trim() || checkers.join(", ") || "담당 교원",
+    author: officer || input.author?.trim() || checkers.join(", ") || "담당 교원",
+    officer,
     written: input.today || localDay(new Date().toISOString()),
     open: findings.filter((row) => row.status !== "완료").length,
     docTitle: `${year}년 ${Number(month)}월 학교 안전점검의 날 점검 총괄표`,
@@ -290,15 +311,21 @@ export function buildMonthResult(input: {
   };
 }
 
-function planLine(result: MonthResult) {
+function referText(monthly: boolean) {
+  return monthly ? "붙임 점검 총괄표와 월간보고서 참조" : "붙임 점검 총괄표 참조";
+}
+
+function planLine(result: MonthResult, monthly: boolean) {
   const repair = result.findings.filter((row) => row.plan === "보수보강").length;
   const detail = result.findings.filter((row) => row.plan === "정밀안전진단").length;
   const local = result.findings.length - repair - detail;
-  if (!repair && !detail) return `  지적 ${result.findings.length}건. 조치 구분은 현지시정. 조치일자·소요예산은 붙임 점검 총괄표 참조.`;
-  return `  지적 ${result.findings.length}건. 현지시정 ${local}건, 보수보강 ${repair}건, 정밀안전진단 ${detail}건. 조치일자·소요예산은 붙임 점검 총괄표 참조.`;
+  const ref = referText(monthly);
+  if (!repair && !detail) return `  지적 ${result.findings.length}건. 조치 구분은 현지시정. 조치일자·소요예산은 ${ref}.`;
+  return `  지적 ${result.findings.length}건. 현지시정 ${local}건, 보수보강 ${repair}건, 정밀안전진단 ${detail}건. 조치일자·소요예산은 ${ref}.`;
 }
 
-export function buildGian(result: MonthResult, office: string) {
+export function buildGian(result: MonthResult, office: string, options?: { monthly?: boolean }) {
+  const monthly = Boolean(options?.monthly);
   const officeName = office.trim();
   const law = "교육시설 등의 안전 및 유지관리 등에 관한 법률 제13조, 교육시설 안전점검 등에 관한 지침";
   const basis = officeName ? `${law}, ${officeName} 공문(문서번호)` : law;
@@ -314,19 +341,19 @@ export function buildGian(result: MonthResult, office: string) {
     `  나. 점검대상: ${result.school} 시설 ${result.total}개 장소`,
     "  다. 점검방법: 자체점검",
     `  라. 점검반: ${result.checkers.length ? result.checkers.join(", ") : "담당 교원"}`,
-    "",
-    "3. 점검결과",
   ];
+  if (result.officer) lines.push(`  마. 담당자: ${result.officer}`);
+  lines.push("", "3. 점검결과");
   if (result.submitted === 0) lines.push("  제출된 체크리스트가 없어요.");
   lines.push(`  가. 점검 총괄표: 제출 ${result.submitted}/${result.total}곳`);
   lines.push("  나. 안전등급: 전차 기록 없음, 금차 기록 없음");
   lines.push(`  다. 적합 ${result.marks.O}건, 부적합 ${result.marks.X}건, 관찰 ${result.marks.T}건`);
-  lines.push("  세부 내용은 붙임 점검 총괄표 참조.");
+  lines.push(`  세부 내용은 ${referText(monthly)}.`);
   lines.push("", "4. 지적사항 및 조치계획");
   if (result.submitted === 0) lines.push("  제출된 체크리스트가 없어요.");
   else if (!result.findings.length) lines.push("  해당 없음.");
-  else lines.push(planLine(result));
-  lines.push("  세부 내용은 붙임 점검 총괄표 참조.");
+  else lines.push(planLine(result, monthly));
+  lines.push(`  세부 내용은 ${referText(monthly)}.`);
   const next: string[] = [];
   if (result.submitted === 0) next.push("제출된 체크리스트가 없어요.");
   else if (result.open > 0) next.push("조치 미완료 사항은 담당 교원이 기한 안에 조치하고 결과를 기록합니다.");
@@ -334,7 +361,8 @@ export function buildGian(result: MonthResult, office: string) {
   else next.push("이 달 지적사항은 없습니다. 다음 달에도 같은 항목으로 점검합니다.");
   if (result.missed.length) next.push(`미제출 ${result.missed.length}개 장소(${result.missed.join(", ")})는 담당자에게 안내해 점검을 마칩니다.`);
   next.push("재점검 일정과 예산 확보는 결재 후 정합니다. 홈페이지 공개 여부는 결재 후 정합니다.");
-  lines.push("", "5. 향후계획", `  ${next.join(" ")}`, "", "붙임  1. 점검 총괄표 1부.  끝.", "", `${result.school}장`);
+  const attach = monthly ? "붙임  1. 점검 총괄표 1부.\n      2. 월간보고서 1부.  끝." : "붙임  1. 점검 총괄표 1부.  끝.";
+  lines.push("", "5. 향후계획", `  ${next.join(" ")}`, "", attach, "", `${result.school}장`);
   return lines.join("\n");
 }
 
@@ -525,7 +553,7 @@ export function summaryHtml(result: MonthResult, options: { origin?: string; pho
   const album = (photos ? shots : []).map(({ row, before, after }) => {
     const frame = (src: string, caption: string) => src ? `<img src="${esc(src)}" alt="">${caption}` : `<span class="ph">사진 없음</span>${caption}`;
     const parts = splitItemTitle(row.title);
-    return `<div class="sheetpic" data-pdf-block><p><b>${esc(row.place)}</b> · ${esc(row.spot)} · ${markFace(row.mark)} ${esc(parts.short)}</p><table class="pair"><tr><td>${frame(before, "조치 전")}</td><td>${frame(after, "조치 후")}</td></tr></table></div>`;
+    return `<div class="sheetpic" data-pdf-block><p><b>${esc(photoHeading(row.place, row.spot))}</b> · ${markFace(row.mark)} ${esc(parts.short)}</p><table class="pair"><tr><td>${frame(before, "조치 전")}</td><td>${frame(after, "조치 후")}</td></tr></table></div>`;
   }).join("");
   const notes = result.places.filter((row) => row.fixNote.trim()).map((row) => `<p class="note" data-pdf-block>${esc(row.name)}: ${esc(row.fixNote.trim())}</p>`).join("");
   const closing = notes ? `${heading("기타·총평")}${notes}` : "";
@@ -555,7 +583,7 @@ export function gianHtml(title: string, body: string) {
     const head = /^(수신:|제목:|[1-5]\. |붙임)/.test(line);
     return `<p data-pdf-block${head ? '="head"' : ""}>${esc(line) || "&nbsp;"}</p>`;
   }).join("");
-  return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${CSS}</style></head><body><h1 data-pdf-block="head">${esc(title)}</h1><div class="gian">${lines}</div></body></html>`;
+  return `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${CSS}</style></head><body><div class="report-pdf-sheet"><h1 data-pdf-block="head">${esc(title)}</h1><div class="gian">${lines}</div></div></body></html>`;
 }
 
 export function findingPhotoId(row: ResultFinding) {
