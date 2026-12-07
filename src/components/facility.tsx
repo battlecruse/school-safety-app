@@ -50,6 +50,23 @@ export function Facility() {
   const owner = app.user.email.toLowerCase() === settings.adminEmail.toLowerCase();
 
   const confirm = (title: string, msg: string, ok: string, run: () => void) => setAsk({ title, msg, ok, run });
+  const pickedLoc = (id: string) => {
+    const loc = app.locations.find((item) => item.id === id);
+    if (!loc) return null;
+    return { id: loc.id, type: loc.type, text: locText(loc), field: loc.type === "교외" ? "교외시설" : "" };
+  };
+  const openChecklist = (id: string) => {
+    const loc = pickedLoc(id);
+    if (!loc) return;
+    setWizard({ ...emptyWizard(), step: 2, loc, field: loc.field });
+    app.setTab("report");
+  };
+  const openReport = (id: string) => {
+    const loc = pickedLoc(id);
+    if (!loc) return;
+    setWizard({ ...emptyWizard(), loc, field: loc.field });
+    app.setTab("report");
+  };
 
   const yl = yearLabel(settings.yearMode);
   const mineOpen = open.filter((row) => row.owner === app.checkerName || row.ownerEmail === app.user?.email).length;
@@ -137,18 +154,8 @@ export function Facility() {
               app.setTab("open");
             }}
             onSwitch={() => setNameOpen(true)}
-            onOk={(id) =>
-              confirm("이상 없음으로 기록할까요?", `${locText(app.locations.find((l) => l.id === id) || blankLocation({ place: "" }))}\n점검 결과를 "이상 없음"으로 기록합니다.`, "✅ 이상 없음", () => void app.saveOk([id]))
-            }
-            onBad={(id) => {
-              const loc = app.locations.find((l) => l.id === id);
-              if (!loc) return;
-              setWizard({ ...emptyWizard(), loc: { id: loc.id, type: loc.type, text: locText(loc) }, field: loc.type === "교외" ? "교외시설" : "" });
-              app.setTab("report");
-            }}
-            onAll={(ids) =>
-              confirm("내 장소 모두 이상 없음", `내 담당 장소 중 이번 주기에 아직 점검하지 않은 ${ids.length}곳을 모두 "이상 없음"으로 기록할까요?\n(실제로 둘러보신 뒤 눌러 주세요)`, `✅ ${ids.length}곳 완료`, () => void app.saveOk(ids))
-            }
+            onOk={(id) => openChecklist(id)}
+            onBad={(id) => openReport(id)}
             onQr={() => setQrOpen(true)}
             onManual={() => setManualOpen(true)}
             onGuide={() => setGuideBrowse(true)}
@@ -159,14 +166,8 @@ export function Facility() {
         {app.checkerName && app.tab === "check" ? (
           <CheckList
             onPick={() => setNameOpen(true)}
-            onOk={(id) => confirm("이상 없음으로 기록할까요?", "점검 결과를 \"이상 없음\"으로 기록합니다.", "✅ 이상 없음", () => void app.saveOk([id]))}
-            onBad={(id) => {
-              const loc = app.locations.find((l) => l.id === id);
-              if (!loc) return;
-              setWizard({ ...emptyWizard(), loc: { id, type: loc.type, text: locText(loc) }, field: loc.type === "교외" ? "교외시설" : "" });
-              app.setTab("report");
-            }}
-            onAll={(ids) => confirm("내 장소 모두 이상 없음", `남은 ${ids.length}곳을 모두 "이상 없음"으로 기록할까요?`, `✅ ${ids.length}곳 완료`, () => void app.saveOk(ids))}
+            onOk={(id) => openChecklist(id)}
+            onBad={(id) => openReport(id)}
           />
         ) : null}
 
@@ -422,7 +423,6 @@ function Home({
   onSwitch,
   onOk,
   onBad,
-  onAll,
   onQr,
   onManual,
   onGuide,
@@ -435,7 +435,6 @@ function Home({
   onSwitch: () => void;
   onOk: (id: string) => void;
   onBad: (id: string) => void;
-  onAll: (ids: string[]) => void;
   onQr: () => void;
   onManual: () => void;
   onGuide: () => void;
@@ -491,7 +490,7 @@ function Home({
           <div className="card" style={{ padding: "4px 14px" }}>
             {mine.length ? mine.slice(0, 6).map((loc) => <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />) : <div className="empty" style={{ padding: "18px 6px" }}><div className="art">🗂️</div>이름을 고르면 내 담당 장소만 먼저 보여 드려요.</div>}
           </div>
-          {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 내 장소 {left.length}곳 모두 이상 없음</button> : null}
+          {left.length ? <p className="note">남은 {left.length}곳은 장소마다 [점검]에서 항목을 골라 제출해요.</p> : null}
         </div>
       </div>
       <div className="manrow">
@@ -518,14 +517,14 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
         </div>
       </div>
       <div className="acts2 v">
-        {done ? null : <button className="mini ok" type="button" data-ok={loc.id} disabled={Boolean(app.busy)} onClick={() => onOk(loc.id)}>✅ 이상없음</button>}
+        {done ? null : <button className="mini ok" type="button" data-ok={loc.id} disabled={Boolean(app.busy)} onClick={() => onOk(loc.id)}>점검</button>}
         <button className="mini bad" type="button" onClick={() => onBad(loc.id)}>⚠️ 이상있음</button>
       </div>
     </div>
   );
 }
 
-function CheckList({ onPick, onOk, onBad, onAll }: { onPick: () => void; onOk: (id: string) => void; onBad: (id: string) => void; onAll: (ids: string[]) => void }) {
+function CheckList({ onPick, onOk, onBad }: { onPick: () => void; onOk: (id: string) => void; onBad: (id: string) => void }) {
   const app = useApp();
   const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.checkerName, app.user?.email || "").includes(loc.id));
   const left = mine.filter((loc) => placeCycle(loc, app.records, app.settings?.checkDay || 4).state !== "done");
@@ -569,7 +568,7 @@ function CheckList({ onPick, onOk, onBad, onAll }: { onPick: () => void; onOk: (
         <div className="prog-h"><b>내 점검 진행률</b><span>{done}/{mine.length} · {pctMine}%</span></div>
         <div className="pbar big"><i style={{ width: `${pctMine}%` }} /></div>
         {left.length ? (
-          <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 남은 {left.length}곳 모두 이상 없음</button>
+          <p className="note">남은 {left.length}곳은 아래 [점검]에서 항목마다 표시한 뒤 제출해요.</p>
         ) : (
           <div className="note" style={{ textAlign: "center" }}>🎉 이번 주기 내 장소 점검을 모두 마쳤어요!</div>
         )}
@@ -589,7 +588,6 @@ function OtherPlaces({ onOk, onBad }: { onOk: (id: string) => void; onBad: (id: 
   const app = useApp();
   const [query, setQuery] = useState("");
   const [kind, setKind] = useState<"all" | "todo" | "over">("all");
-  const [free, setFree] = useState("");
   const checkDay = app.settings?.checkDay || 4;
   const rows = app.locations.filter((loc) => loc.active).filter((loc) => {
     const status = placeCycle(loc, app.records, checkDay);
@@ -622,21 +620,7 @@ function OtherPlaces({ onOk, onBad }: { onOk: (id: string) => void; onBad: (id: 
           ))}
         </div>
       ))}
-      <div className="mt-3 flex gap-2">
-        <Input value={free} placeholder="목록에 없는 장소" aria-label="다른 장소 직접 입력" onChange={(event) => setFree(event.target.value)} />
-        <Button
-          variant="outline"
-          disabled={!free.trim()}
-          onClick={() => {
-            const text = free.trim();
-            const type = /운동장|놀이|담장|울타리|통학로|교문|화단|주차/.test(text) ? "교외" : "교내";
-            void app.saveOk([], [{ text, type }]);
-            setFree("");
-          }}
-        >
-          이상없음
-        </Button>
-      </div>
+      <p className="note">목록에 없는 장소는 [고장 신고하기]에서 직접 입력한 뒤, 관리자가 장소를 만들면 항목 점검을 할 수 있어요.</p>
     </section>
   );
 }

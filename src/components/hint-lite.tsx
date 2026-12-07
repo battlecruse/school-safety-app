@@ -1,13 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
+import { swipeStep } from "@/lib/checklist";
 
 export function HintSheetLite({ item }: { item: GuideItem }) {
   const [open, setOpen] = useState(false);
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState("");
   const photo = item.photos[index];
+  const startX = useRef(0);
   useEffect(() => {
     if (!open) return;
     const urls = item.photos.map((row) => guidePhotoSrc(row.src)).filter(Boolean);
@@ -25,7 +27,11 @@ export function HintSheetLite({ item }: { item: GuideItem }) {
           <p className="gmark mid">△ {item.mid.join(" / ")}</p>
           <p className="gmark bad">✕ {item.bad.join(" / ")}</p>
           {photo ? (
-            <div className="ck-swipe">
+            <div
+              className="ck-swipe"
+              onTouchStart={(event) => { startX.current = event.changedTouches[0]?.clientX || 0; }}
+              onTouchEnd={(event) => setIndex((value) => swipeStep(value, item.photos.length, (event.changedTouches[0]?.clientX || 0) - startX.current))}
+            >
               <button type="button" className="mini" disabled={index === 0} onClick={() => setIndex((value) => value - 1)}>이전</button>
               <button type="button" className="ck-shot" onClick={() => setZoom(guidePhotoSrc(photo.src))}>
                 <img src={guidePhotoSrc(photo.src)} alt={photo.caption || "점검 예시"} />

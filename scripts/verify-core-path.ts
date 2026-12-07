@@ -8,8 +8,8 @@ import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
-import { absorbGuideJson, allGuideItems, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
-import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote } from "../src/lib/checklist";
+import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
+import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -23,10 +23,13 @@ import {
 } from "../src/lib/auth";
 import {
   appendRecord,
+  checklistTabMissing,
   copySchool,
   createSchoolBundle,
   findSchools,
+  loadChecklists,
   loadSchool,
+  locationGuideArea,
   rememberStaff,
   saveChecklists,
   saveLegal,
@@ -1300,4 +1303,93 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   assert.equal(reopened.openX, 1);
   const closed = checklistBoard([loc], checks, [{ ...live, status: "완료" }], "2026-12");
   assert.equal(closed.openX, 0);
+});
+
+test("체크리스트 오류·시험 제출·이름·검색은 한눈에와 어긋나지 않는다", async () => {
+  assert.equal(checklistTabMissing(new GoogleApiError(400, "Unable to parse range: '체크리스트'!A:I")), true);
+  assert.equal(checklistTabMissing(new GoogleApiError(503, "backend error")), false);
+  assert.equal(checklistTabMissing(new Error("Unable to parse range")), false);
+  const missing = await loadChecklists(
+    { token: "test-token", fetchImpl: async () => json(400, { error: { message: "Unable to parse range: '체크리스트'!A:I" } }) },
+    "sheet-missing",
+  );
+  assert.deepEqual(missing, []);
+  const wait = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+  setRetryWait(async () => {});
+  try {
+    await assert.rejects(() => loadChecklists(
+      { token: "test-token", fetchImpl: async () => json(503, { error: { message: "backend error" } }) },
+      "sheet-down",
+    ));
+  } finally {
+    setRetryWait(wait);
+  }
+  assert.equal(locationGuideArea("", "본관", "화장실"), "교실");
+  assert.equal(locationGuideArea("실험실", "본관", "화장실"), "실험실");
+  const found = browseGuideGroups("소화기", "1");
+  const areas = new Set(found.map((group) => group.key.split("-")[0]));
+  assert.ok(areas.size > 1);
+  assert.equal(browseGuideGroups("", "2").every((group) => group.key.startsWith("2-")), true);
+  assert.equal(swipeStep(1, 3, 50), 0);
+  assert.equal(swipeStep(1, 3, -50), 2);
+  assert.equal(swipeStep(0, 3, 50), 0);
+  const yard = blankLocation({ id: "yard", type: "교외", building: "운동장", place: "운동장", guideArea: "건축물" });
+  assert.equal(checklistBoard([yard], [], [], "2026-12").places[0]?.name, "운동장");
+  const done = { ...sampleFault("done", "완료"), locId: "L1", guideItemId: "1.1.1" };
+  const loc = blankLocation({ id: "L1", place: "1반", guideArea: "교실" });
+  const same = planChecklistFaults({
+    existing: [done],
+    loc,
+    locationText: "1반",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "1.1.1", mark: "X", memo: "그대로", photos: [] }],
+    previous: [{ itemId: "1.1.1", mark: "X", memo: "예전", photos: [] }],
+    now: "2026-12-07T09:00:00.000Z",
+    test: false,
+  });
+  assert.equal(same.create.length, 0);
+  const changed = planChecklistFaults({
+    existing: [done],
+    loc,
+    locationText: "1반",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "1.1.1", mark: "X", memo: "다시", photos: [] }],
+    previous: [{ itemId: "1.1.1", mark: "O", memo: "", photos: [] }],
+    now: "2026-12-07T09:00:00.000Z",
+    test: false,
+  });
+  assert.equal(changed.create.length, 1);
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "시험초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const live = {
+    id: "live-check",
+    locId: "L1",
+    ym: "2026-12",
+    checker: "김민지",
+    answers: [{ itemId: "1.1.1", mark: "X" as const, memo: "실제", photos: [] }],
+    fixNote: "",
+    submittedAt: "2026-12-07T01:00:00.000Z",
+    status: "제출" as const,
+  };
+  const trial = { ...live, id: "trial-check", test: true, answers: [{ itemId: "1.1.1", mark: "O" as const, memo: "시험", photos: [] }] };
+  await saveChecklists(api, connection.spreadsheetId, [trial, live]);
+  const school = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(school.checklists.find((row) => row.id === "trial-check")?.test, true);
+  assert.equal(school.checklists.find((row) => row.id === "live-check")?.test, false);
+  const board = checklistBoard([loc], school.checklists, [], "2026-12");
+  assert.equal(board.places[0]?.items.find((row) => row.item.id === "1.1.1")?.answer?.mark, "X");
+  const sheet = books.get(connection.spreadsheetId)?.get("체크리스트");
+  assert.equal(sheet?.[0]?.[8], "시험");
+  const old = sheet?.find((row) => row[0] === "live-check");
+  if (old) old.length = 8;
+  const legacy = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(legacy.checklists.find((row) => row.id === "live-check")?.test, false);
 });

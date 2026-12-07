@@ -1298,7 +1298,7 @@ function useSchoolApp(): AppModel {
           answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), photos });
         }
         const testing = Boolean(current.settings?.testMode);
-        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym);
+        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
         if (keepSubmittedDraft(prev, input.submit)) {
           setNotice("임시 저장했어요. 이미 낸 점검은 그대로 두고, 다시 제출하면 바뀝니다.");
           saved = answers;
@@ -1313,6 +1313,7 @@ function useSchoolApp(): AppModel {
           fixNote: clipFixNote(input.fixNote),
           submittedAt: input.submit ? nowIso() : "",
           status: input.submit ? "제출" : "임시",
+          test: testing,
         };
         let records = current.records;
         if (input.submit) {
@@ -1324,6 +1325,7 @@ function useSchoolApp(): AppModel {
             checker: name,
             fixNote: nextCheck.fixNote,
             answers,
+            previous: prev?.status === "제출" ? prev.answers : [],
             now: nowIso(),
             test: testing,
           });

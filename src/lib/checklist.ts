@@ -1,5 +1,5 @@
 import { guideGroupsFor, guideItemById, type GuideItem } from "@/data/inspectionGuide";
-import { monthKey } from "./format";
+import { locText, monthKey } from "./format";
 import { clipFixNote, type CheckAnswer, type CheckMark, type Checklist, type CheckPhoto, type Fault, type Location } from "./types";
 
 export type { CheckAnswer, CheckMark, Checklist, CheckPhoto };
@@ -72,6 +72,13 @@ export function keepSubmittedDraft(prev: { status: string } | undefined, submit:
   return !submit && prev?.status === "제출";
 }
 
+export function swipeStep(index: number, count: number, delta: number) {
+  if (count <= 0) return 0;
+  if (delta > 40) return Math.max(0, index - 1);
+  if (delta < -40) return Math.min(count - 1, index + 1);
+  return Math.min(Math.max(index, 0), count - 1);
+}
+
 export function latestCheckPhoto(photos: CheckPhoto[]) {
   for (let index = photos.length - 1; index >= 0; index -= 1) {
     const photo = photos[index];
@@ -127,6 +134,8 @@ export function planChecklistFaults(input: {
   checker: string;
   fixNote: string;
   answers: CheckAnswer[];
+  /** 같은 시험 구분으로 이미 제출한 항목. 표시가 그대로면 완료된 ✕를 다시 접수하지 않는다. */
+  previous?: CheckAnswer[];
   now: string;
   test: boolean;
 }) {
@@ -149,6 +158,8 @@ export function planChecklistFaults(input: {
         }
         continue;
       }
+      const prior = (input.previous || []).find((row) => row.itemId === answer.itemId);
+      if (prior?.mark === "X") continue;
       const guide = guideItemById(answer.itemId);
       const photo = latestCheckPhoto(answer.photos);
       create.push({
@@ -201,10 +212,11 @@ export function checklistBoard(locations: Location[], checklists: Checklist[], r
   const places: BoardPlace[] = [];
   for (const loc of locations) {
     if (!loc.guideArea) continue;
-    if (!loc.active && !checklists.some((row) => row.locId === loc.id && row.ym === ym)) continue;
+    const real = checklists.filter((row) => row.locId === loc.id && row.ym === ym && !row.test);
+    if (!loc.active && !real.length) continue;
     const items = applicableItems(loc.guideArea, loc.skipItems);
-    if (!items.length && !checklists.some((row) => row.locId === loc.id && row.ym === ym)) continue;
-    const sheet = checklists.find((row) => row.locId === loc.id && row.ym === ym && row.status === "제출");
+    if (!items.length && !real.length) continue;
+    const sheet = real.find((row) => row.status === "제출");
     const counts = { O: 0, T: 0, X: 0, blank: 0 };
     let openX = 0;
     const rows = items.map((item) => {
@@ -222,7 +234,7 @@ export function checklistBoard(locations: Location[], checklists: Checklist[], r
     });
     places.push({
       locId: loc.id,
-      name: [loc.building, loc.floor, loc.place].filter(Boolean).join(" "),
+      name: locText(loc),
       owner: loc.owner || "미지정",
       area: loc.guideArea,
       submitted: Boolean(sheet),

@@ -150,6 +150,8 @@ export type Checklist = {
   fixNote: string;
   submittedAt: string;
   status: "임시" | "제출";
+  /** 시험 모드에서 낸 점검. 한눈에와 통계의 실제 제출과 따로 둔다. */
+  test?: boolean;
 };
 
 export type SchoolSnapshot = {

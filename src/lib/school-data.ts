@@ -5,6 +5,7 @@ import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
   driveCreate,
+  GoogleApiError,
   driveGet,
   driveList,
   drivePermission,
@@ -105,8 +106,8 @@ const RECORD_HEADERS = [
   "안내항목",
 ];
 const RECORD_COL = "Y";
-const CHECK_HEADERS = ["기록ID", "장소ID", "년월", "담당자", "결과", "조치수정내용", "제출시각", "상태"];
-const CHECK_COL = "H";
+const CHECK_HEADERS = ["기록ID", "장소ID", "년월", "담당자", "결과", "조치수정내용", "제출시각", "상태", "시험"];
+const CHECK_COL = "I";
 const LEGAL_HEADERS = ["항목", "주기(개월)", "최근실시일", "다음예정일", "담당자", "담당자이메일", "증빙링크", "비고"];
 const MONTH_HEADERS = ["월", "위치ID", "위치", "담당자", "담당자이메일", "결과", "점검자", "점검일시", "불량건수"];
 
@@ -257,7 +258,7 @@ function parseLocations(rows: string[][]): Location[] {
       cycle: cell(row, 14) || "월간",
       note: cell(row, 15),
       created: /^\d{4}-\d{2}-\d{2}/.test(cell(row, 16)) ? cell(row, 16).slice(0, 10) : "",
-      guideArea: isPlaceGuideId(cell(row, 17)) ? cell(row, 17) : "",
+      guideArea: locationGuideArea(cell(row, 17), cell(row, 2), cell(row, 4)),
       skipItems: cell(row, 18),
     }))
     .filter((loc) => loc.place || loc.building);
@@ -411,17 +412,27 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
   };
 }
 
+/** 체크리스트 탭이 아직 없을 때만 빈 목록이다. 권한·일시 오류는 그대로 올린다. */
+export function checklistTabMissing(error: unknown) {
+  return error instanceof GoogleApiError && error.status === 400 && /Unable to parse range/i.test(error.message);
+}
+
+export function locationGuideArea(stored: string, building: string, place: string) {
+  return isPlaceGuideId(stored) ? stored : suggestGuideArea(`${building} ${place}`);
+}
+
 export async function loadChecklists(api: Api, spreadsheetId: string): Promise<Checklist[]> {
   try {
     const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [rangeFor(SHEET_CHECKS, `A:${CHECK_COL}`)]);
     return parseChecklists(got.valueRanges?.[0]?.values ?? []);
-  } catch {
-    return [];
+  } catch (error) {
+    if (checklistTabMissing(error)) return [];
+    throw error;
   }
 }
 
 function checkRow(row: Checklist): string[] {
-  return [row.id, row.locId, row.ym, row.checker, answersJson(row.answers), row.fixNote || "", row.submittedAt || "", row.status === "제출" ? "제출" : "임시"];
+  return [row.id, row.locId, row.ym, row.checker, answersJson(row.answers), row.fixNote || "", row.submittedAt || "", row.status === "제출" ? "제출" : "임시", row.test ? "Y" : ""];
 }
 
 function parseChecklists(rows: string[][]): Checklist[] {
@@ -436,6 +447,7 @@ function parseChecklists(rows: string[][]): Checklist[] {
       fixNote: cell(row, 5).slice(0, 300),
       submittedAt: cell(row, 6),
       status: cell(row, 7) === "제출" ? "제출" : "임시",
+      test: isYes(cell(row, 8)),
     }));
 }
 

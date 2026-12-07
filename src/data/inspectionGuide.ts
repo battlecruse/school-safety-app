@@ -144,6 +144,17 @@ export function suggestGuideArea(name: string): PlaceGuideId | "" {
   return rules.find(([pattern]) => pattern.test(text))?.[1] || "";
 }
 
+/** 검색어가 있으면 고른 분야 탭이 아니라 안내서 전체를 찾는다. */
+export function browseGuideGroups(query: string, areaId: string) {
+  const q = query.trim().replace(/\s+/g, "");
+  const areas = q ? INSPECTION_GUIDE : INSPECTION_GUIDE.filter((area) => area.id === areaId);
+  return areas.flatMap((area) => area.groups.map((group) => ({
+    key: `${area.id}-${group.id}`,
+    label: q ? `${area.title} · ${group.id} ${group.title}` : `${group.id} ${group.title}`,
+    items: group.items.filter((item) => !q || `${item.id} ${item.title} ${item.checks.join(" ")}`.replace(/\s+/g, "").includes(q)),
+  }))).filter((group) => group.items.length);
+}
+
 export function guideGroupsFor(id: string): GuideGroup[] {
   const option = PLACE_GUIDE_OPTIONS.find((row) => row.id === id);
   if (!option) return [];

@@ -3,7 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { guideGroupsFor, guideNote, guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
-import { addItemPhotos, applicableItems, progressOf, resumeSubmittedDraft, type CheckAnswer, type CheckMark } from "@/lib/checklist";
+import { addItemPhotos, applicableItems, progressOf, resumeSubmittedDraft, swipeStep, type CheckAnswer, type CheckMark } from "@/lib/checklist";
 import { monthKey } from "@/lib/format";
 import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
@@ -20,8 +20,8 @@ const MARKS: { id: CheckMark; label: string; name: string }[] = [
   { id: "X", label: "✕", name: "결함, 이상 있음" },
 ];
 
-function draftKey(locId: string, ym: string) {
-  return `safety.checklist.${locId}.${ym}`;
+function draftKey(locId: string, ym: string, test: boolean) {
+  return `safety.checklist.${locId}.${ym}${test ? ".test" : ""}`;
 }
 
 function showSrc(url: string) {
@@ -41,6 +41,7 @@ export function ChecklistScreen({
 }) {
   const app = useApp();
   const ym = monthKey(new Date());
+  const testing = Boolean(app.settings?.testMode);
   const loc = app.locations.find((item) => item.id === locId);
   const items = useMemo(() => (loc ? applicableItems(loc.guideArea, loc.skipItems) : []), [loc]);
   const groups = useMemo(() => {
@@ -49,7 +50,7 @@ export function ChecklistScreen({
       .map((group) => ({ ...group, items: group.items.filter((item) => ids.has(item.id)) }))
       .filter((group) => group.items.length);
   }, [items, loc?.guideArea]);
-  const saved = app.checklists.find((row) => row.locId === locId && row.ym === ym);
+  const saved = app.checklists.find((row) => row.locId === locId && row.ym === ym && Boolean(row.test) === testing);
   const [rows, setRows] = useState<Record<string, DraftRow>>({});
   const [fixNote, setFixNote] = useState("");
   const [hint, setHint] = useState<GuideItem | null>(null);
@@ -64,12 +65,12 @@ export function ChecklistScreen({
       : null;
     let fromLocal: { rows?: Record<string, DraftRow>; fixNote?: string; edited?: boolean; baseSubmittedAt?: string } | null = null;
     try {
-      fromLocal = JSON.parse(localStorage.getItem(draftKey(locId, ym)) || "null");
+      fromLocal = JSON.parse(localStorage.getItem(draftKey(locId, ym, testing)) || "null");
     } catch {
       fromLocal = null;
     }
     const resume = resumeSubmittedDraft(saved, fromLocal);
-    if (saved?.status === "제출" && fromLocal && !resume) localStorage.removeItem(draftKey(locId, ym));
+    if (saved?.status === "제출" && fromLocal && !resume) localStorage.removeItem(draftKey(locId, ym, testing));
     const source = (resume?.rows || fromSheet || fromLocal?.rows || {}) as Record<string, DraftRow | undefined>;
     const next: Record<string, DraftRow> = {};
     for (const item of items) {
@@ -80,7 +81,7 @@ export function ChecklistScreen({
     setFixNote(resume ? resume.fixNote : saved ? saved.fixNote : fromLocal?.fixNote || "");
     dirty.current = false;
     setReady(true);
-  }, [locId, ym, saved, items]);
+  }, [locId, ym, saved, items, testing]);
 
   useEffect(() => {
     if (!ready || skipDraft.current) return;
@@ -89,8 +90,8 @@ export function ChecklistScreen({
     const draft = saved?.status === "제출"
       ? { rows: answers, fixNote, edited: true, baseSubmittedAt: saved.submittedAt }
       : { rows: answers, fixNote };
-    localStorage.setItem(draftKey(locId, ym), JSON.stringify(draft));
-  }, [rows, fixNote, ready, locId, ym, saved?.status, saved?.submittedAt]);
+    localStorage.setItem(draftKey(locId, ym, testing), JSON.stringify(draft));
+  }, [rows, fixNote, ready, locId, ym, testing, saved?.status, saved?.submittedAt]);
 
   const answers: CheckAnswer[] = items.map((item) => ({
     itemId: item.id,
@@ -145,7 +146,7 @@ export function ChecklistScreen({
     if (!stored) return;
     if (submit) {
       skipDraft.current = true;
-      localStorage.removeItem(draftKey(locId, ym));
+      localStorage.removeItem(draftKey(locId, ym, testing));
       onDone(answers.filter((row) => row.mark === "X").length);
       return;
     }
@@ -259,6 +260,7 @@ function HintSheet({ item, onClose }: { item: GuideItem; onClose: () => void }) 
   const photos = item.photos;
   const [index, setIndex] = useState(0);
   const [zoom, setZoom] = useState("");
+  const startX = useRef(0);
   const current = photos[index];
   useEffect(() => {
     const urls = photos.map((photo) => guidePhotoSrc(photo.src)).filter(Boolean);
@@ -275,7 +277,11 @@ function HintSheet({ item, onClose }: { item: GuideItem; onClose: () => void }) 
         <p className="gmark mid">△ {item.mid.join(" / ") || "보통·관리자 확인 필요"}</p>
         <p className="gmark bad">✕ {item.bad.join(" / ") || "결함·이상 있음"}</p>
         {current ? (
-          <div className="ck-swipe">
+          <div
+            className="ck-swipe"
+            onTouchStart={(event) => { startX.current = event.changedTouches[0]?.clientX || 0; }}
+            onTouchEnd={(event) => setIndex((value) => swipeStep(value, photos.length, (event.changedTouches[0]?.clientX || 0) - startX.current))}
+          >
             <button type="button" className="mini" aria-label="이전 사진" disabled={index === 0} onClick={() => setIndex((value) => value - 1)}>이전</button>
             <button type="button" className="ck-shot" onClick={() => setZoom(guidePhotoSrc(current.src))}>
               <img src={guidePhotoSrc(current.src)} alt={current.caption || "점검 예시"} />

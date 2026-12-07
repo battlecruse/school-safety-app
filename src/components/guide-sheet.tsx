@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { GUIDE_SOURCE, INSPECTION_GUIDE, guideGroupsFor, guideNote, guidePhotoSrc, type GuideGroup, type GuideItem } from "@/data/inspectionGuide";
+import { GUIDE_SOURCE, INSPECTION_GUIDE, browseGuideGroups, guideGroupsFor, guideNote, guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
 
 function ItemBody({ item }: { item: GuideItem }) {
   const marks = [
@@ -36,18 +36,13 @@ function ItemBody({ item }: { item: GuideItem }) {
   );
 }
 
-function Groups({ groups, query }: { groups: GuideGroup[]; query: string }) {
-  const q = query.trim();
-  const shown = groups.map((group) => ({
-    ...group,
-    items: group.items.filter((item) => !q || `${item.id} ${item.title} ${item.checks.join(" ")}`.includes(q)),
-  })).filter((group) => group.items.length);
-  if (!shown.length) return <p className="note">찾는 항목이 없어요.</p>;
+function Groups({ groups }: { groups: { key: string; label: string; items: GuideItem[] }[] }) {
+  if (!groups.length) return <p className="note">찾는 항목이 없어요.</p>;
   return (
     <>
-      {shown.map((group) => (
-        <section key={group.id}>
-          <h4 className="gtitle">{group.id} {group.title}</h4>
+      {groups.map((group) => (
+        <section key={group.key}>
+          <h4 className="gtitle">{group.label}</h4>
           {group.items.map((item) => (
             <details key={item.id} className="gitem">
               <summary>{item.id} {item.title}</summary>
@@ -76,10 +71,15 @@ export function GuideSheet({
   const [query, setQuery] = useState("");
   const [area, setArea] = useState(INSPECTION_GUIDE[0]?.id || "1");
   const groups = useMemo(() => {
-    if (!browse) return guideGroupsFor(guideId || "");
-    const picked = INSPECTION_GUIDE.find((row) => row.id === area);
-    return picked?.groups || [];
-  }, [area, browse, guideId]);
+    if (!browse) {
+      return guideGroupsFor(guideId || "").map((group) => ({
+        key: group.id,
+        label: `${group.id} ${group.title}`,
+        items: group.items,
+      }));
+    }
+    return browseGuideGroups(query, area);
+  }, [area, browse, guideId, query]);
   if (!open) return null;
   const note = guideId ? guideNote(guideId) : "";
   return (
@@ -101,7 +101,7 @@ export function GuideSheet({
         ) : null}
         {!browse && !groups.length ? <p className="note">이 장소의 점검 분야가 아직 없어요. 관리자가 장소·담당자에서 점검 분야를 고르면 그 항목이 나와요.</p> : null}
         {note ? <p className="note">{note}</p> : null}
-        <Groups groups={groups} query={browse ? query : ""} />
+        <Groups groups={groups} />
         <p className="gsrc">{GUIDE_SOURCE}</p>
       </div>
     </div>
