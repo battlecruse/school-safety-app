@@ -8,7 +8,8 @@ import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
-import { absorbGuideJson, allGuideItems, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
+import { absorbGuideJson, allGuideItems, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
+import { applicableItems, checklistBoard, planChecklistFaults, spreadFixNote } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -27,6 +28,7 @@ import {
   findSchools,
   loadSchool,
   rememberStaff,
+  saveChecklists,
   saveLegal,
   saveLocations,
   saveRecords,
@@ -36,7 +38,7 @@ import {
   uploadEvidenceFile,
   uploadPhoto,
 } from "../src/lib/school-data";
-import { applyCopiedFiles, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
+import { applyCopiedChecklists, applyCopiedFiles, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
 import { blankLocation } from "../src/lib/school-data";
 import type { Fault, Location } from "../src/lib/types";
 
@@ -284,6 +286,12 @@ const fetchImpl: Fetcher = async (input, init) => {
       for (let c = range.c1; c <= range.c2; c += 1) rows[r][c] = "";
     }
     return json(200, {});
+  }
+  const meta = url.pathname.match(/^\/v4\/spreadsheets\/([^/]+)$/);
+  if (meta && method === "GET") {
+    const id = decodeURIComponent(meta[1]);
+    const sheets = [...bookOf(id).keys()].map((title, index) => ({ properties: { sheetId: index + 1, title } }));
+    return json(200, { sheets });
   }
   return json(404, { error: { message: `가짜 구글 API에 없는 주소 ${method} ${url.pathname}` } });
 };
@@ -1100,6 +1108,12 @@ test("점검 안내 항목은 제목과 확인할 것이 있다", () => {
   assert.equal(suggestGuideArea("복도"), "교실");
   assert.equal(suggestGuideArea("놀이터"), "놀이시설");
   assert.ok(items.every((item) => Array.isArray(item.photos)));
+  const plain = guideItemById("2.1.1");
+  assert.equal(plain?.generic, true);
+  assert.equal(plain?.good[0], "이상 없음");
+  assert.match(guideItemById("1.1.1")?.photos[0]?.src || "", /^guide\/.+\.webp$/);
+  assert.equal(applicableItems("실험실", "2.2.2").some((item) => item.id === "2.2.2"), false);
+  assert.equal(applicableItems("실험실", "").length, 8);
   const absorbed = absorbGuideJson(INSPECTION_GUIDE, {
     items: [
       { id: "1.1.1", photos: ["1.1.1-a.webp", { file: "guide/1.1.1-b.webp", caption: "균열" }] },
@@ -1145,7 +1159,55 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   assert.equal(legacy.settings.office, "");
   assert.equal(legacy.records.find((row) => row.id === "note-1")?.fixNote, "");
   const headed = book?.get("점검기록")?.[0] || [];
-  assert.equal(headed.at(-1), "조치수정내용");
+  assert.equal(headed.at(-1), "안내항목");
+  assert.ok(headed.includes("조치수정내용"));
   const placeHeader = book?.get("위치")?.[0] || [];
-  assert.equal(placeHeader.at(-1), "안내분야");
+  assert.equal(placeHeader.at(-1), "제외항목");
+  assert.ok(placeHeader.includes("안내분야"));
+  const checks = [{
+    id: "c1",
+    locId: "L005",
+    ym: "2026-12",
+    checker: "김민지",
+    answers: [{ itemId: "2.2.2", mark: "X" as const, memo: "가려짐", photos: [{ id: "old-photo", url: "https://drive.google.com/file/d/old-photo/view" }] }],
+    fixNote: "덮개를 고정했습니다.",
+    submittedAt: "2026-12-04T00:00:00.000Z",
+    status: "제출" as const,
+  }];
+  await saveChecklists(api, connection.spreadsheetId, checks);
+  const withChecks = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(withChecks.checklists[0]?.answers[0]?.memo, "가려짐");
+  const moved = applyCopiedChecklists(withChecks.checklists, {
+    sourceSpreadsheetId: "",
+    sourceRootId: "",
+    copied: { "old-photo": { id: "new-photo", url: "https://drive.google.com/file/d/new-photo/view", name: "항목.jpg" } },
+  });
+  assert.equal(moved[0]?.answers[0]?.photos[0]?.id, "new-photo");
+  const kept = spreadFixNote([sampleFault("a"), { ...sampleFault("b"), locId: "L009" }], "L001", "2026-12", "", "fill");
+  assert.equal(kept[0]?.fixNote, "");
+  const cleared = spreadFixNote([{ ...sampleFault("a"), fixNote: "남김" }, { ...sampleFault("b"), locId: "L001", fixNote: "같이" }], "L001", "2026-12", "", "replace");
+  assert.equal(cleared.every((row) => row.fixNote === ""), true);
+  const loc = blankLocation({ id: "L005", place: "과학실", guideArea: "실험실" });
+  const plan = planChecklistFaults({
+    existing: [],
+    loc,
+    locationText: "과학실",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "가려짐", photos: [] }],
+    now: "2026-12-04T00:00:00.000Z",
+    test: false,
+  });
+  assert.equal(plan.create[0]?.guideItemId, "2.2.2");
+  assert.equal(plan.create[0]?.status, "접수");
+  const board = checklistBoard(
+    [loc, blankLocation({ id: "L004", place: "화장실", guideArea: "교실" })],
+    [{ ...checks[0], locId: "L005" }],
+    [],
+    "2026-12",
+  );
+  assert.equal(board.places[0]?.locId, "L005");
+  assert.equal(board.places[1]?.submitted, false);
+  assert.equal(board.openX, 1);
 });

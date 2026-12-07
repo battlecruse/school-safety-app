@@ -1,4 +1,4 @@
-const CACHE = "safety-pwa-4";
+const CACHE = "safety-pwa-5";
 const ROOT = new URL("./", self.location.href).pathname.replace(/\/$/, "");
 const path = (suffix) => `${ROOT}${suffix}`;
 const PRECACHE = [path("/"), path("/offline.html"), path("/manifest.webmanifest"), path("/icons/icon-192.png"), path("/icons/icon-512.png")];
@@ -9,6 +9,11 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("message", (event) => {
   if (event.data && event.data.type === "SKIP_WAITING") self.skipWaiting();
+  // 안내 그림은 첫 설치에 넣지 않고, 도움말을 처음 열 때 캐시합니다.
+  if (event.data && event.data.type === "CACHE_GUIDE" && Array.isArray(event.data.urls)) {
+    const urls = event.data.urls.filter((url) => typeof url === "string").slice(0, 24);
+    event.waitUntil(caches.open(CACHE).then((cache) => Promise.all(urls.map((url) => cache.add(url).catch(() => undefined)))));
+  }
 });
 
 self.addEventListener("activate", (event) => {

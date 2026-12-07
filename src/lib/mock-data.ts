@@ -1,6 +1,7 @@
+import { applicableItems } from "./checklist";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
-import { addDays, hashPin, localDay } from "./format";
-import { defaultSettings, type AccountKind, type Fault, type Person, type SchoolSnapshot, type User } from "./types";
+import { addDays, hashPin, localDay, monthKey } from "./format";
+import { defaultSettings, type AccountKind, type Checklist, type Fault, type Person, type SchoolSnapshot, type User } from "./types";
 
 export const DEMO_CONNECTION = {
   spreadsheetId: "demo-sheet",
@@ -201,6 +202,37 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       test: true,
     },
   ];
+  const ym = monthKey(new Date());
+  const marked = (id: string, locId: string, area: string, special: Record<string, { mark: "O" | "T" | "X"; memo?: string; photo?: string }>, fixNote = ""): Checklist => ({
+    id,
+    locId,
+    ym,
+    checker: "김민지",
+    status: "제출",
+    submittedAt: daysAgo(0),
+    fixNote,
+    answers: applicableItems(area, "").map((item) => {
+      const row = special[item.id];
+      return {
+        itemId: item.id,
+        mark: row?.mark || "O",
+        memo: row?.memo || "",
+        photos: row?.photo ? [{ id: "", url: row.photo }] : [],
+      };
+    }),
+  });
+  const checklists: Checklist[] = [
+    marked("c-class", "L003", "교실", {
+      "1.1.1": { mark: "X", memo: "바닥 균열이 보여요", photo: "guide/1.1.1-1.webp" },
+      "1.2.3": { mark: "T", memo: "콘센트 먼지가 있어요", photo: "guide/1.2.3-1.webp" },
+    }),
+    marked("c-lab", "L005", "실험실", {
+      "2.2.2": { mark: "X", memo: "소화기 위치가 실험대에 가려져 있습니다", photo: "guide/2.2.2-1.webp" },
+      "2.2.3": { mark: "T", memo: "시약장 잠금이 헐겁습니다", photo: "guide/2.2.3-1.webp" },
+    }, "실험대 콘센트 덮개를 다시 고정했습니다."),
+    marked("c-meal", "L006", "급식실", {}),
+    marked("c-office", "L001", "관리실", {}),
+  ];
   const snapshot: SchoolSnapshot = {
     settings: defaultSettings({
       schoolName: "현덕초등학교",
@@ -212,6 +244,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
     menu: menuRows(),
     people,
     records,
+    checklists,
     legal: sampleLegal().map((item, index) =>
       index === 0 ? { ...item, next: addDays(today, 10), owner: "박서준", ownerEmail: "park@happy.school.kr" } : item,
     ),

@@ -6,6 +6,7 @@ import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from
 import { compressPhoto } from "@/lib/photo";
 import { clipFixNote, FIELDS, METHODS, type Location, type Person } from "@/lib/types";
 import { qualityOf, useApp, type FaultDraft } from "./context";
+import { ChecklistScreen } from "./checklist-screen";
 import { GuideSheet } from "./guide-sheet";
 import { Field, TextArea } from "./ui";
 
@@ -134,8 +135,8 @@ export function Report({
       <section className="success">
         <Confetti />
         <div className="ok">✓</div>
-        <h2>{wizard.doneCount}건 신고 완료!</h2>
-        <p>{wizard.urgentCount ? `긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시되고, 이 장소에 사용 금지가 붙어요.` : "담당 선생님께 전달됐어요. 처리 현황에서 진행 상황을 볼 수 있어요."}</p>
+        <h2>{wizard.doneCount ? `${wizard.doneCount}건 이상을 신고했어요` : "점검을 제출했어요"}</h2>
+        <p>{wizard.urgentCount ? `긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시되고, 이 장소에 사용 금지가 붙어요.` : wizard.doneCount ? "✕ 항목은 처리 현황에 올라갔어요." : "이번 달 점검으로 기록됐어요."}</p>
         <div className="card" style={{ textAlign: "left" }}><b>📍 {wizard.loc?.text}</b></div>
         <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>➕ 같은 장소에서 하나 더 신고</button>
         <button className="btn ghost" type="button" onClick={() => setWizard(emptyWizard())}>📍 다른 장소 신고</button>
@@ -169,12 +170,9 @@ export function Report({
             </div>
             {picked && banned(picked.id) ? <div className="alert red" style={{ marginTop: 12 }}><span className="em">🚫</span><div>사용 금지 장소예요. 긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</div></div> : null}
             <div className="card" style={{ marginTop: 12, textAlign: "center" }}>
-              <p style={{ margin: "4px 0 0", fontWeight: 800, fontSize: 17 }}>이 장소를 둘러보셨나요?</p>
-              <div className="btns">
-                <button className="btn green" type="button" disabled={!wizard.loc.id || Boolean(app.busy)} onClick={() => wizard.loc?.id && void app.saveOk([wizard.loc.id]).then(onHome)}>✅ 이상 없어요</button>
-                <button className="btn hot" type="button" onClick={() => setWizard({ ...wizard, step: 2, field: wizard.field || (wizard.loc?.type === "교외" ? "교외시설" : "소방") })}>⚠️ 고장 있어요</button>
-              </div>
-              <p className="note">&quot;이상 없어요&quot;를 누르면 이번 달 점검 완료로 기록돼요.</p>
+              <p style={{ margin: "4px 0 0", fontWeight: 800, fontSize: 17 }}>항목마다 ◯ △ ✕로 점검해요</p>
+              <button className="btn" type="button" disabled={!wizard.loc.id} onClick={() => setWizard({ ...wizard, step: 2 })}>점검 시작</button>
+              <p className="note">해당 없는 항목은 관리자가 장소에서 빼 둡니다.</p>
             </div>
           </>
         ) : (
@@ -214,6 +212,17 @@ export function Report({
           </>
         )}
       </div>
+    );
+  }
+
+  if (wizard.step === 2 && wizard.loc?.id) {
+    return (
+      <ChecklistScreen
+        locId={wizard.loc.id}
+        place={wizard.loc.text}
+        onBack={() => setWizard({ ...wizard, step: 1 })}
+        onDone={(issues) => setWizard({ ...wizard, done: true, doneCount: issues, urgentCount: 0 })}
+      />
     );
   }
 

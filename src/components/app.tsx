@@ -20,6 +20,7 @@ import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
 import { explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
+import { planChecklistFaults, spreadFixNote } from "@/lib/checklist";
 import { readHandoverResume, writeHandoverResume } from "@/lib/photo-copy";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
@@ -39,6 +40,7 @@ import {
   saveLocations,
   saveReportPdf,
   savePeople,
+  saveChecklists,
   saveRecords,
   saveSettings,
   shareWithDomain,
@@ -48,7 +50,7 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
-import { clipFixNote, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
+import { clipFixNote, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Toast } from "./bits";
@@ -64,6 +66,7 @@ type Bag = {
   locations: Location[];
   people: Person[];
   records: Fault[];
+  checklists: Checklist[];
   legal: LegalItem[];
   menu: MenuItem[];
   connection: Connection | null;
@@ -135,13 +138,14 @@ setApiTokenRefresher(() => refreshTokenSilently());
 
 const STALE_MESSAGE = "다른 사람이 먼저 내용을 바꿨습니다. 최신 내용으로 다시 불러왔으니 확인한 뒤 저장해 주세요.";
 
-function dataStamp(snapshot: Pick<SchoolSnapshot, "settings" | "locations" | "people" | "records" | "legal">) {
+function dataStamp(snapshot: Pick<SchoolSnapshot, "settings" | "locations" | "people" | "records" | "legal" | "checklists">) {
   return JSON.stringify({
     settings: snapshot.settings,
     locations: snapshot.locations,
     people: snapshot.people,
     records: snapshot.records,
     legal: snapshot.legal,
+    checklists: snapshot.checklists,
   });
 }
 
@@ -227,6 +231,7 @@ function useSchoolApp(): AppModel {
   const [menu, setMenu] = useState<AppModel["menu"]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [records, setRecords] = useState<Fault[]>([]);
+  const [checklists, setChecklists] = useState<Checklist[]>([]);
   const [legal, setLegal] = useState<LegalItem[]>([]);
   const [connection, setConnection] = useState<Connection | null>(null);
   const [found, setFound] = useState<FoundSchool[]>([]);
@@ -250,6 +255,7 @@ function useSchoolApp(): AppModel {
     locations: [],
     people: [],
     records: [],
+    checklists: [],
     legal: [],
     menu: [],
     connection: null,
@@ -268,6 +274,7 @@ function useSchoolApp(): AppModel {
       locations: snapshot.locations,
       people: snapshot.people,
       records: snapshot.records,
+      checklists: snapshot.checklists || [],
       legal: snapshot.legal,
       menu: snapshot.menu,
       connection: next,
@@ -280,6 +287,7 @@ function useSchoolApp(): AppModel {
     setMenu(snapshot.menu);
     setPeople(snapshot.people);
     setRecords(snapshot.records);
+    setChecklists(snapshot.checklists || []);
     setLegal(snapshot.legal);
     setConnection(next);
     setDemo(isDemo);
@@ -718,6 +726,7 @@ function useSchoolApp(): AppModel {
     if (patch.locations) setLocations(patch.locations);
     if (patch.people) setPeople(patch.people);
     if (patch.records) setRecords(patch.records);
+    if (patch.checklists) setChecklists(patch.checklists);
     if (patch.legal) setLegal(patch.legal);
     if (patch.menu) setMenu(patch.menu);
     if (patch.settings) setSettings(patch.settings);
@@ -781,6 +790,7 @@ function useSchoolApp(): AppModel {
     menu,
     people,
     records,
+    checklists,
     legal,
     connection,
     found,
@@ -1184,12 +1194,9 @@ function useSchoolApp(): AppModel {
           });
         }
         const note = clipFixNote(drafts[0]?.fixNote || "");
-        const locIds = new Set(drafts.map((draft) => draft.locId).filter(Boolean));
         const ym = added[0]?.at.slice(0, 7) || "";
-        const prior = current.records.map((row) => {
-          if (!ym || !locIds.has(row.locId) || row.test || row.at.slice(0, 7) !== ym || row.fixNote === note) return row;
-          return { ...row, fixNote: note };
-        });
+        const locIds = [...new Set(drafts.map((draft) => draft.locId).filter(Boolean))];
+        const prior = locIds.reduce((rows, locId) => spreadFixNote(rows, locId, ym, note, "fill"), current.records);
         const next = [...prior, ...added];
         const changed = next.filter((row) => !current.records.some((old) => old.id === row.id && old.fixNote === row.fixNote && old.status === row.status));
         await persist({ records: next });
@@ -1249,18 +1256,123 @@ function useSchoolApp(): AppModel {
       await guard("저장 중…", async () => {
         const current = bag.current;
         const note = clipFixNote(fixNote);
-        const next = current.records.map((row) => (row.id === id ? { ...row, fixNote: note } : row));
-        const updated = next.find((row) => row.id === id);
-        if (!updated) return;
+        const target = current.records.find((row) => row.id === id);
+        if (!target) return;
+        const next = spreadFixNote(current.records, target.locId, target.at.slice(0, 7), note, "replace").map((row) => (row.id === id ? { ...row, fixNote: note } : row));
+        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote);
         await persist({ records: next });
-        if (!current.demo && current.connection) {
+        if (!current.demo && current.connection && changed.length) {
           const token = await apiToken(false);
           if (adminMode) await ensureFresh(token);
-          await saveRecords({ token }, current.connection.spreadsheetId, [updated]);
+          await saveRecords({ token }, current.connection.spreadsheetId, changed);
           await pullLatest(token);
         }
         setNotice("조치·수정 내용을 저장했어요.");
       });
+    },
+    saveChecklist: async (input) => {
+      let saved = false;
+      await guard(input.submit ? "점검을 저장하는 중" : "임시 저장 중", async () => {
+        const current = bag.current;
+        const loc = current.locations.find((item) => item.id === input.locId);
+        if (!loc) throw new Error("장소를 찾지 못했습니다.");
+        const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const answers = [];
+        for (const row of input.answers) {
+          const photos = [...row.photos];
+          for (let index = 0; index < (row.files?.length || 0); index += 1) {
+            const file = row.files?.[index];
+            if (!file) continue;
+            setBusy("사진을 올리는 중");
+            if (current.demo) {
+              photos.push({ id: nid("ph"), url: await blobToDataUrl(file) });
+            } else if (current.connection) {
+              const token = await apiToken(false);
+              const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+              const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
+              const uploaded = await uploadPhoto({ token }, folder, file, photoName(`${loc.place}-${row.itemId}`, index));
+              photos.push({ id: uploaded.id, url: uploaded.url });
+            }
+          }
+          answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), photos });
+        }
+        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym);
+        const nextCheck: Checklist = {
+          id: prev?.id || nid("c"),
+          locId: input.locId,
+          ym: input.ym,
+          checker: name,
+          answers,
+          fixNote: clipFixNote(input.fixNote),
+          submittedAt: input.submit ? nowIso() : "",
+          status: input.submit ? "제출" : "임시",
+        };
+        let records = current.records;
+        if (input.submit) {
+          const plan = planChecklistFaults({
+            existing: records,
+            loc,
+            locationText: locText(loc),
+            ym: input.ym,
+            checker: name,
+            fixNote: nextCheck.fixNote,
+            answers,
+            now: nowIso(),
+            test: Boolean(current.settings?.testMode),
+          });
+          const created: Fault[] = plan.create.map((row) => ({ ...row, id: nid("r") }));
+          records = records.map((row) => {
+            const hit = plan.updates.find((item) => item.id === row.id);
+            return hit ? { ...row, status: hit.status } : row;
+          });
+          records = [...records, ...created];
+          const monthRows = records.filter((row) => row.locId === loc.id && !row.test && row.at.slice(0, 7) === input.ym);
+          if (!answers.some((row) => row.mark === "X") && !monthRows.length) {
+            records = [...records, {
+              id: nid("r"),
+              at: nowIso(),
+              checker: name,
+              locType: loc.type,
+              location: locText(loc),
+              field: "전체",
+              item: "이상 없음",
+              etc: "",
+              memo: "",
+              status: "양호",
+              due: "",
+              owner: loc.owner,
+              ownerEmail: loc.ownerEmail,
+              beforeId: "",
+              beforeUrl: "",
+              afterId: "",
+              afterUrl: "",
+              doneAt: "",
+              doneNote: "",
+              fixNote: nextCheck.fixNote,
+              locId: loc.id,
+              urgent: false,
+              method: "",
+              test: Boolean(current.settings?.testMode),
+            }];
+          }
+          records = spreadFixNote(records, loc.id, input.ym, nextCheck.fixNote, "fill");
+        }
+        const checklistsNext = [...current.checklists.filter((row) => row.id !== nextCheck.id), nextCheck];
+        const changedRecords = records.filter((row) => {
+          const old = current.records.find((item) => item.id === row.id);
+          return !old || old.status !== row.status || old.fixNote !== row.fixNote;
+        });
+        await persist({ checklists: checklistsNext, records });
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
+          await saveChecklists({ token }, current.connection.spreadsheetId, checklistsNext);
+          if (changedRecords.length) await saveRecords({ token }, current.connection.spreadsheetId, changedRecords);
+          await pullLatest(token);
+        }
+        setNotice(input.submit ? "점검을 제출했어요." : "임시 저장했어요. 이어서 할 수 있어요.");
+        saved = true;
+      });
+      return saved;
     },
     trashOld: async () => {
       const years = bag.current.settings?.cleanupYears ?? 0;

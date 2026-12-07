@@ -56,6 +56,8 @@ export type Location = {
   created: string;
   /** 점검 안내 분야. 예전 시트에는 없습니다. */
   guideArea: string;
+  /** 이 장소에서 빼는 안내 항목 id. 비어 있으면 분야 항목을 모두 봅니다. */
+  skipItems?: string;
 };
 
 export type MenuItem = {
@@ -101,6 +103,8 @@ export type Fault = {
   test: boolean;
   /** 점검할 때 적는 조치·수정 내용. 예전 행에는 없습니다. */
   fixNote: string;
+  /** 체크리스트 항목 id. 예전 신고에는 없습니다. */
+  guideItemId?: string;
 };
 
 export type LegalItem = {
@@ -126,6 +130,28 @@ export type FoundSchool = {
   adminEmail: string;
 };
 
+export type CheckMark = "O" | "T" | "X";
+
+export type CheckPhoto = { id: string; url: string };
+
+export type CheckAnswer = {
+  itemId: string;
+  mark: CheckMark | "";
+  memo: string;
+  photos: CheckPhoto[];
+};
+
+export type Checklist = {
+  id: string;
+  locId: string;
+  ym: string;
+  checker: string;
+  answers: CheckAnswer[];
+  fixNote: string;
+  submittedAt: string;
+  status: "임시" | "제출";
+};
+
 export type SchoolSnapshot = {
   settings: Settings;
   locations: Location[];
@@ -133,6 +159,7 @@ export type SchoolSnapshot = {
   people: Person[];
   records: Fault[];
   legal: LegalItem[];
+  checklists: Checklist[];
 };
 
 export const FIELDS = ["소방", "건축", "전기", "가스", "설비", "교외시설"] as const;
@@ -159,6 +186,7 @@ export const SHEET_RECORDS = "점검기록";
 export const SHEET_MONTH = "월별점검현황";
 export const SHEET_LEGAL = "법정점검일정";
 export const SHEET_AUDIT = "관리기록";
+export const SHEET_CHECKS = "체크리스트";
 
 export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "schoolName" | "adminEmail">): Settings {
   return {

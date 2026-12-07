@@ -1,7 +1,7 @@
 "use client";
 
 import { createContext, useContext, type ReactNode } from "react";
-import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, PhotoQuality, Settings, User } from "@/lib/types";
+import type { CheckAnswer, Checklist, Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, PhotoQuality, Settings, User } from "@/lib/types";
 
 export type Phase = "loading" | "offline" | "welcome" | "consent" | "choose" | "setup" | "join" | "handover" | "ready";
 export type Tab = "home" | "check" | "report" | "open" | "dash" | "admin";
@@ -39,6 +39,7 @@ export type AppModel = {
   menu: MenuItem[];
   people: Person[];
   records: Fault[];
+  checklists: Checklist[];
   legal: LegalItem[];
   connection: Connection | null;
   found: FoundSchool[];
@@ -82,6 +83,13 @@ export type AppModel = {
   saveFaults: (drafts: FaultDraft[]) => Promise<void>;
   updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string }) => Promise<void>;
   saveFixNote: (id: string, fixNote: string) => Promise<void>;
+  saveChecklist: (input: {
+    locId: string;
+    ym: string;
+    fixNote: string;
+    submit: boolean;
+    answers: (CheckAnswer & { files?: Blob[] })[];
+  }) => Promise<boolean>;
   trashOld: () => Promise<string>;
   install: () => Promise<void>;
   refresh: () => Promise<void>;

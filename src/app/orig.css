@@ -446,8 +446,8 @@ button.sumchip { font: inherit; cursor: pointer; }
 .fixnote { display: block; width: 100%; margin-top: 3px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.45; text-align: left; }
 .fixnote.clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .check-note { margin: 14px 0 88px; }
-.gsheet-back { position: fixed; inset: 0; z-index: 80; background: rgba(15, 18, 32, .45); }
-.gsheet { position: fixed; z-index: 81; left: 0; right: 0; bottom: 0; max-height: min(88dvh, 820px); overflow: auto; background: var(--card); color: var(--text); border-radius: 20px 20px 0 0; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.2); }
+.gsheet-back { position: fixed; inset: 0; z-index: 110; background: rgba(15, 18, 32, .45); }
+.gsheet { position: fixed; z-index: 120; left: 0; right: 0; bottom: 0; max-height: min(88dvh, 820px); overflow: auto; background: var(--card); color: var(--text); border-radius: 20px 20px 0 0; padding: 14px 16px calc(var(--nav-h) + 36px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.2); }
 .gsheet-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
 .gsheet-h h3 { margin: 0; font-size: 17px; }
 .gareas { display: flex; gap: 6px; overflow: auto; margin: 10px 0; padding-bottom: 4px; }
@@ -469,3 +469,59 @@ button.sumchip { font: inherit; cursor: pointer; }
 .gphotos img { width: 100%; border-radius: 10px; background: var(--gray-bg); }
 .gphotos figcaption { color: var(--muted); font-size: 12px; margin-top: 4px; }
 .gsrc { color: var(--muted); font-size: 12px; margin: 16px 0 4px; }
+.ck-pad { padding-bottom: 190px; }
+.ck-prog { height: 10px; margin: 12px 0 6px; border-radius: 999px; background: var(--gray-bg); overflow: hidden; }
+.ck-prog i { display: block; height: 100%; background: var(--green); }
+.ck-count { margin: 0 0 8px; font-size: 13px; font-weight: 800; color: var(--text); }
+.ck-group { margin-top: 16px; }
+.ck-group h3 { margin: 0 0 8px; font-size: 15px; }
+.ck-item { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 12px; margin-bottom: 10px; scroll-margin-bottom: 180px; }
+.ck-item p { margin: 0 0 8px; font-weight: 700; line-height: 1.4; }
+.ck-marks { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+.mark { min-height: 64px; border-radius: 14px; border: 2px solid var(--line2); background: var(--card); color: var(--text); font-weight: 800; font-size: 22px; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
+.mark small { font-size: 11px; font-weight: 700; color: var(--muted); }
+.mark.on.o { background: var(--green-bg); color: var(--green-tx); border-color: var(--green); }
+.mark.on.t { background: var(--orange-bg); color: var(--orange-tx); border-color: var(--orange); }
+.mark.on.x { background: var(--red-bg); color: var(--red-tx); border-color: var(--red); }
+.mark.on small { color: inherit; }
+.ck-extra { display: grid; gap: 8px; margin-top: 8px; }
+.ck-thumbs { display: flex; gap: 8px; overflow: auto; }
+.ck-thumbs img { width: 72px; height: 72px; object-fit: cover; border-radius: 10px; background: var(--gray-bg); }
+.ck-swipe { display: grid; grid-template-columns: auto 1fr auto; gap: 8px; align-items: center; margin-top: 10px; }
+.ck-shot { position: relative; padding: 0; border: 0; background: transparent; }
+.ck-shot img { width: 100%; max-height: 220px; object-fit: contain; border-radius: 12px; background: var(--gray-bg); }
+.ck-shot .pill { position: absolute; left: 8px; bottom: 8px; }
+.ck-zoom { position: fixed; inset: 0; z-index: 90; background: rgba(8, 10, 20, .88); border: 0; display: flex; align-items: center; justify-content: center; padding: 16px; }
+.ck-zoom img { max-width: 100%; max-height: 100%; object-fit: contain; }
+.ck-board { margin-top: 12px; }
+.ck-sum { margin: 6px 0 10px; font-weight: 700; }
+.ck-filters { display: flex; gap: 8px; overflow: auto; margin-bottom: 10px; }
+.ck-filters button { min-height: 44px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--line2); background: var(--card); color: var(--text); font-weight: 700; }
+.ck-filters button.on { background: var(--brand); color: #fff; border-color: var(--brand); }
+.ck-card { border-top: 1px solid var(--line); padding: 8px 0; }
+.ck-card-h { display: block; width: 100%; text-align: left; background: transparent; border: 0; color: var(--text); padding: 4px 0; }
+.ck-card-h small, .ck-table small { display: block; color: var(--muted); font-weight: 600; }
+.ck-chips { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px; }
+.ck-chips i { font-style: normal; font-size: 12px; font-weight: 800; border-radius: 999px; padding: 2px 8px; }
+.ck-chips .o { background: var(--green-bg); color: var(--green-tx); }
+.ck-chips .t { background: var(--orange-bg); color: var(--orange-tx); }
+.ck-chips .x { background: var(--red-bg); color: var(--red-tx); }
+.ck-chips .n { background: var(--gray-bg); color: var(--muted); }
+.ck-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.ck-cell { min-height: 52px; text-align: left; border-radius: 12px; border: 1px solid var(--line); background: var(--card); color: var(--text); padding: 6px 8px; font-weight: 800; }
+.ck-cell small { display: block; font-weight: 600; font-size: 12px; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ck-cell.O { background: var(--green-bg); color: var(--green-tx); }
+.ck-cell.T { background: var(--orange-bg); color: var(--orange-tx); }
+.ck-cell.X { background: var(--red-bg); color: var(--red-tx); }
+.ck-table { display: none; }
+.ck-skip { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; font-size: 14px; }
+@media (prefers-color-scheme: dark) {
+  .ck-filters button.on { color: #0f1220; }
+}
+@media (min-width: 900px) {
+  .ck-cards { display: none; }
+  .ck-table { display: block; overflow: auto; }
+  .ck-table table { width: 100%; border-collapse: collapse; }
+  .ck-table th, .ck-table td { text-align: left; padding: 8px 6px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  .ck-grid { grid-template-columns: 1fr 1fr 1fr; }
+}

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { GUIDE_SOURCE, INSPECTION_GUIDE, guideGroupsFor, guideNote, type GuideGroup, type GuideItem } from "@/data/inspectionGuide";
+import { GUIDE_SOURCE, INSPECTION_GUIDE, guideGroupsFor, guideNote, guidePhotoSrc, type GuideGroup, type GuideItem } from "@/data/inspectionGuide";
 
 function ItemBody({ item }: { item: GuideItem }) {
   const marks = [
@@ -26,7 +26,7 @@ function ItemBody({ item }: { item: GuideItem }) {
         <div className="gphotos">
           {item.photos.map((photo) => (
             <figure key={photo.src}>
-              <img src={photo.src} alt={photo.caption || "점검 예시"} />
+              <img src={guidePhotoSrc(photo.src)} alt={photo.caption || "점검 예시"} />
               {photo.caption ? <figcaption>{photo.caption}</figcaption> : null}
             </figure>
           ))}

@@ -16,6 +16,7 @@ import {
   EVIDENCE_FOLDER_NAME,
   PHOTO_FOLDER_NAME,
   REPORT_FOLDER_NAME,
+  type Checklist,
   type Connection,
   type Fault,
   type LegalItem,
@@ -67,6 +68,22 @@ export function driveIdFromUrl(url: string) {
 
 export function copyProgressText(done: number, total: number) {
   return `사진 복사 중 ${done}/${total}`;
+}
+
+export function applyCopiedChecklists(rows: Checklist[], map: CopyMap): Checklist[] {
+  return rows.map((row) => ({
+    ...row,
+    answers: row.answers.map((answer) => ({
+      ...answer,
+      photos: answer.photos.map((photo) => {
+        const copied = [photo.id, photo.url, driveIdFromUrl(photo.url)]
+          .map((key) => (key ? map.copied[key] : undefined))
+          .find((item) => item);
+        if (!copied) return photo;
+        return { id: copied.id, url: copied.url };
+      }),
+    })),
+  }));
 }
 
 export function applyCopiedFiles(records: Fault[], legal: LegalItem[], map: CopyMap, folderByItem: Map<string, string>) {
@@ -270,6 +287,29 @@ export function writeHandoverResume(storage: ResumeStorage, resume: HandoverResu
   }
 }
 
+function checklistJobs(rows: Checklist[], skipIds: Set<string>): Job[] {
+  const jobs: Job[] = [];
+  rows.forEach((row) => {
+    row.answers.forEach((answer) => {
+      answer.photos.forEach((photo, index) => {
+        if (!photo.id && !photo.url) return;
+        if (!photo.id && !driveIdFromUrl(photo.url)) return;
+        if (photo.id && skipIds.has(photo.id)) return;
+        const sourceId = photo.id || driveIdFromUrl(photo.url);
+        const key = sourceId || photo.url;
+        jobs.push({
+          key,
+          sourceId,
+          url: photo.url,
+          name: `${answer.itemId || "항목"}-${index + 1}.jpg`,
+          dest: "photos",
+        });
+      });
+    });
+  });
+  return jobs;
+}
+
 function photoJobs(records: Fault[], skipIds: Set<string>): Job[] {
   const jobs: Job[] = [];
   records.forEach((record) => {
@@ -424,7 +464,12 @@ export async function copySchoolFiles(
   const photoFolderId = dest.photoFolderId || (await ensureFolder(api, dest.rootFolderId, PHOTO_FOLDER_NAME));
   const folders = await folderJobs(api, map.sourceRootId, source.snapshot.legal);
   const linkedEvidence = map.sourceRootId ? { jobs: [], failures: [] } : await jobsFromEvidenceLinks(api, source.snapshot.legal, dest.rootFolderId);
-  const jobs = dedupe([...photoJobs(source.snapshot.records, destIds), ...folders.jobs, ...linkedEvidence.jobs]);
+  const jobs = dedupe([
+    ...photoJobs(source.snapshot.records, destIds),
+    ...checklistJobs(source.snapshot.checklists || [], destIds),
+    ...folders.jobs,
+    ...linkedEvidence.jobs,
+  ]);
   const earlyFailures = [...folders.failures, ...linkedEvidence.failures];
   const total = jobs.length + earlyFailures.length;
   let seen = 0;
@@ -496,6 +541,7 @@ export async function copySchoolFiles(
   const copiedKeys = new Set(Object.keys(map.copied));
   const linked = jobs.filter((job) => !copiedKeys.has(job.key)).length + earlyFailures.length;
   const applied = applyCopiedFiles(source.snapshot.records, source.snapshot.legal, map, folderByItem);
+  const checklists = applyCopiedChecklists(source.snapshot.checklists || [], map);
   const evidenceCopied = new Set(
     jobs.filter((job) => job.dest === "evidence" && job.evidenceItem && copiedKeys.has(job.key)).map((job) => job.evidenceItem),
   );
@@ -503,6 +549,7 @@ export async function copySchoolFiles(
   return {
     records: applied.records,
     legal: applied.legal,
+    checklists,
     photosCopied: jobs.filter((job) => copiedKeys.has(job.key)).length,
     photosLinked: linked,
     failed: [...failed.values()],

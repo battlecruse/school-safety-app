@@ -1,4 +1,5 @@
 import { isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
+import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
@@ -33,6 +34,7 @@ import {
   SHEET_MENU,
   SHEET_MONTH,
   SHEET_PEOPLE,
+  SHEET_CHECKS,
   SHEET_RECORDS,
   SHEET_SETTINGS,
   defaultSettings,
@@ -70,8 +72,9 @@ const LOC_HEADERS = [
   "비고",
   "등록일",
   "안내분야",
+  "제외항목",
 ];
-const LOC_COL = "R";
+const LOC_COL = "S";
 const MENU_HEADERS = ["분야", "번호", "항목", "사용"];
 const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시"];
 const RECORD_HEADERS = [
@@ -99,8 +102,11 @@ const RECORD_HEADERS = [
   "조치방법",
   "시험",
   "조치수정내용",
+  "안내항목",
 ];
-const RECORD_COL = "X";
+const RECORD_COL = "Y";
+const CHECK_HEADERS = ["기록ID", "장소ID", "년월", "담당자", "결과", "조치수정내용", "제출시각", "상태"];
+const CHECK_COL = "H";
 const LEGAL_HEADERS = ["항목", "주기(개월)", "최근실시일", "다음예정일", "담당자", "담당자이메일", "증빙링크", "비고"];
 const MONTH_HEADERS = ["월", "위치ID", "위치", "담당자", "담당자이메일", "결과", "점검자", "점검일시", "불량건수"];
 
@@ -226,6 +232,7 @@ function locRow(loc: Location): string[] {
     loc.note,
     loc.created || "",
     isPlaceGuideId(loc.guideArea) ? loc.guideArea : "",
+    loc.skipItems || "",
   ];
 }
 
@@ -251,6 +258,7 @@ function parseLocations(rows: string[][]): Location[] {
       note: cell(row, 15),
       created: /^\d{4}-\d{2}-\d{2}/.test(cell(row, 16)) ? cell(row, 16).slice(0, 10) : "",
       guideArea: isPlaceGuideId(cell(row, 17)) ? cell(row, 17) : "",
+      skipItems: cell(row, 18),
     }))
     .filter((loc) => loc.place || loc.building);
 }
@@ -322,6 +330,7 @@ function recordRow(record: Fault): string[] {
     record.method,
     record.test ? "Y" : "",
     record.fixNote || "",
+    record.guideItemId || "",
   ];
 }
 
@@ -358,6 +367,7 @@ function parseRecords(rows: string[][]): Fault[] {
       method: cell(row, 21),
       test: isYes(cell(row, 22)),
       fixNote: cell(row, 23).slice(0, 300),
+      guideItemId: cell(row, 24),
     }));
 }
 
@@ -383,10 +393,10 @@ function parseLegal(rows: string[][]): LegalItem[] {
 export async function loadSchool(api: Api, spreadsheetId: string): Promise<SchoolSnapshot> {
   const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [
     rangeFor(SHEET_SETTINGS, "A:C"),
-    rangeFor(SHEET_LOCATIONS, "A:Q"),
+    rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
     rangeFor(SHEET_MENU, "A:D"),
     rangeFor(SHEET_PEOPLE, "A:G"),
-    rangeFor(SHEET_RECORDS, "A:W"),
+    rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
     rangeFor(SHEET_LEGAL, "A:H"),
   ]);
   const ranges = got.valueRanges ?? [];
@@ -397,7 +407,51 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
     people: parsePeople(ranges[3]?.values ?? []),
     records: parseRecords(ranges[4]?.values ?? []),
     legal: parseLegal(ranges[5]?.values ?? []),
+    checklists: await loadChecklists(api, spreadsheetId),
   };
+}
+
+export async function loadChecklists(api: Api, spreadsheetId: string): Promise<Checklist[]> {
+  try {
+    const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [rangeFor(SHEET_CHECKS, `A:${CHECK_COL}`)]);
+    return parseChecklists(got.valueRanges?.[0]?.values ?? []);
+  } catch {
+    return [];
+  }
+}
+
+function checkRow(row: Checklist): string[] {
+  return [row.id, row.locId, row.ym, row.checker, answersJson(row.answers), row.fixNote || "", row.submittedAt || "", row.status === "제출" ? "제출" : "임시"];
+}
+
+function parseChecklists(rows: string[][]): Checklist[] {
+  return rows
+    .filter((row) => cell(row, 0) && cell(row, 0) !== "기록ID")
+    .map((row) => ({
+      id: cell(row, 0),
+      locId: cell(row, 1),
+      ym: cell(row, 2),
+      checker: cell(row, 3),
+      answers: parseAnswers(row[4] || ""),
+      fixNote: cell(row, 5).slice(0, 300),
+      submittedAt: cell(row, 6),
+      status: cell(row, 7) === "제출" ? "제출" : "임시",
+    }));
+}
+
+async function ensureChecklistSheet(api: Api, spreadsheetId: string) {
+  const meta = await sheetsGet(f(api), api.token, spreadsheetId);
+  const existing = (meta.sheets ?? []).find((sheet) => sheet.properties?.title === SHEET_CHECKS);
+  if (existing) return;
+  await sheetsBatchUpdate(f(api), api.token, spreadsheetId, [
+    { addSheet: { properties: { title: SHEET_CHECKS, gridProperties: { frozenRowCount: 1 } } } },
+  ]);
+  await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_CHECKS, `A1:${CHECK_COL}1`), [CHECK_HEADERS]);
+}
+
+export async function saveChecklists(api: Api, spreadsheetId: string, rows: Checklist[]) {
+  await ensureChecklistSheet(api, spreadsheetId);
+  await putChangedRows(api, spreadsheetId, SHEET_CHECKS, CHECK_COL, CHECK_HEADERS, rows.map(checkRow), (row) => row[0] || "");
 }
 
 export async function canAccess(api: Api, fileId: string) {
@@ -657,6 +711,7 @@ export async function createSchoolBundle(
       { addSheet: { properties: { title: SHEET_RECORDS } } },
       { addSheet: { properties: { title: SHEET_MONTH } } },
       { addSheet: { properties: { title: SHEET_LEGAL } } },
+      { addSheet: { properties: { title: SHEET_CHECKS } } },
     ]);
     const settings = defaultSettings({
       schoolName: input.schoolName.trim(),
@@ -688,6 +743,7 @@ export async function createSchoolBundle(
       { range: rangeFor(SHEET_RECORDS, `A1:${RECORD_COL}1`), values: [RECORD_HEADERS] },
       { range: rangeFor(SHEET_MONTH, "A1:I1"), values: [MONTH_HEADERS] },
       { range: rangeFor(SHEET_LEGAL, `A1:H${legal.length + 1}`), values: [LEGAL_HEADERS, ...legal.map(legalRow)] },
+      { range: rangeFor(SHEET_CHECKS, `A1:${CHECK_COL}1`), values: [CHECK_HEADERS] },
     ];
     await sheetsValuesBatchUpdate(fetchImpl, api.token, sheet.id, batches);
     return { spreadsheetId: sheet.id, rootFolderId: root.id, photoFolderId: photos.id };
@@ -878,6 +934,7 @@ export async function copySchool(
   );
   await saveRecords(api, connection.spreadsheetId, migrated.records);
   await saveLegal(api, connection.spreadsheetId, migrated.legal);
+  await saveChecklists(api, connection.spreadsheetId, migrated.checklists);
   const settings: Settings = {
     ...old.settings,
     adminEmail: admin.email.toLowerCase(),
@@ -906,6 +963,7 @@ export async function recopySchoolFiles(api: Api, connection: Connection, option
   );
   await saveRecords(api, connection.spreadsheetId, migrated.records);
   await saveLegal(api, connection.spreadsheetId, migrated.legal);
+  await saveChecklists(api, connection.spreadsheetId, migrated.checklists);
   return {
     connection,
     records: migrated.records.length,
@@ -943,5 +1001,6 @@ export function blankLocation(partial: Partial<Location> & { place: string }): L
     note: partial.note || "",
     created: partial.created || seoulDay(),
     guideArea: isPlaceGuideId(partial.guideArea || "") ? partial.guideArea || "" : suggestGuideArea(partial.place),
+    skipItems: partial.skipItems || "",
   };
 }

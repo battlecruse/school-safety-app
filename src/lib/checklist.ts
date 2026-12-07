@@ -1,0 +1,202 @@
+import { guideGroupsFor, guideItemById, type GuideItem } from "@/data/inspectionGuide";
+import { clipFixNote, type CheckAnswer, type CheckMark, type Checklist, type CheckPhoto, type Fault, type Location } from "./types";
+
+export type { CheckAnswer, CheckMark, Checklist, CheckPhoto };
+
+const MARKS = new Set(["O", "T", "X"]);
+
+export function skipIds(value: string | undefined) {
+  return new Set((value || "").split(",").map((item) => item.trim()).filter(Boolean));
+}
+
+export function applicableItems(area: string, skip: string | undefined): GuideItem[] {
+  const skipped = skipIds(skip);
+  return guideGroupsFor(area).flatMap((group) => group.items.filter((item) => !skipped.has(item.id)));
+}
+
+export function answerOf(answers: CheckAnswer[], itemId: string) {
+  return answers.find((row) => row.itemId === itemId);
+}
+
+export function progressOf(items: GuideItem[], answers: CheckAnswer[]) {
+  const done = items.filter((item) => MARKS.has(answerOf(answers, item.id)?.mark || "")).length;
+  return { done, total: items.length };
+}
+
+export function parseAnswers(raw: string): CheckAnswer[] {
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed.flatMap((row) => {
+      if (!row || typeof row !== "object") return [];
+      const item = row as { itemId?: unknown; mark?: unknown; memo?: unknown; photos?: unknown };
+      const itemId = typeof item.itemId === "string" ? item.itemId.trim() : "";
+      if (!itemId) return [];
+      const mark = item.mark === "O" || item.mark === "T" || item.mark === "X" ? item.mark : "";
+      const photos = Array.isArray(item.photos)
+        ? item.photos.flatMap((photo) => {
+            if (!photo || typeof photo !== "object") return [];
+            const file = photo as { id?: unknown; url?: unknown };
+            const id = typeof file.id === "string" ? file.id : "";
+            const url = typeof file.url === "string" ? file.url : "";
+            if (!id && !url) return [];
+            return [{ id, url }];
+          })
+        : [];
+      return [{ itemId, mark, memo: typeof item.memo === "string" ? item.memo.slice(0, 80) : "", photos }];
+    });
+  } catch {
+    return [];
+  }
+}
+
+export function answersJson(answers: CheckAnswer[]) {
+  return JSON.stringify(
+    answers.map((row) => ({
+      itemId: row.itemId,
+      mark: row.mark,
+      memo: row.memo.slice(0, 80),
+      photos: row.photos.filter((photo) => photo.id || photo.url).map((photo) => ({ id: photo.id, url: photo.url })),
+    })),
+  );
+}
+
+/** 빈 칸으로 같은 달 기록을 덮지 않으려면 fill, 선생님이 직접 고치면 replace. */
+export function spreadFixNote(records: Fault[], locId: string, ym: string, note: string, mode: "fill" | "replace") {
+  const next = clipFixNote(note);
+  if (mode === "fill" && !next) return records;
+  return records.map((row) => {
+    if (!locId || row.locId !== locId || row.test || row.at.slice(0, 7) !== ym || row.fixNote === next) return row;
+    return { ...row, fixNote: next };
+  });
+}
+
+export function planChecklistFaults(input: {
+  existing: Fault[];
+  loc: Location;
+  locationText: string;
+  ym: string;
+  checker: string;
+  fixNote: string;
+  answers: CheckAnswer[];
+  now: string;
+  test: boolean;
+}) {
+  const note = clipFixNote(input.fixNote);
+  const create: Omit<Fault, "id">[] = [];
+  const updates: { id: string; status: "양호" }[] = [];
+  const monthRows = input.existing.filter((row) => row.locId === input.loc.id && !row.test && row.at.slice(0, 7) === input.ym);
+  for (const answer of input.answers) {
+    const linked = monthRows.filter((row) => row.guideItemId === answer.itemId);
+    if (answer.mark === "X") {
+      const open = linked.some((row) => row.status === "접수" || row.status === "수리중");
+      if (open) continue;
+      const guide = guideItemById(answer.itemId);
+      const photo = answer.photos[0];
+      create.push({
+        at: input.now,
+        checker: input.checker,
+        locType: input.loc.type,
+        location: input.locationText,
+        field: input.loc.guideArea || "점검",
+        item: (guide?.title || answer.itemId).slice(0, 80),
+        etc: "",
+        memo: answer.memo,
+        status: "접수",
+        due: "",
+        owner: input.loc.owner,
+        ownerEmail: input.loc.ownerEmail,
+        beforeId: photo?.id || "",
+        beforeUrl: photo?.url || "",
+        afterId: "",
+        afterUrl: "",
+        doneAt: "",
+        doneNote: "",
+        locId: input.loc.id,
+        urgent: false,
+        method: "",
+        test: input.test,
+        fixNote: note,
+        guideItemId: answer.itemId,
+      });
+      continue;
+    }
+    for (const row of linked) {
+      if (row.status === "접수") updates.push({ id: row.id, status: "양호" });
+    }
+  }
+  return { create, updates };
+}
+
+export type BoardPlace = {
+  locId: string;
+  name: string;
+  owner: string;
+  area: string;
+  submitted: boolean;
+  counts: { O: number; T: number; X: number; blank: number };
+  openX: number;
+  items: { item: GuideItem; answer?: CheckAnswer }[];
+};
+
+export function checklistBoard(locations: Location[], checklists: Checklist[], records: Fault[], ym: string) {
+  const places: BoardPlace[] = [];
+  for (const loc of locations) {
+    if (!loc.guideArea) continue;
+    if (!loc.active && !checklists.some((row) => row.locId === loc.id && row.ym === ym)) continue;
+    const items = applicableItems(loc.guideArea, loc.skipItems);
+    if (!items.length && !checklists.some((row) => row.locId === loc.id && row.ym === ym)) continue;
+    const sheet = checklists.find((row) => row.locId === loc.id && row.ym === ym && row.status === "제출");
+    const counts = { O: 0, T: 0, X: 0, blank: 0 };
+    let openX = 0;
+    const rows = items.map((item) => {
+      const answer = sheet ? answerOf(sheet.answers, item.id) : undefined;
+      const mark = answer?.mark || "";
+      if (mark === "O" || mark === "T" || mark === "X") counts[mark] += 1;
+      else counts.blank += 1;
+      if (mark === "X") {
+        const closed = records.some((row) => row.locId === loc.id && row.guideItemId === item.id && !row.test && row.at.slice(0, 7) === ym && row.status === "완료");
+        if (!closed) openX += 1;
+      }
+      return { item, answer };
+    });
+    places.push({
+      locId: loc.id,
+      name: [loc.building, loc.floor, loc.place].filter(Boolean).join(" "),
+      owner: loc.owner || "미지정",
+      area: loc.guideArea,
+      submitted: Boolean(sheet),
+      counts,
+      openX,
+      items: rows,
+    });
+  }
+  places.sort((a, b) => rank(a) - rank(b) || a.area.localeCompare(b.area, "ko") || a.name.localeCompare(b.name, "ko"));
+  const submitted = places.filter((row) => row.submitted);
+  const marks = submitted.reduce(
+    (sum, row) => ({ O: sum.O + row.counts.O, T: sum.T + row.counts.T, X: sum.X + row.counts.X }),
+    { O: 0, T: 0, X: 0 },
+  );
+  return {
+    places,
+    submitted: submitted.length,
+    total: places.length,
+    marks,
+    openX: places.reduce((sum, row) => sum + row.openX, 0),
+  };
+}
+
+function rank(place: BoardPlace) {
+  if (place.counts.X > 0) return 0;
+  if (place.counts.T > 0) return 1;
+  if (!place.submitted) return 2;
+  return 3;
+}
+
+export function checklistReminder(school: string, label: string, places: BoardPlace[]) {
+  const missed = places.filter((row) => !row.submitted);
+  if (!missed.length) return "";
+  const lines = [`${school} 안전점검`, `${label} 체크리스트를 아직 내지 않은 장소예요.`];
+  for (const row of missed) lines.push(`• ${row.name} (${row.owner})`);
+  return lines.join("\n");
+}

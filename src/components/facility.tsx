@@ -13,7 +13,9 @@ import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/t
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
-import { PLACE_GUIDE_OPTIONS, isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
+import { guideGroupsFor, PLACE_GUIDE_OPTIONS, isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
+import { skipIds } from "@/lib/checklist";
+import { ChecklistBoard } from "./checklist-board";
 import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
@@ -97,7 +99,7 @@ export function Facility() {
               </div>
               {app.tab === "report" && !wizard.done ? (
                 <div className="steps">
-                  {["장소", "문제", "사진·제출"].map((label, index) => (
+                  {["장소", "항목"].map((label, index) => (
                     <div key={label} className={wizard.step === index + 1 ? "on" : wizard.step > index + 1 ? "done" : ""}><i /><span>{index + 1}. {label}</span></div>
                   ))}
                 </div>
@@ -289,7 +291,7 @@ export function Facility() {
 
 function headerCopy(tab: Tab, school: string, year: string, wizard: Wizard, openCount: number, mineOpen: number, statMonth: string) {
   const [statYear, statMon] = statMonth.split("-");
-  if (tab === "report") return { small: `고장 신고 · ${wizard.done ? "완료" : `${wizard.step}/3단계`}`, title: wizard.done ? "신고 완료" : wizard.step === 1 ? "어디인가요?" : wizard.step === 2 ? "무엇이 문제인가요?" : "사진·긴급 여부" };
+  if (tab === "report") return { small: wizard.done ? "점검 완료" : "이번 달 점검", title: wizard.done ? "제출했어요" : wizard.step === 1 ? "어디를 점검하나요?" : "항목을 점검해 주세요" };
   if (tab === "check") return { small: `${school} · ${year}`, title: "내 점검 목록" };
   if (tab === "open") return { small: `미처리 ${openCount}건 · 내 담당 ${mineOpen}건`, title: "처리 현황" };
   if (tab === "dash") return { small: `${school} 안전점검`, title: `${statYear}년 ${Number(statMon)}월 통계` };
@@ -852,7 +854,9 @@ function MonthReportEntry({ label, onClose }: { label: string; onClose: () => vo
   );
 }
 
-function placeFixNote(records: { locId: string; test: boolean; at: string; fixNote: string }[], locId: string, ym: string) {
+function placeFixNote(records: { locId: string; test: boolean; at: string; fixNote: string }[], checklists: { locId: string; ym: string; status: string; fixNote: string }[], locId: string, ym: string) {
+  const sheet = checklists.find((row) => row.locId === locId && row.ym === ym && row.status === "제출" && row.fixNote.trim());
+  if (sheet) return sheet.fixNote.trim();
   const notes = records.filter((row) => row.locId === locId && !row.test && row.at.slice(0, 7) === ym && row.fixNote.trim());
   notes.sort((a, b) => a.at.localeCompare(b.at));
   return notes.at(-1)?.fixNote.trim() || "";
@@ -927,7 +931,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
           const banned = loc ? isBanned(app.records, loc) : false;
           const fault = snap.faults.find((item) => item.locId === row.locId);
           const status = fault ? (fault.status === "수리중" ? "조치중" : fault.status) : "";
-          const note = placeFixNote(app.records, row.locId, ym);
+          const note = placeFixNote(app.records, app.checklists, row.locId, ym);
           return (
           <div key={row.locId} className="row">
             <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small>{note ? <PlaceNote text={note} /> : null}</div>
@@ -951,6 +955,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
           <div key={row.field} className="hb"><span>{FIELD_ICON[row.field] || ""} {row.field}</span><div className="b"><i style={{ width: `${(row.n / maxField) * 100}%` }} /></div><span className="v">{row.n}건</span></div>
         )) : <div className="empty" style={{ padding: 12 }}>이 달 고장 기록이 없어요.</div>}
       </div>
+      <ChecklistBoard ym={ym} label={snap.label} />
       <button className="btn" type="button" onClick={() => setFlow(true)}>📋 이 달 결과 보고 만들기</button>
       <div className="card" style={{ marginTop: 12 }}><h4>🔁 반복 발생 <small>최근 6개월 · 2회 이상</small></h4>
         {repeatRows.length ? repeatRows.map(([name, count]) => (
@@ -1382,13 +1387,38 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
       <Field label="점검 분야">
         <select className="h-11 w-full rounded-xl border border-border bg-card px-3" aria-label="점검 분야" value={isPlaceGuideId(loc.guideArea) ? loc.guideArea : ""} onChange={(event) => {
           setAreaTouched(true);
-          setLoc({ ...loc, guideArea: event.target.value });
+          setLoc({ ...loc, guideArea: event.target.value, skipItems: "" });
         }}>
           <option value="">선택 안 함</option>
           {PLACE_GUIDE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
         </select>
       </Field>
-      {suggested && suggested !== loc.guideArea ? <p className="note">이름 기준으로는 {suggested}입니다. <button className="linkb" type="button" onClick={() => { setAreaTouched(true); setLoc({ ...loc, guideArea: suggested }); }}>제안 적용</button></p> : null}
+      {suggested && suggested !== loc.guideArea ? <p className="note">이름 기준으로는 {suggested}입니다. <button className="linkb" type="button" onClick={() => { setAreaTouched(true); setLoc({ ...loc, guideArea: suggested, skipItems: "" }); }}>제안 적용</button></p> : null}
+      {isPlaceGuideId(loc.guideArea) ? (
+        <details className="card">
+          <summary>이 장소에서 점검할 항목</summary>
+          <p className="note">기본은 이 분야 항목 전부입니다. 해당 없는 것만 끄세요.</p>
+          {guideGroupsFor(loc.guideArea).map((group) => (
+            <div key={group.id}>
+              <b>{group.title}</b>
+              {group.items.map((item) => {
+                const off = skipIds(loc.skipItems).has(item.id);
+                return (
+                  <label key={item.id} className="ck-skip">
+                    <input type="checkbox" checked={!off} onChange={() => {
+                      const next = new Set(skipIds(loc.skipItems));
+                      if (off) next.delete(item.id);
+                      else next.add(item.id);
+                      setLoc({ ...loc, skipItems: [...next].join(",") });
+                    }} />
+                    {item.title}
+                  </label>
+                );
+              })}
+            </div>
+          ))}
+        </details>
+      ) : null}
       <Field label="담당자"><Input value={loc.owner} onChange={(e) => setLoc({ ...loc, owner: e.target.value })} /></Field>
       <Field label="연락처/메일"><Input value={loc.ownerEmail} onChange={(e) => setLoc({ ...loc, ownerEmail: e.target.value })} /></Field>
       <Field label="점검분야 (여러 개는 · 로)">
