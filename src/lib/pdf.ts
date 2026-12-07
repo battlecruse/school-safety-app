@@ -25,17 +25,21 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
-async function paintPdf(doc: Document) {
-  await doc.fonts.load('400 16px "Noto Sans KR"');
-  await doc.fonts.load('700 18px "Noto Sans KR"');
-  await doc.fonts.ready;
+async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
+  const fonts = doc.fonts || document.fonts;
+  await fonts.load('400 16px "Noto Sans KR"');
+  await fonts.load('700 18px "Noto Sans KR"');
+  await fonts.ready;
   const { default: html2canvas } = await import("html2canvas");
   const { jsPDF } = await import("jspdf");
-  const canvas = await html2canvas(doc.body, {
+  const height = Math.max(node.scrollHeight, node.offsetHeight);
+  const canvas = await html2canvas(node, {
     scale: 2,
     backgroundColor: "#ffffff",
     windowWidth: 794,
+    windowHeight: height,
     width: 794,
+    height,
     useCORS: true,
   });
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
@@ -47,13 +51,19 @@ async function paintPdf(doc: Document) {
   if (!context) throw new Error("보고서를 그리지 못했습니다.");
   let offset = 0;
   let page = 0;
-  while (offset < canvas.height && page < 24) {
+  while (offset < canvas.height && page < 40) {
     const slice = Math.min(pageHeightPx, canvas.height - offset);
     pageCanvas.width = canvas.width;
     pageCanvas.height = slice;
     context.fillStyle = "#ffffff";
     context.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
     context.drawImage(canvas, 0, offset, canvas.width, slice, 0, 0, canvas.width, slice);
+    const full = context.getImageData(0, 0, pageCanvas.width, pageCanvas.height).data;
+    let ink = 0;
+    for (let index = 0; index < full.length; index += 64) {
+      if (full[index] < 248 || full[index + 1] < 248 || full[index + 2] < 248) ink += 1;
+    }
+    if (page > 0 && ink < 12) break;
     if (page > 0) pdf.addPage();
     pdf.addImage(pageCanvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, pageWidth, (slice * pageWidth) / canvas.width);
     offset += slice;
@@ -65,19 +75,20 @@ async function paintPdf(doc: Document) {
 export async function htmlToPdf(html: string, frame?: HTMLIFrameElement | null) {
   const ready = frame?.contentDocument?.body?.childElementCount ? frame.contentDocument : null;
   if (ready) return paintPdf(ready);
-  const iframe = document.createElement("iframe");
-  iframe.setAttribute("aria-hidden", "true");
-  iframe.style.cssText = "position:fixed;left:-12000px;top:0;width:794px;height:1400px;border:0;background:#fff";
-  document.body.appendChild(iframe);
+  const parsed = new DOMParser().parseFromString(html, "text/html");
+  const style = document.createElement("style");
+  style.textContent = `${[...parsed.querySelectorAll("style")].map((node) => node.textContent || "").join("\n")}.sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;color:#1f2937;width:794px;box-sizing:border-box;padding:36px;background:#fff}`;
+  const host = document.createElement("div");
+  host.className = "sheet";
+  host.style.cssText = "position:absolute;left:0;top:0;z-index:60;pointer-events:none";
+  host.innerHTML = parsed.body?.innerHTML || "";
+  document.head.appendChild(style);
+  document.body.appendChild(host);
   try {
-    const loaded = new Promise<void>((resolve) => iframe.addEventListener("load", () => resolve(), { once: true }));
-    iframe.srcdoc = html;
-    await loaded;
-    const doc = iframe.contentDocument;
-    if (!doc?.body) throw new Error("보고서를 그리지 못했습니다.");
-    return paintPdf(doc);
+    return await paintPdf(document, host);
   } finally {
-    iframe.remove();
+    style.remove();
+    host.remove();
   }
 }
 

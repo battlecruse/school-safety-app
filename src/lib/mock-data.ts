@@ -294,6 +294,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       adminEmail: user.email,
       pinHash,
       photoFolderId: DEMO_CONNECTION.photoFolderId,
+      office: "경기도평택교육지원청",
     }),
     locations,
     menu: menuRows(),

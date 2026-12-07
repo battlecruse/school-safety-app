@@ -5,6 +5,8 @@ import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
+import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, summaryHtml } from "@/lib/result-report";
+import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
@@ -814,25 +816,70 @@ function FaultDetail({
   );
 }
 
-function MonthReportEntry({ label, onClose }: { label: string; onClose: () => void }) {
+function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; onClose: () => void }) {
+  const app = useApp();
+  const settings = app.settings!;
+  const [photos, setPhotos] = useState(true);
+  const [busy, setBusy] = useState("");
+  const [note, setNote] = useState("");
+  const result = buildMonthResult({
+    school: settings.schoolName,
+    ym,
+    locations: app.locations,
+    records: app.records,
+    checklists: app.checklists,
+  });
+  const body = buildGian(result, settings.office || "");
+  async function pdfOf(kind: "summary" | "gian") {
+    const embedded = new Map<string, string>();
+    if (kind === "summary" && photos && !app.demo) {
+      for (const row of result.findings) {
+        const id = findingPhotoId(row);
+        if (!id || !/^https?:\/\//.test(row.photo)) continue;
+        const blob = await app.readPhoto(id);
+        if (!blob) continue;
+        embedded.set(row.key, await blobToDataUrl(blob));
+      }
+    }
+    const html = kind === "summary"
+      ? summaryHtml(result, { origin: window.location.origin, photos, embedded })
+      : gianHtml(result.title, body);
+    const painted = await htmlToPdf(await embedReportFonts(html));
+    downloadBlob(painted, kind === "summary" ? result.summaryFile : result.gianFile);
+  }
+  async function save(kind: "summary" | "gian" | "both") {
+    setBusy("PDF 만드는 중…");
+    setNote("");
+    try {
+      if (kind !== "gian") await pdfOf("summary");
+      if (kind !== "summary") await pdfOf("gian");
+      setNote(kind === "gian" ? "기안문 PDF를 받았어요." : "파일을 받았어요. 붙임 1은 총괄표 PDF예요.");
+    } catch (error) {
+      setNote(error instanceof Error ? error.message : "PDF를 만들지 못했습니다.");
+    } finally {
+      setBusy("");
+    }
+  }
   return (
     <div role="dialog" aria-labelledby="month-report-title" style={{ position: "fixed", inset: 0, zIndex: 70, background: "var(--bg)", overflow: "auto" }}>
       <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12, padding: "14px 16px" }}>
         <b id="month-report-title">{label} 결과 보고</b>
         <button type="button" className="mini" onClick={onClose}>닫기</button>
       </div>
-      <div style={{ padding: "0 16px 32px" }}>
-        <p className="note" style={{ marginTop: 0 }}>고른 달의 결과를 문서로 만드는 자리입니다. 아직 준비 중입니다.</p>
-        <div className="card">
-          <div className="row">
-            <div className="nm">결과 보고서 PDF</div>
-            <button type="button" className="mini" disabled>준비 중</button>
-          </div>
-          <div className="row">
-            <div className="nm">기안문 초안</div>
-            <button type="button" className="mini" disabled>준비 중</button>
-          </div>
-        </div>
+      <div style={{ padding: "0 16px 32px", maxWidth: 720 }}>
+        <p className="note" style={{ marginTop: 0 }}>제출 {result.submitted}/{result.total}곳 · ◯ {result.marks.O} · △ {result.marks.T} · ✕ {result.marks.X}. 기안문 본문을 복사하고, 붙임 1은 총괄표 PDF로 받아요.</p>
+        {settings.office ? <p className="note">수신·근거: {settings.office}</p> : <p className="note">설정에 관할 교육지원청을 적으면 근거와 수신에 들어가요.</p>}
+        <label className="note" style={{ display: "flex", alignItems: "center", gap: 8, minHeight: 44 }}>
+          <input type="checkbox" checked={photos} onChange={(event) => setPhotos(event.target.checked)} />
+          총괄표에 사진 축소본 넣기
+        </label>
+        <textarea aria-label="기안문 초안" readOnly value={body} style={{ display: "block", width: "100%", minHeight: 280, boxSizing: "border-box", marginTop: 8, padding: 12, borderRadius: 12, border: "1px solid var(--line2)", background: "var(--card)", color: "var(--text)", whiteSpace: "pre-wrap" }} />
+        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} onClick={() => void navigator.clipboard.writeText(body).then(() => setNote("기안문 본문을 복사했어요."))}>본문 복사</button>
+        <button className="btn" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("both")}>총괄표·기안문 PDF 받기</button>
+        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("summary")}>총괄표만</button>
+        <button className="btn ghost" type="button" style={{ width: "100%", marginTop: 8 }} disabled={Boolean(busy)} onClick={() => void save("gian")}>기안문만</button>
+        {busy ? <p className="note">{busy}</p> : null}
+        {note ? <p className="note">{note}</p> : null}
       </div>
     </div>
   );
@@ -957,7 +1004,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         <button className="btn ghost" type="button" onClick={() => document.getElementById("pdf-report")?.scrollIntoView({ behavior: "smooth", block: "start" })}>📄 PDF 보고서</button>
       </div>
       <AdminReports ym={ym} onYm={onYm} />
-      {flow ? <MonthReportEntry label={snap.label} onClose={() => setFlow(false)} /> : null}
+      {flow ? <MonthReportEntry ym={ym} label={snap.label} onClose={() => setFlow(false)} /> : null}
     </div>
   );
 }

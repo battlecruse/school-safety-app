@@ -19,7 +19,7 @@ import { withBase } from "@/lib/base-path";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
-import { explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
+import { driveDownload, explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
 import { keepSubmittedDraft, planChecklistFaults, sameChecklistMonth, spreadFixNote } from "@/lib/checklist";
 import { readHandoverResume, writeHandoverResume } from "@/lib/photo-copy";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
@@ -977,6 +977,15 @@ function useSchoolApp(): AppModel {
         }
         await noteAdmin("기타 항목 메뉴 추가", added.map((item) => `${item.field} ${item.item}`).join(", "));
       });
+    },
+    readPhoto: async (fileId: string) => {
+      if (bag.current.demo || !fileId) return null;
+      try {
+        const token = await apiToken(false);
+        return await driveDownload(fetch, token, fileId);
+      } catch {
+        return null;
+      }
     },
     saveReportFile: async (blob, filename) => {
       await guard("드라이브에 저장하는 중", async () => {

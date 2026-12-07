@@ -11,6 +11,7 @@ import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
+import { buildGian, buildMonthResult, summaryHtml, termLabel } from "../src/lib/result-report";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -44,7 +45,7 @@ import {
 } from "../src/lib/school-data";
 import { applyCopiedChecklists, applyCopiedFiles, grantedRetryId, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
 import { blankLocation } from "../src/lib/school-data";
-import type { Fault, Location } from "../src/lib/types";
+import type { Checklist, Fault, Location } from "../src/lib/types";
 
 type DriveFile = {
   id: string;
@@ -1111,6 +1112,88 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
   assert.equal(withRetired.checkedPlaces, 5);
   assert.equal(withRetired.okPlaces, 2);
   assert.equal(withRetired.places.some((item) => item.locId === "F"), true);
+});
+
+test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워진다", () => {
+  const place = (id: string, name: string, area: string): Location => ({
+    id,
+    type: "교내",
+    building: "본관",
+    floor: "1층",
+    place: name,
+    owner: "김",
+    ownerEmail: "",
+    fav: false,
+    active: true,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "전기",
+    cycle: "월간",
+    note: "",
+    created: "2026-03-01",
+    guideArea: area,
+  });
+  const locations = [place("L003", "1학년 1반", "교실"), place("L005", "과학실", "실험실")];
+  const items = applicableItems("교실", "");
+  const answers = items.map((item) => {
+    if (item.id === "1.1.1") return { itemId: item.id, mark: "X" as const, memo: "바닥 <script> 균열", photos: [{ id: "", url: "guide/1.1.1-1.webp" }] };
+    if (item.id === "1.2.3") return { itemId: item.id, mark: "T" as const, memo: "먼지", photos: [] };
+    return { itemId: item.id, mark: "O" as const, memo: "", photos: [] };
+  });
+  const checklists: Checklist[] = [
+    {
+      id: "c1",
+      locId: "L003",
+      ym: "2026-12",
+      checker: "김민지",
+      answers,
+      fixNote: "덮개를 고정함",
+      submittedAt: "2026-12-04T00:00:00.000Z",
+      status: "제출",
+    },
+    {
+      id: "c-test",
+      locId: "L003",
+      ym: "2026-12",
+      checker: "시험",
+      answers: answers.map((row) => ({ ...row, mark: "X" as const })),
+      fixNote: "",
+      submittedAt: "2026-12-04T00:00:00.000Z",
+      status: "제출",
+      test: true,
+    },
+  ];
+  const result = buildMonthResult({ school: "현덕초등학교", ym: "2026-12", locations, records: [], checklists });
+  assert.equal(termLabel("2026-12"), "2026년 2학기");
+  assert.equal(result.submitted, 1);
+  assert.equal(result.total, 2);
+  assert.equal(result.marks.X, 1);
+  assert.equal(result.marks.T, 1);
+  assert.equal(result.marks.O, items.length - 2);
+  assert.deepEqual(result.missed, ["본관 1층 과학실"]);
+  assert.equal(result.areas.find((row) => row.area === "교실")?.X, 1);
+  const crack = result.findings.find((row) => row.mark === "✕");
+  assert.equal(crack?.plan, "보수보강");
+  assert.equal(crack?.fixNote, "덮개를 고정함");
+  const text = buildGian(result, "경기도평택교육지원청");
+  assert.match(text, /수신: 경기도평택교육지원청/);
+  assert.match(text, /1\. 근거: .*경기도평택교육지원청 공문/);
+  assert.match(text, /2\. 점검개요/);
+  assert.match(text, /3\. 점검결과/);
+  assert.match(text, /4\. 지적사항 및 조치계획/);
+  assert.match(text, /5\. 향후계획/);
+  assert.match(text, /붙임  1\. 점검 총괄표 1부/);
+  assert.match(text, /과학실/);
+  assert.equal(buildGian(result, "").includes("수신: 내부결재"), true);
+  assert.equal(buildGian(result, "").includes("관할 교육지원청"), true);
+  const html = summaryHtml(result, { origin: "https://school.test", photos: true });
+  assert.match(html, /바닥 &lt;script&gt; 균열/);
+  assert.match(html, /https:\/\/school\.test\/guide\/1\.1\.1-1\.webp/);
+  assert.equal(summaryHtml(result, { photos: false }).includes("<img"), false);
+  assert.match(result.summaryFile, /점검총괄표_2026-12/);
+  assert.match(result.gianFile, /기안문_2026-12/);
 });
 
 test("점검 안내 항목은 제목과 확인할 것이 있다", () => {
