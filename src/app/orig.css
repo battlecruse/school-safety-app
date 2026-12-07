@@ -441,3 +441,31 @@ button.sumchip { font: inherit; cursor: pointer; }
 .hd-act.icon { width: 40px; padding: 0; justify-content: center; }
 .card.rep h5 { margin: 0; font-size: 16px; }
 .card.rep .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
+.manrow { gap: 8px; flex-wrap: wrap; }
+.guide-link { display: inline-flex; margin: 8px 0 2px; padding: 0; border: 0; background: none; color: var(--brand); font-weight: 800; font-size: 14px; }
+.fixnote { display: block; width: 100%; margin-top: 3px; padding: 0; border: 0; background: none; color: var(--muted); font-size: 12px; font-weight: 600; line-height: 1.45; text-align: left; }
+.fixnote.clip { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.check-note { margin: 14px 0 88px; }
+.gsheet-back { position: fixed; inset: 0; z-index: 80; background: rgba(15, 18, 32, .45); }
+.gsheet { position: fixed; z-index: 81; left: 0; right: 0; bottom: 0; max-height: min(88dvh, 820px); overflow: auto; background: var(--card); color: var(--text); border-radius: 20px 20px 0 0; padding: 14px 16px calc(20px + env(safe-area-inset-bottom)); box-shadow: 0 -8px 30px rgba(0,0,0,.2); }
+.gsheet-h { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
+.gsheet-h h3 { margin: 0; font-size: 17px; }
+.gareas { display: flex; gap: 6px; overflow: auto; margin: 10px 0; padding-bottom: 4px; }
+.gareas button { flex: none; border: 1px solid var(--line2); background: var(--gray-bg); color: var(--text); border-radius: 999px; padding: 6px 10px; font-size: 13px; font-weight: 700; }
+.gareas button.on { background: var(--brand); color: #fff; border-color: transparent; }
+.gtitle { margin: 14px 0 4px; font-size: 14px; }
+.gitem { border-bottom: 1px solid var(--line); padding: 8px 0; }
+.gitem summary { cursor: pointer; font-weight: 800; }
+.gbody { padding: 6px 0 4px 4px; color: var(--text); }
+.gbody ul { margin: 4px 0 8px; padding-left: 18px; }
+.gbody li { margin: 2px 0; }
+.glab, .gmark { margin: 8px 0 0; font-size: 13px; font-weight: 800; }
+.gmark.good { color: var(--green-tx); }
+.gmark.mid { color: var(--orange-tx); }
+.gmark.bad { color: var(--red-tx); }
+.gex { color: var(--muted); font-size: 12.5px; }
+.gphotos { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px; }
+.gphotos figure { margin: 0; }
+.gphotos img { width: 100%; border-radius: 10px; background: var(--gray-bg); }
+.gphotos figcaption { color: var(--muted); font-size: 12px; margin-top: 4px; }
+.gsrc { color: var(--muted); font-size: 12px; margin: 16px 0 4px; }

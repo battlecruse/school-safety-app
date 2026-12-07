@@ -4,8 +4,9 @@ import { useMemo, useState } from "react";
 import { FIELD_ICON } from "@/lib/catalog";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
-import { FIELDS, METHODS, type Location, type Person } from "@/lib/types";
+import { clipFixNote, FIELDS, METHODS, type Location, type Person } from "@/lib/types";
 import { qualityOf, useApp, type FaultDraft } from "./context";
+import { GuideSheet } from "./guide-sheet";
 import { Field, TextArea } from "./ui";
 
 type Detail = {
@@ -27,6 +28,7 @@ export type Wizard = {
   q: string;
   iq: string;
   details: Record<string, Detail>;
+  fixNote: string;
   done: boolean;
   doneCount: number;
   urgentCount: number;
@@ -57,7 +59,7 @@ function Confetti() {
 }
 
 export function emptyWizard(): Wizard {
-  return { step: 1, loc: null, field: "", checked: [], etcBy: {}, q: "", iq: "", details: {}, done: false, doneCount: 0, urgentCount: 0 };
+  return { step: 1, loc: null, field: "", checked: [], etcBy: {}, q: "", iq: "", details: {}, fixNote: "", done: false, doneCount: 0, urgentCount: 0 };
 }
 
 export function bootWizard(boot: "menu" | "photo" | null, locations: Location[]): Wizard {
@@ -110,6 +112,9 @@ export function Report({
 }) {
   const app = useApp();
   const [free, setFree] = useState("");
+  const [guideOpen, setGuideOpen] = useState(false);
+  const guidePlace = app.locations.find((loc) => loc.id === wizard.loc?.id);
+  const guideId = guidePlace?.guideArea || "";
   const locations = app.locations.filter((loc) => loc.active);
   const q = wizard.q.trim();
   const shown = locations.filter((loc) => !q || locText(loc).includes(q) || loc.building.includes(q) || loc.owner.includes(q));
@@ -235,6 +240,7 @@ export function Report({
             })}
           </div></div>
         ) : null}
+        <button className="guide-link" type="button" onClick={() => setGuideOpen(true)}>📖 무엇을 점검하나요?</button>
         <div className="grp-t">분야를 골라 주세요</div>
         <div className="tiles">
           {FIELDS.map((field) => (
@@ -269,6 +275,20 @@ export function Report({
             <div className="etcbox"><input className="fld" placeholder="메뉴에 없는 고장 내용을 적어 주세요" aria-label="기타 고장 내용" value={wizard.etcBy[wizard.field].trim()} onChange={(event) => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: event.target.value || " " } })} /></div>
           ) : null}
         </div>
+        <div className="check-note">
+          <Field label="조치·수정 내용 (선택)">
+            <TextArea
+              rows={3}
+              maxLength={300}
+              placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다."
+              aria-label="조치·수정 내용"
+              value={wizard.fixNote}
+              style={{ minHeight: "4.6rem" }}
+              onChange={(event) => setWizard({ ...wizard, fixNote: event.target.value.slice(0, 300) })}
+            />
+          </Field>
+        </div>
+        <GuideSheet open={guideOpen} title={wizard.loc?.text ? `${wizard.loc.text} 점검 안내` : "점검 안내"} guideId={guideId} onClose={() => setGuideOpen(false)} />
         <div className="wbar"><div className="wbar-in">
           <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, step: 1 })}>← 이전</button>
           <button className="btn" type="button" disabled={!count} onClick={() => setWizard({ ...wizard, step: 3 })}>{count ? `${count}건 선택 · 다음 →` : "문제를 골라 주세요"}</button>
@@ -366,6 +386,7 @@ export function Report({
                 owner: person?.name || "",
                 ownerEmail: person?.email || "",
                 method: detail?.method || "",
+                fixNote: clipFixNote(wizard.fixNote),
                 photo: detail?.photo,
                 stamp: `점검 · ${todayStamp()} · ${wizard.loc?.text || ""} · ${app.checkerName || "점검자"}`,
               };

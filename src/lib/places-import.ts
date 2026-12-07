@@ -1,3 +1,4 @@
+import { suggestGuideArea } from "@/data/inspectionGuide";
 import { normCycle, seoulDay } from "./format";
 import type { Location } from "./types";
 
@@ -201,6 +202,7 @@ export function applyPlaceDiff(locations: Location[], parsed: PlaceRow[], diff: 
       cycle: item.row.cycle,
       note: item.row.note,
       created: seoulDay(),
+      guideArea: suggestGuideArea(`${item.row.building} ${item.row.place}`),
     });
   }
   return next;

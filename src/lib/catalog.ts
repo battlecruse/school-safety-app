@@ -1,3 +1,4 @@
+import { suggestGuideArea } from "@/data/inspectionGuide";
 import type { LegalItem, Location, MenuItem } from "./types";
 
 export const FIELD_ICON: Record<string, string> = {
@@ -139,6 +140,7 @@ export function sampleLocations(): Location[] {
     cycle: row[0] === "L006" ? "주간" : row[0] === "L007" ? "매일" : row[0] === "L009" ? "분기" : "월간",
     note: "",
     created: "",
+    guideArea: suggestGuideArea(row[4] as string),
   }));
 }
 

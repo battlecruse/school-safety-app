@@ -48,7 +48,7 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
-import type { Connection, Fault, FoundSchool, LegalItem, Location, MenuItem, Person, SchoolSnapshot, Settings, User } from "@/lib/types";
+import { clipFixNote, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Toast } from "./bits";
@@ -538,14 +538,15 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const createSchool = useCallback(
-    async (schoolName: string, pin: string) => {
+    async (schoolName: string, pin: string, office = "") => {
       if (!isPin(pin)) return;
+      const officeName = office.trim().slice(0, 60);
       await guard("드라이브에 학교 데이터를 만드는 중", async () => {
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
         if (bag.current.demo) {
           if (bag.current.settings) {
-            const next = { ...bag.current.settings, schoolName, adminEmail: profile.email, pinHash: await hashPin(pin, "demo") };
+            const next = { ...bag.current.settings, schoolName, office: officeName, adminEmail: profile.email, pinHash: await hashPin(pin, "demo") };
             bag.current.settings = next;
             setSettings(next);
           }
@@ -556,7 +557,7 @@ function useSchoolApp(): AppModel {
           return;
         }
         const token = await apiToken(true);
-        const created = await createSchoolBundle({ token }, { schoolName, admin: profile, pin });
+        const created = await createSchoolBundle({ token }, { schoolName, admin: profile, pin, office: officeName });
         await openSnapshot(created, profile, true);
         setPhase("ready");
         setAdminMode(true);
@@ -751,8 +752,8 @@ function useSchoolApp(): AppModel {
         setNotice("저장했습니다.");
         const detail = (fields: Record<string, string | number | boolean | undefined>) =>
           JSON.stringify(Object.fromEntries(Object.entries(fields).filter(([, value]) => value != null).map(([key, value]) => [key, String(value).slice(0, 60)])));
-        if (["schoolName", "yearMode", "checkDay", "defaultDueDays", "followDays"].some((key) => key in patch)) {
-          await noteAdmin("학교 설정", detail({ school: patch.schoolName, yearMode: patch.yearMode, checkDay: patch.checkDay, followDays: patch.followDays, defaultDueDays: patch.defaultDueDays }));
+        if (["schoolName", "office", "yearMode", "checkDay", "defaultDueDays", "followDays"].some((key) => key in patch)) {
+          await noteAdmin("학교 설정", detail({ school: patch.schoolName, office: patch.office, yearMode: patch.yearMode, checkDay: patch.checkDay, followDays: patch.followDays, defaultDueDays: patch.defaultDueDays }));
         }
         if ("authMode" in patch) await noteAdmin("본인 확인 방식", detail({ mode: patch.authMode }));
         if ("testMode" in patch) await noteAdmin("테스트 모드", patch.testMode ? "켬" : "끔");
@@ -1086,6 +1087,7 @@ function useSchoolApp(): AppModel {
             afterUrl: "",
             doneAt: "",
             doneNote: "",
+            fixNote: "",
             locId: loc.id,
             urgent: false,
             method: "",
@@ -1114,6 +1116,7 @@ function useSchoolApp(): AppModel {
             afterUrl: "",
             doneAt: "",
             doneNote: "",
+            fixNote: "",
             locId: "",
             urgent: false,
             method: "",
@@ -1173,17 +1176,26 @@ function useSchoolApp(): AppModel {
             afterUrl: "",
             doneAt: "",
             doneNote: "",
+            fixNote: clipFixNote(draft.fixNote || ""),
             locId: draft.locId,
             urgent: draft.urgent,
             method: draft.method,
             test: Boolean(current.settings?.testMode),
           });
         }
-        const next = [...current.records, ...added];
+        const note = clipFixNote(drafts[0]?.fixNote || "");
+        const locIds = new Set(drafts.map((draft) => draft.locId).filter(Boolean));
+        const ym = added[0]?.at.slice(0, 7) || "";
+        const prior = current.records.map((row) => {
+          if (!ym || !locIds.has(row.locId) || row.test || row.at.slice(0, 7) !== ym || row.fixNote === note) return row;
+          return { ...row, fixNote: note };
+        });
+        const next = [...prior, ...added];
+        const changed = next.filter((row) => !current.records.some((old) => old.id === row.id && old.fixNote === row.fixNote && old.status === row.status));
         await persist({ records: next });
-        if (!current.demo && current.connection && added.length) {
+        if (!current.demo && current.connection && changed.length) {
           const token = await apiToken(false);
-          await saveRecords({ token }, current.connection.spreadsheetId, added);
+          await saveRecords({ token }, current.connection.spreadsheetId, changed);
           await pullLatest(token);
         }
         setNotice(added.some((row) => row.urgent) ? "긴급 신고를 저장했습니다. 관리자 화면에 바로 표시됩니다." : "신고를 저장했습니다.");
@@ -1215,6 +1227,7 @@ function useSchoolApp(): AppModel {
             ...row,
             status: patch.status,
             doneNote: patch.note || row.doneNote,
+            fixNote: patch.fixNote !== undefined ? clipFixNote(patch.fixNote) : row.fixNote,
             doneAt: patch.status === "완료" ? nowIso() : row.doneAt,
             afterId: afterId || row.afterId,
             afterUrl: afterUrl || row.afterUrl,
@@ -1230,6 +1243,23 @@ function useSchoolApp(): AppModel {
         }
         if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));
         setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
+      });
+    },
+    saveFixNote: async (id, fixNote) => {
+      await guard("저장 중…", async () => {
+        const current = bag.current;
+        const note = clipFixNote(fixNote);
+        const next = current.records.map((row) => (row.id === id ? { ...row, fixNote: note } : row));
+        const updated = next.find((row) => row.id === id);
+        if (!updated) return;
+        await persist({ records: next });
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
+          if (adminMode) await ensureFresh(token);
+          await saveRecords({ token }, current.connection.spreadsheetId, [updated]);
+          await pullLatest(token);
+        }
+        setNotice("조치·수정 내용을 저장했어요.");
       });
     },
     trashOld: async () => {

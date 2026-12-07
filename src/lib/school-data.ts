@@ -1,3 +1,4 @@
+import { isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
@@ -68,7 +69,9 @@ const LOC_HEADERS = [
   "주기",
   "비고",
   "등록일",
+  "안내분야",
 ];
+const LOC_COL = "R";
 const MENU_HEADERS = ["분야", "번호", "항목", "사용"];
 const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시"];
 const RECORD_HEADERS = [
@@ -95,13 +98,16 @@ const RECORD_HEADERS = [
   "긴급",
   "조치방법",
   "시험",
+  "조치수정내용",
 ];
+const RECORD_COL = "X";
 const LEGAL_HEADERS = ["항목", "주기(개월)", "최근실시일", "다음예정일", "담당자", "담당자이메일", "증빙링크", "비고"];
 const MONTH_HEADERS = ["월", "위치ID", "위치", "담당자", "담당자이메일", "결과", "점검자", "점검일시", "불량건수"];
 
 const SETTING_HELP: Record<string, string> = {
   앱: "이 시트는 학교 시설 안전점검 앱 데이터입니다.",
   학교명: "화면 위쪽에 나옵니다.",
+  관할교육지원청: "나중에 기안문 근거에 씁니다. 비워 둘 수 있습니다.",
   관리자: "소유자 이메일. 이 계정은 PIN 없이 관리자 모드로 들어옵니다.",
   안전점검의날: "매월 이 날까지 점검을 마칩니다. 기본 4일.",
   미점검독려: "점검일 이후 며칠 뒤 독려할지. 기본 2일.",
@@ -139,6 +145,7 @@ function settingsRows(settings: Settings): string[][] {
     ["앱", APP_MARKER],
     ["버전", settings.version || DATA_VERSION],
     ["학교명", settings.schoolName],
+    ["관할교육지원청", settings.office || ""],
     ["관리자", settings.adminEmail],
     ["비밀번호해시", settings.pinHash],
     ["사진폴더ID", settings.photoFolderId],
@@ -176,6 +183,7 @@ function parseSettings(rows: string[][]): Settings {
   const years = Number(map.get("사진정리년수") || "0");
   return defaultSettings({
     schoolName: map.get("학교명") || "학교",
+    office: map.get("관할교육지원청") || "",
     adminEmail: (map.get("관리자") || map.get("관리자이메일") || "").toLowerCase(),
     pinHash: map.get("비밀번호해시") || "",
     photoFolderId: map.get("사진폴더ID") || "",
@@ -217,6 +225,7 @@ function locRow(loc: Location): string[] {
     loc.cycle || "월간",
     loc.note,
     loc.created || "",
+    isPlaceGuideId(loc.guideArea) ? loc.guideArea : "",
   ];
 }
 
@@ -241,6 +250,7 @@ function parseLocations(rows: string[][]): Location[] {
       cycle: cell(row, 14) || "월간",
       note: cell(row, 15),
       created: /^\d{4}-\d{2}-\d{2}/.test(cell(row, 16)) ? cell(row, 16).slice(0, 10) : "",
+      guideArea: isPlaceGuideId(cell(row, 17)) ? cell(row, 17) : "",
     }))
     .filter((loc) => loc.place || loc.building);
 }
@@ -311,6 +321,7 @@ function recordRow(record: Fault): string[] {
     record.urgent ? "Y" : "",
     record.method,
     record.test ? "Y" : "",
+    record.fixNote || "",
   ];
 }
 
@@ -346,6 +357,7 @@ function parseRecords(rows: string[][]): Fault[] {
       urgent: isYes(cell(row, 20)),
       method: cell(row, 21),
       test: isYes(cell(row, 22)),
+      fixNote: cell(row, 23).slice(0, 300),
     }));
 }
 
@@ -436,8 +448,10 @@ function sameCells(left: string[], right: string[]) {
 }
 
 async function ensureHeader(api: Api, spreadsheetId: string, title: string, columns: string, headers: string[]) {
-  const grid = await readGrid(api, spreadsheetId, title, "A1:A1");
-  if (grid[0]?.[0]) return;
+  const grid = await readGrid(api, spreadsheetId, title, `A1:${columns}1`);
+  const current = grid[0] || [];
+  const missing = !current[0] || headers.some((header, index) => (current[index] || "") !== header);
+  if (!missing) return;
   await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(title, `A1:${columns}1`), [headers]);
 }
 
@@ -478,7 +492,7 @@ export async function saveSettings(api: Api, spreadsheetId: string, settings: Se
 }
 
 export async function saveLocations(api: Api, spreadsheetId: string, locations: Location[]) {
-  await putChangedRows(api, spreadsheetId, SHEET_LOCATIONS, "Q", LOC_HEADERS, locations.map(locRow), (row) => row[0] || "");
+  await putChangedRows(api, spreadsheetId, SHEET_LOCATIONS, LOC_COL, LOC_HEADERS, locations.map(locRow), (row) => row[0] || "");
 }
 
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
@@ -486,8 +500,8 @@ export async function savePeople(api: Api, spreadsheetId: string, people: Person
 }
 
 export async function saveRecords(api: Api, spreadsheetId: string, records: Fault[]) {
-  await ensureHeader(api, spreadsheetId, SHEET_RECORDS, "W", RECORD_HEADERS);
-  const grid = await readGrid(api, spreadsheetId, SHEET_RECORDS, "A:W");
+  await ensureHeader(api, spreadsheetId, SHEET_RECORDS, RECORD_COL, RECORD_HEADERS);
+  const grid = await readGrid(api, spreadsheetId, SHEET_RECORDS, `A:${RECORD_COL}`);
   const found = new Map<string, { row: number; cells: string[] }>();
   grid.forEach((cells, index) => {
     if (index === 0 || !cells[0] || cells[0] === "기록ID") return;
@@ -508,7 +522,7 @@ export async function saveRecords(api: Api, spreadsheetId: string, records: Faul
     for (const record of pending) {
       const row = rowOf.get(record.id);
       if (!row) appends.push(record);
-      else updates.push({ range: rangeFor(SHEET_RECORDS, `A${row}:W${row}`), values: [recordRow(record)] });
+      else updates.push({ range: rangeFor(SHEET_RECORDS, `A${row}:${RECORD_COL}${row}`), values: [recordRow(record)] });
     }
     if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
     for (const record of appends) await appendRecord(api, spreadsheetId, record);
@@ -561,11 +575,12 @@ export async function appendAdminLog(api: Api, spreadsheetId: string, who: strin
 }
 
 export async function appendRecord(api: Api, spreadsheetId: string, record: Fault) {
-  await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_RECORDS, "A1:W1"), [recordRow(record)]);
+  await ensureHeader(api, spreadsheetId, SHEET_RECORDS, RECORD_COL, RECORD_HEADERS);
+  await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_RECORDS, `A1:${RECORD_COL}1`), [recordRow(record)]);
 }
 
 async function writeMonth(api: Api, spreadsheetId: string) {
-  const records = parseRecords(await readGrid(api, spreadsheetId, SHEET_RECORDS, "A:W"));
+  const records = parseRecords(await readGrid(api, spreadsheetId, SHEET_RECORDS, `A:${RECORD_COL}`));
   const byKey = new Map<string, string[]>();
   for (const record of records) {
     if (!record.locId || record.test) continue;
@@ -608,7 +623,7 @@ export async function rememberStaff(api: Api, spreadsheetId: string, person: Per
 
 export async function createSchoolBundle(
   api: Api,
-  input: { schoolName: string; admin: User; pin: string },
+  input: { schoolName: string; admin: User; pin: string; office?: string },
   options?: { seedLists?: boolean },
 ): Promise<Connection> {
   const fetchImpl = f(api);
@@ -648,6 +663,7 @@ export async function createSchoolBundle(
       adminEmail: input.admin.email.toLowerCase(),
       pinHash: await hashPin(input.pin, sheet.id),
       photoFolderId: photos.id,
+      office: (input.office || "").trim().slice(0, 60),
     });
     const people: Person[] = [
       {
@@ -666,10 +682,10 @@ export async function createSchoolBundle(
     const legal = seedLists ? sampleLegal() : [];
     const batches: { range: string; values: string[][] }[] = [
       { range: rangeFor(SHEET_SETTINGS, `A1:C${settingsRows(settings).length}`), values: settingsRows(settings) },
-      { range: rangeFor(SHEET_LOCATIONS, `A1:Q${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
+      { range: rangeFor(SHEET_LOCATIONS, `A1:${LOC_COL}${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
       { range: rangeFor(SHEET_MENU, `A1:D${menu.length + 1}`), values: [MENU_HEADERS, ...menu.map(menuRow)] },
       { range: rangeFor(SHEET_PEOPLE, "A1:G2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
-      { range: rangeFor(SHEET_RECORDS, "A1:W1"), values: [RECORD_HEADERS] },
+      { range: rangeFor(SHEET_RECORDS, `A1:${RECORD_COL}1`), values: [RECORD_HEADERS] },
       { range: rangeFor(SHEET_MONTH, "A1:I1"), values: [MONTH_HEADERS] },
       { range: rangeFor(SHEET_LEGAL, `A1:H${legal.length + 1}`), values: [LEGAL_HEADERS, ...legal.map(legalRow)] },
     ];
@@ -926,5 +942,6 @@ export function blankLocation(partial: Partial<Location> & { place: string }): L
     cycle: partial.cycle || "월간",
     note: partial.note || "",
     created: partial.created || seoulDay(),
+    guideArea: isPlaceGuideId(partial.guideArea || "") ? partial.guideArea || "" : suggestGuideArea(partial.place),
   };
 }

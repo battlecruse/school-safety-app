@@ -135,6 +135,7 @@ export function ChooseView() {
 export function SetupView() {
   const app = useApp();
   const [schoolName, setSchoolName] = useState("");
+  const [office, setOffice] = useState("");
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const email = app.user?.email || "";
@@ -160,11 +161,14 @@ export function SetupView() {
             return;
           }
           if (!isPin(pin) || pin !== again) return;
-          void app.createSchool(schoolName.trim(), pin);
+          void app.createSchool(schoolName.trim(), pin, office.trim());
         }}
       >
         <Field label="학교 이름">
           <Input value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="현덕초등학교" required />
+        </Field>
+        <Field label="관할 교육지원청">
+          <Input value={office} maxLength={60} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(event) => setOffice(event.target.value)} />
         </Field>
         <Field label="확인 번호 4자리">
           <Input

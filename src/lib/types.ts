@@ -31,6 +31,8 @@ export type Settings = {
   cleanupYears: number;
   coMail: boolean;
   manualUrl: string;
+  /** 관할 교육지원청. 비어 있으면 아직 없는 학교입니다. */
+  office: string;
   version: string;
 };
 
@@ -52,6 +54,8 @@ export type Location = {
   cycle: string;
   note: string;
   created: string;
+  /** 점검 안내 분야. 예전 시트에는 없습니다. */
+  guideArea: string;
 };
 
 export type MenuItem = {
@@ -95,6 +99,8 @@ export type Fault = {
   urgent: boolean;
   method: string;
   test: boolean;
+  /** 점검할 때 적는 조치·수정 내용. 예전 행에는 없습니다. */
+  fixNote: string;
 };
 
 export type LegalItem = {
@@ -133,6 +139,10 @@ export const FIELDS = ["소방", "건축", "전기", "가스", "설비", "교외
 export const METHODS = ["자체 조치", "업체 수리", "예산 필요"] as const;
 export const OK_ITEM = "이상 없음";
 
+export function clipFixNote(value: string) {
+  return value.replace(/\r\n/g, "\n").slice(0, 300);
+}
+
 export const APP_MARKER = "학교안전점검";
 export const DATA_VERSION = "6.16.3";
 export const DATA_FOLDER_NAME = "학교안전점검_데이터";
@@ -169,6 +179,7 @@ export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "sch
     cleanupYears: 0,
     coMail: false,
     manualUrl: "",
+    office: "",
     version: DATA_VERSION,
     ...partial,
   };

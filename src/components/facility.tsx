@@ -13,6 +13,8 @@ import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/t
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
+import { PLACE_GUIDE_OPTIONS, isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
+import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
@@ -32,6 +34,7 @@ export function Facility() {
   const [wizard, setWizard] = useState<Wizard>(() => bootWizard(app.reportBoot, app.locations));
   const [recent, setRecent] = useState<string[]>([]);
   const [manualOpen, setManualOpen] = useState(false);
+  const [guideBrowse, setGuideBrowse] = useState(false);
   const [qrOpen, setQrOpen] = useState(false);
   const [viewAs, setViewAs] = useState("");
   const [statMonth, setStatMonth] = useState(monthKey(new Date()));
@@ -146,6 +149,7 @@ export function Facility() {
             }
             onQr={() => setQrOpen(true)}
             onManual={() => setManualOpen(true)}
+            onGuide={() => setGuideBrowse(true)}
           />
         ) : null}
         {app.tab === "home" ? <DeveloperCredit /> : null}
@@ -203,6 +207,7 @@ export function Facility() {
               app.leaveAdmin();
             }}
             onManual={() => setManualOpen(true)}
+            onGuide={() => setGuideBrowse(true)}
           />
         ) : null}
       </main>
@@ -254,6 +259,7 @@ export function Facility() {
       </Modal>
 
       <ManualSheet open={manualOpen} admin={app.adminMode} onClose={() => setManualOpen(false)} />
+      <GuideSheet open={guideBrowse} browse title="점검 안내" onClose={() => setGuideBrowse(false)} />
       <Modal open={qrOpen} title="선생님 초대 QR" onClose={() => setQrOpen(false)}>
         {app.connection ? (
           <div className="space-y-2 text-sm">
@@ -417,6 +423,7 @@ function Home({
   onAll,
   onQr,
   onManual,
+  onGuide,
 }: {
   viewAs: string;
   onEndView: () => void;
@@ -429,6 +436,7 @@ function Home({
   onAll: (ids: string[]) => void;
   onQr: () => void;
   onManual: () => void;
+  onGuide: () => void;
 }) {
   const app = useApp();
   const settings = app.settings!;
@@ -484,7 +492,10 @@ function Home({
           {left.length ? <button className="btn green" type="button" onClick={() => onAll(left.map((loc) => loc.id))}>✅ 내 장소 {left.length}곳 모두 이상 없음</button> : null}
         </div>
       </div>
-      <div className="manrow"><button className="manb" type="button" onClick={onManual}>📖 사용설명서</button></div>
+      <div className="manrow">
+        <button className="manb" type="button" onClick={onManual}>📖 사용설명서</button>
+        <button className="manb" type="button" onClick={onGuide}>📖 점검 안내</button>
+      </div>
     </div>
   );
 }
@@ -747,6 +758,7 @@ function FaultDetail({
 }) {
   const app = useApp();
   const [note, setNote] = useState(row.doneNote);
+  const [fixNote, setFixNote] = useState(row.fixNote);
   const [after, setAfter] = useState<Blob | undefined>();
   const [thumb, setThumb] = useState(row.afterUrl);
   const today = localDay(new Date().toISOString());
@@ -800,12 +812,16 @@ function FaultDetail({
       <Field label="진행·조치 내용">
         <TextArea placeholder="예: 업체 연락함 / 소화기 교체 완료" value={note} onChange={(e) => setNote(e.target.value)} />
       </Field>
+      <Field label="조치·수정 내용 (선택)">
+        <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." value={fixNote} style={{ minHeight: "4.6rem" }} onChange={(e) => setFixNote(e.target.value.slice(0, 300))} />
+      </Field>
+      <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.saveFixNote(row.id, fixNote)}>이 내용 저장</button>
       {row.status !== "수리중" ? (
-        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, stamp: "" }).then(onClose)}>
+        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, fixNote, stamp: "" }).then(onClose)}>
           🔧 조치중으로 바꾸기
         </Button>
       ) : null}
-      <button className="btn green" type="button" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
+      <button className="btn green" type="button" disabled={!after || compressing || Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "완료", note, fixNote, after, stamp: `조치 후 · ${todayStamp()} · ${row.location}` }).then(onClose)}>
         {after ? "✅ 조치 완료" : "조치 후 사진을 찍으면 완료할 수 있어요"}
       </button>
     </div>
@@ -833,6 +849,21 @@ function MonthReportEntry({ label, onClose }: { label: string; onClose: () => vo
         </div>
       </div>
     </div>
+  );
+}
+
+function placeFixNote(records: { locId: string; test: boolean; at: string; fixNote: string }[], locId: string, ym: string) {
+  const notes = records.filter((row) => row.locId === locId && !row.test && row.at.slice(0, 7) === ym && row.fixNote.trim());
+  notes.sort((a, b) => a.at.localeCompare(b.at));
+  return notes.at(-1)?.fixNote.trim() || "";
+}
+
+function PlaceNote({ text }: { text: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <button type="button" className={open ? "fixnote" : "fixnote clip"} aria-expanded={open} onClick={() => setOpen((value) => !value)}>
+      {text}
+    </button>
   );
 }
 
@@ -896,9 +927,10 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
           const banned = loc ? isBanned(app.records, loc) : false;
           const fault = snap.faults.find((item) => item.locId === row.locId);
           const status = fault ? (fault.status === "수리중" ? "조치중" : fault.status) : "";
+          const note = placeFixNote(app.records, row.locId, ym);
           return (
           <div key={row.locId} className="row">
-            <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small></div>
+            <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small>{note ? <PlaceNote text={note} /> : null}</div>
             {row.result === "이상없음" ? <span className="pill ok">✅ 이상없음</span> : row.result === "이상발견" ? <span className="pill bad">⚠️ 이상발견</span> : <span className="pill gray">⬜ 미점검</span>}
           </div>
           );
@@ -1098,6 +1130,7 @@ function Admin({
   onAdd,
   onViewAs,
   onManual,
+  onGuide,
 }: {
   adm: "dash" | "places" | "set";
   setAdm: (v: "dash" | "places" | "set") => void;
@@ -1105,6 +1138,7 @@ function Admin({
   onAdd: () => void;
   onViewAs: (name: string) => void;
   onManual: () => void;
+  onGuide: () => void;
 }) {
   const app = useApp();
   return (
@@ -1113,6 +1147,7 @@ function Admin({
         <span>🔓 관리자 모드 · {adminWhoLabel(app.checkerName || app.user?.name || "", app.user?.email || "", app.settings?.adminEmail || "")}</span>
         <div className="admbtns">
           <button className="mini" type="button" onClick={onManual}>📖 사용설명서</button>
+          <button className="mini" type="button" onClick={onGuide}>점검 안내</button>
           <button className="mini" type="button" onClick={app.leaveAdmin}>👤 담당자 모드로 돌아가기</button>
         </div>
       </div>
@@ -1132,6 +1167,8 @@ function Admin({
       {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
       <div className="mt-4 space-y-2 text-center text-sm">
         <button className="linkb" type="button" onClick={onManual}>📖 사용설명서</button>
+        <span className="mx-2 text-muted-foreground">·</span>
+        <button className="linkb" type="button" onClick={onGuide}>점검 안내</button>
         <LegalLinks />
       </div>
     </div>
@@ -1327,6 +1364,8 @@ async function rowsFromWorkbook(file: File) {
 function LocForm({ initial, onClose }: { initial: Location; onClose: () => void }) {
   const app = useApp();
   const [loc, setLoc] = useState(initial);
+  const [areaTouched, setAreaTouched] = useState(Boolean(initial.guideArea));
+  const suggested = suggestGuideArea(`${loc.building} ${loc.place}`);
   return (
     <div className="space-y-2">
       <div className="flex gap-2">
@@ -1335,7 +1374,21 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
       </div>
       <Field label="구역/건물"><Input value={loc.building} placeholder="예: 본관, 운동장" onChange={(e) => setLoc({ ...loc, building: e.target.value })} /></Field>
       <Field label="층"><Input value={loc.floor} placeholder="예: 2층" onChange={(e) => setLoc({ ...loc, floor: e.target.value })} /></Field>
-      <Field label="장소명"><Input value={loc.place} placeholder="예: 과학실" onChange={(e) => setLoc({ ...loc, place: e.target.value })} /></Field>
+      <Field label="장소명"><Input value={loc.place} placeholder="예: 과학실" onChange={(e) => {
+        const place = e.target.value;
+        const nextArea = areaTouched ? loc.guideArea : suggestGuideArea(`${loc.building} ${place}`);
+        setLoc({ ...loc, place, guideArea: nextArea });
+      }} /></Field>
+      <Field label="점검 분야">
+        <select className="h-11 w-full rounded-xl border border-border bg-card px-3" aria-label="점검 분야" value={isPlaceGuideId(loc.guideArea) ? loc.guideArea : ""} onChange={(event) => {
+          setAreaTouched(true);
+          setLoc({ ...loc, guideArea: event.target.value });
+        }}>
+          <option value="">선택 안 함</option>
+          {PLACE_GUIDE_OPTIONS.map((option) => <option key={option.id} value={option.id}>{option.label}</option>)}
+        </select>
+      </Field>
+      {suggested && suggested !== loc.guideArea ? <p className="note">이름 기준으로는 {suggested}입니다. <button className="linkb" type="button" onClick={() => { setAreaTouched(true); setLoc({ ...loc, guideArea: suggested }); }}>제안 적용</button></p> : null}
       <Field label="담당자"><Input value={loc.owner} onChange={(e) => setLoc({ ...loc, owner: e.target.value })} /></Field>
       <Field label="연락처/메일"><Input value={loc.ownerEmail} onChange={(e) => setLoc({ ...loc, ownerEmail: e.target.value })} /></Field>
       <Field label="점검분야 (여러 개는 · 로)">
@@ -1409,6 +1462,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const app = useApp();
   const settings = app.settings!;
   const [school, setSchool] = useState(settings.schoolName);
+  const [office, setOffice] = useState(settings.office || "");
   const [yearMode, setYearMode] = useState(settings.yearMode);
   const [checkDay, setCheckDay] = useState(String(settings.checkDay));
   const [due, setDue] = useState(String(settings.defaultDueDays));
@@ -1429,13 +1483,14 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       <section className="card">
         <h4>🏫 학교 설정</h4>
         <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 현덕초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
+        <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
         <p className="mt-2 text-sm">연도 표시</p>
         <div className="seg">
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
         <p className="note">화면 위쪽, 보고서 제목, PDF 파일 이름에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
-        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
+        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>학교 설정 저장</button>
         <div className="row" style={{ border: "none", marginTop: 6 }}><div className="nm">🔐 관리자 모드<small>소유자와 공동관리자(장소·담당자 탭에서 지정)만 본인 PIN으로 들어와요. 바꾼 내용은 [관리기록] 탭에 남아요.</small></div><button className="mini" type="button">보기</button></div>
       </section>
       <section className="card">
@@ -1488,7 +1543,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>기본 설정 저장</button>
+          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>기본 설정 저장</button>
         </details>
         <div className="row" style={{ border: "none" }}>
           <div className="nm">🧪 테스트 모드 {settings.testMode ? <b style={{ color: "var(--red-tx)" }}>켜짐</b> : "꺼짐"}<small>켜 두면 모든 사람의 새 기록이 시험으로 저장돼 통계에서 빠져요.</small></div>

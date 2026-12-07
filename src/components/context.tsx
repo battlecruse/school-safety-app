@@ -22,6 +22,7 @@ export type FaultDraft = {
   method: string;
   photo?: Blob;
   stamp: string;
+  fixNote?: string;
 };
 
 export type InstallPrompt = { prompt: () => Promise<void> };
@@ -55,7 +56,7 @@ export type AppModel = {
   leaveDemo: () => void;
   logout: () => void;
   disconnect: () => void;
-  createSchool: (schoolName: string, pin: string) => Promise<void>;
+  createSchool: (schoolName: string, pin: string, office?: string) => Promise<void>;
   openFound: (school: FoundSchool) => Promise<void>;
   connectJoin: () => Promise<void>;
   runHandover: (pin: string) => Promise<void>;
@@ -79,7 +80,8 @@ export type AppModel = {
   shareDomain: () => Promise<void>;
   saveOk: (ids: string[], free?: { text: string; type: "교내" | "교외" }[]) => Promise<void>;
   saveFaults: (drafts: FaultDraft[]) => Promise<void>;
-  updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string }) => Promise<void>;
+  updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string }) => Promise<void>;
+  saveFixNote: (id: string, fixNote: string) => Promise<void>;
   trashOld: () => Promise<string>;
   install: () => Promise<void>;
   refresh: () => Promise<void>;

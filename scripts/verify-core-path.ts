@@ -8,6 +8,7 @@ import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
+import { absorbGuideJson, allGuideItems, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -384,6 +385,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
     afterUrl: "https://example.test/old.jpg",
     doneAt: "",
     doneNote: "",
+    fixNote: "",
     locId: place.id,
     urgent: false,
     method: "",
@@ -614,6 +616,7 @@ function sampleFault(id: string, status: Fault["status"] = "접수"): Fault {
     afterUrl: "",
     doneAt: "",
     doneNote: "",
+    fixNote: "",
     locId: "L001",
     urgent: false,
     method: "",
@@ -798,6 +801,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     cycle: "월간",
     note: "",
     created: "",
+    guideArea: "",
   };
   const ok: Fault = {
     id: "a",
@@ -819,6 +823,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     afterUrl: "",
     doneAt: "",
     doneNote: "",
+    fixNote: "",
     locId: "L1",
     urgent: false,
     method: "",
@@ -923,6 +928,7 @@ test("place cycle follows each place period", () => {
     cycle: "월간",
     note: "",
     created: "",
+    guideArea: "",
   };
   const friday = new Date(2026, 11, 4);
   assert.equal(normCycle("매주"), "주간");
@@ -935,14 +941,14 @@ test("place cycle follows each place period", () => {
   assert.equal(placeCycle({ ...loc, cycle: "매일" }, [], 4, friday).state, "soon");
   const checked = placeCycle(
     { ...loc, cycle: "매일" },
-    [{ id: "r", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: false }],
+    [{ id: "r", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: false }],
     4,
     friday,
   );
   assert.equal(checked.state, "done");
   const hidden = placeCycle(
     { ...loc, cycle: "매일" },
-    [{ id: "t", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: true }],
+    [{ id: "t", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: true }],
     4,
     friday,
   );
@@ -959,7 +965,7 @@ test("place cycle follows each place period", () => {
   assert.equal(missed.state, "over");
   const finished = placeCycle(
     { ...loc, created: "2026-12-10" },
-    [{ id: "ok", at: "2026-12-11T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", locId: "L1", urgent: false, method: "", test: false }],
+    [{ id: "ok", at: "2026-12-11T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: false }],
     4,
     later,
   );
@@ -1019,6 +1025,7 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
     cycle: "월간",
     note: "",
     created: "2026-03-01",
+    guideArea: "",
   });
   const locations = [place("A", "장소A", "김"), place("B", "장소B", "박"), place("C", "장소C", "최"), place("D", "장소D", "이"), place("E", "장소E", "정"), place("F", "장소F", "한", false)];
   const row = (partial: Partial<Fault> & Pick<Fault, "id" | "locId" | "status" | "at">): Fault => ({
@@ -1038,6 +1045,7 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
     afterUrl: "",
     doneAt: "",
     doneNote: "",
+    fixNote: "",
     urgent: false,
     method: "",
     test: false,
@@ -1074,4 +1082,70 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
   });
   assert.equal(cleared.missedPlaces, 0);
   assert.equal(reminderText(cleared).includes("아직 점검하지 않은"), false);
+});
+
+test("점검 안내 항목은 제목과 확인할 것이 있다", () => {
+  const items = allGuideItems();
+  assert.equal(items.length, 65);
+  assert.equal(new Set(items.map((item) => item.id)).size, 65);
+  for (const item of items) {
+    assert.ok(item.title.trim(), item.id);
+    assert.ok(item.checks.length >= 1 && item.checks.every((line) => line.trim()), item.id);
+  }
+  assert.equal(suggestGuideArea("과학실"), "실험실");
+  assert.equal(suggestGuideArea("급식실"), "급식실");
+  assert.equal(suggestGuideArea("교무실"), "관리실");
+  assert.equal(suggestGuideArea("행정실"), "관리실");
+  assert.equal(suggestGuideArea("화장실"), "교실");
+  assert.equal(suggestGuideArea("복도"), "교실");
+  assert.equal(suggestGuideArea("놀이터"), "놀이시설");
+  assert.ok(items.every((item) => Array.isArray(item.photos)));
+  const absorbed = absorbGuideJson(INSPECTION_GUIDE, {
+    items: [
+      { id: "1.1.1", photos: ["1.1.1-a.webp", { file: "guide/1.1.1-b.webp", caption: "균열" }] },
+      { id: "없는항목", photos: ["skip.webp"] },
+    ],
+  });
+  const floor = absorbed.flatMap((area) => area.groups.flatMap((group) => group.items)).find((item) => item.id === "1.1.1");
+  assert.equal(floor?.title.includes("교실 바닥"), true);
+  assert.equal(floor?.photos.length, 2);
+  assert.match(floor?.photos[0]?.src || "", /\/guide\/1\.1\.1-a\.webp$/);
+  assert.equal(floor?.photos[1]?.caption, "균열");
+  assert.equal(absorbed.flatMap((area) => area.groups.flatMap((group) => group.items)).length, 65);
+});
+
+test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남는다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "현덕초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "2468",
+    office: "경기도평택교육지원청",
+  });
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(loaded.settings.office, "경기도평택교육지원청");
+  const record = { ...sampleFault("note-1"), fixNote: "화장실 세면대 수도꼭지 누수를 수리했습니다.", locId: "L004", location: "화장실" };
+  await appendRecord(api, connection.spreadsheetId, record);
+  const again = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(again.records.find((row) => row.id === "note-1")?.fixNote, "화장실 세면대 수도꼭지 누수를 수리했습니다.");
+  assert.equal(again.locations.find((loc) => loc.place === "과학실")?.guideArea, "실험실");
+  const handover = await copySchool(api, connection.spreadsheetId, { email: "kim@happy.school.kr", name: "김민지" }, "1357");
+  const copied = await loadSchool(api, handover.connection.spreadsheetId);
+  assert.equal(copied.settings.office, "경기도평택교육지원청");
+  assert.equal(copied.records.find((row) => row.id === "note-1")?.fixNote, "화장실 세면대 수도꼭지 누수를 수리했습니다.");
+  assert.equal(copied.locations.find((loc) => loc.place === "과학실")?.guideArea, "실험실");
+  const book = books.get(connection.spreadsheetId);
+  const settings = book?.get("설정");
+  const officeRow = settings?.findIndex((row) => row[0] === "관할교육지원청") ?? -1;
+  if (settings && officeRow >= 0) settings.splice(officeRow, 1);
+  const records = book?.get("점검기록");
+  const recordRow = records?.find((row) => row[0] === "note-1");
+  if (recordRow) recordRow.length = 23;
+  const legacy = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(legacy.settings.office, "");
+  assert.equal(legacy.records.find((row) => row.id === "note-1")?.fixNote, "");
+  const headed = book?.get("점검기록")?.[0] || [];
+  assert.equal(headed.at(-1), "조치수정내용");
+  const placeHeader = book?.get("위치")?.[0] || [];
+  assert.equal(placeHeader.at(-1), "안내분야");
 });
