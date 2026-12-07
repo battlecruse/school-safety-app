@@ -42,7 +42,7 @@ import {
   uploadEvidenceFile,
   uploadPhoto,
 } from "../src/lib/school-data";
-import { applyCopiedChecklists, applyCopiedFiles, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
+import { applyCopiedChecklists, applyCopiedFiles, grantedRetryId, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
 import { blankLocation } from "../src/lib/school-data";
 import type { Fault, Location } from "../src/lib/types";
 
@@ -603,6 +603,9 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
     },
     new Map(),
   );
+  assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, [{ id: "new", name: "a.jpg" }]), "new");
+  assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, [{ id: "old", name: "other.jpg" }]), "old");
+  assert.equal(grantedRetryId({ sourceId: "old", name: "a.jpg" }, []), "");
   assert.equal(relinked.records[0]?.beforeId, "copy-photo");
   assert.equal(relinked.records[0]?.beforeUrl, "https://drive.google.com/thumbnail?id=copy-photo&sz=w1280");
 });
@@ -1094,6 +1097,20 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
   });
   assert.equal(cleared.missedPlaces, 0);
   assert.equal(reminderText(cleared).includes("아직 점검하지 않은"), false);
+  const later = place("G", "장소G", "오");
+  later.created = "2027-01-02";
+  const withLater = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations: [...locations, later], records });
+  assert.equal(withLater.activePlaces, december.activePlaces);
+  assert.equal(withLater.missedPlaces, december.missedPlaces);
+  const withRetired = monthSnapshot({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations,
+    records: [...records, row({ id: "f", locId: "F", status: "양호", at: "2026-12-10T12:00:00.000Z" })],
+  });
+  assert.equal(withRetired.checkedPlaces, 5);
+  assert.equal(withRetired.okPlaces, 2);
+  assert.equal(withRetired.places.some((item) => item.locId === "F"), true);
 });
 
 test("점검 안내 항목은 제목과 확인할 것이 있다", () => {

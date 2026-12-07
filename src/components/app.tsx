@@ -1157,24 +1157,28 @@ function useSchoolApp(): AppModel {
             afterUrl = uploaded.url;
           }
         }
-        const next = current.records.map((row) => {
+        const target = current.records.find((row) => row.id === id);
+        if (!target) return;
+        const note = patch.fixNote !== undefined ? clipFixNote(patch.fixNote) : undefined;
+        const base = note !== undefined ? spreadFixNote(current.records, target.locId, monthKey(target.at), note, "replace", target.test) : current.records;
+        const next = base.map((row) => {
           if (row.id !== id) return row;
           return {
             ...row,
             status: patch.status,
             doneNote: patch.note || row.doneNote,
-            fixNote: patch.fixNote !== undefined ? clipFixNote(patch.fixNote) : row.fixNote,
+            fixNote: note !== undefined ? note : row.fixNote,
             doneAt: patch.status === "완료" ? nowIso() : row.doneAt,
             afterId: afterId || row.afterId,
             afterUrl: afterUrl || row.afterUrl,
           };
         });
-        const updated = next.find((row) => row.id === id);
+        const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote || row.id === id);
         await persist({ records: next });
-        if (!current.demo && current.connection && updated) {
+        if (!current.demo && current.connection && changed.length) {
           const token = await apiToken(false);
           if (adminMode) await ensureFresh(token);
-          await saveRecords({ token }, current.connection.spreadsheetId, [updated]);
+          await saveRecords({ token }, current.connection.spreadsheetId, changed);
           await pullLatest(token);
         }
         if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));

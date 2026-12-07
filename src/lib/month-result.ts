@@ -72,7 +72,12 @@ export function monthSnapshot(input: {
     list.push(row);
     byLoc.set(row.locId, list);
   }
-  const included = input.locations.filter((loc) => loc.active || byLoc.has(loc.id));
+  const roster = input.locations.filter((loc) => {
+    if (byLoc.has(loc.id)) return true;
+    if (!loc.active) return false;
+    return !loc.created || loc.created <= to;
+  });
+  const included = roster;
   const places = included.map((loc) => {
     const rows = byLoc.get(loc.id) || [];
     let last = "";
@@ -107,7 +112,7 @@ export function monthSnapshot(input: {
     }
     return 0;
   });
-  const active = input.locations.filter((loc) => loc.active);
+  const active = roster;
   const activeResult = (loc: Location) => resultOf(byLoc.get(loc.id) || []);
   const checkedPlaces = active.filter((loc) => (byLoc.get(loc.id) || []).length > 0).length;
   const faults = inMonth

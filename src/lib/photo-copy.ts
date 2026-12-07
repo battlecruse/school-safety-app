@@ -57,6 +57,13 @@ type Job = {
   evidenceItem?: string;
 };
 
+export function grantedRetryId(job: { sourceId: string; name: string }, files: { id?: string; name?: string }[]) {
+  const same = files.find((file) => file.id && file.id === job.sourceId);
+  if (same?.id) return same.id;
+  const named = files.find((file) => file.id && file.name && file.name === job.name);
+  return named?.id || "";
+}
+
 export function driveIdFromUrl(url: string) {
   const folder = url.match(/\/folders\/([a-zA-Z0-9_-]+)/);
   if (folder) return folder[1];
@@ -463,7 +470,9 @@ export async function copySchoolFiles(
   const destIds = new Set(Object.values(map.copied).map((item) => item.id));
   const photoFolderId = dest.photoFolderId || (await ensureFolder(api, dest.rootFolderId, PHOTO_FOLDER_NAME));
   const folders = await folderJobs(api, map.sourceRootId, source.snapshot.legal);
-  const linkedEvidence = map.sourceRootId ? { jobs: [], failures: [] } : await jobsFromEvidenceLinks(api, source.snapshot.legal, dest.rootFolderId);
+  const linkedEvidence = folders.jobs.some((job) => job.dest === "evidence")
+    ? { jobs: [], failures: [] }
+    : await jobsFromEvidenceLinks(api, source.snapshot.legal, dest.rootFolderId);
   const jobs = dedupe([
     ...photoJobs(source.snapshot.records, destIds),
     ...checklistJobs(source.snapshot.checklists || [], destIds),
@@ -531,11 +540,27 @@ export async function copySchoolFiles(
   }
   if (pending.length && options?.requestFolderAccess) {
     const granted = await options.requestFolderAccess().catch(() => []);
-    if (granted.length) {
-      for (const job of pending) {
-        const made = await one(job);
-        if (made) failed.delete(job.key);
+    const listed: { id?: string; name?: string }[] = [];
+    for (const folderId of granted) {
+      const children = await driveListAll(fetchOf(api), api.token, `'${folderId}' in parents and trashed = false`).catch(() => []);
+      for (const child of children) {
+        if (!child.id || child.mimeType === FOLDER) {
+          if (child.id && child.mimeType === FOLDER) {
+            const nested = await driveListAll(fetchOf(api), api.token, `'${child.id}' in parents and trashed = false`).catch(() => []);
+            listed.push(...nested.filter((file) => file.mimeType !== FOLDER));
+          }
+          continue;
+        }
+        listed.push(child);
       }
+    }
+    for (const job of pending) {
+      const sourceId = grantedRetryId(job, listed);
+      const made = sourceId ? await tryCopy(api, { ...job, sourceId }, await folderFor(job)) : await one(job);
+      if (!made) continue;
+      map.copied[job.key] = made;
+      mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
+      failed.delete(job.key);
     }
   }
   const copiedKeys = new Set(Object.keys(map.copied));
