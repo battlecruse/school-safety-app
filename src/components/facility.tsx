@@ -909,7 +909,9 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         {snap.missedByOwner.length ? snap.missedByOwner.map((group) => (
           <div key={`${group.owner}-${group.ownerEmail}`} className="row"><div className="nm">{group.owner}<small>{group.places.join(", ")}</small></div></div>
         )) : <p className="note">이 달에 미점검 장소가 없어요.</p>}
-        <button className="btn ghost" type="button" onClick={() => void navigator.clipboard.writeText(reminderText(snap)).then(() => setCopied("안내문을 복사했어요."))}>미점검 알림 문구 복사</button>
+        {snap.missedByOwner.length ? (
+          <button className="btn ghost" type="button" onClick={() => void navigator.clipboard.writeText(reminderText(snap)).then(() => setCopied("안내문을 복사했어요."))}>미점검 알림 문구 복사</button>
+        ) : null}
         {copied ? <p className="note">{copied}</p> : null}
       </details>
       <div className="card"><h4>{monthNo}월 분야별 고장</h4>

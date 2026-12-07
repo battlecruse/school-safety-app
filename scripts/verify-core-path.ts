@@ -1066,4 +1066,12 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
   assert.equal(november.faults.some((item) => item.id === "b"), false);
   assert.match(reminderText(december), /장소C/);
   assert.match(reminderText(december), /최/);
+  const cleared = monthSnapshot({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations: [locations[0]],
+    records: [records[0]],
+  });
+  assert.equal(cleared.missedPlaces, 0);
+  assert.equal(reminderText(cleared).includes("아직 점검하지 않은"), false);
 });

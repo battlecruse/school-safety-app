@@ -150,6 +150,7 @@ export function monthSnapshot(input: {
 }
 
 export function reminderText(snapshot: MonthSnapshot) {
+  if (!snapshot.missedByOwner.length) return `${snapshot.school} 안전점검\n${snapshot.label}에는 미점검 장소가 없어요.`;
   const lines = [`${snapshot.school} 안전점검`, `${snapshot.label}에 아직 점검하지 않은 장소예요.`];
   for (const group of snapshot.missedByOwner) {
     for (const place of group.places) lines.push(`• ${place} (${group.owner})`);
