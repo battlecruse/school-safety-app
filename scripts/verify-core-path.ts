@@ -8,6 +8,10 @@ import { withBase } from "../src/lib/base-path";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
+import { buildGongmun } from "../src/lib/gongmun";
+import { monthSnapshot, reminderText } from "../src/lib/month-result";
+import { buildDocx, buildHwpx, zipText } from "../src/lib/office-export";
+import { embedReportPhotos } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -158,7 +162,7 @@ const fetchImpl: Fetcher = async (input, init) => {
     if (body.mimeType === "application/json" && jsonBody) file.bytes = new TextEncoder().encode(jsonBody[1]);
     else file.bytes = new Uint8Array([1, 2, 3, 4]);
     files.set(file.id, file);
-    assert.ok(text.includes("image/jpeg") || text.includes("application/pdf") || text.includes("application/json"));
+    assert.ok(text.includes("image/jpeg") || text.includes("application/pdf") || text.includes("application/json") || text.includes("wordprocessingml") || text.includes("application/hwp+zip"));
     assert.ok(blob.size > 20);
     return json(200, { id: file.id, name: file.name });
   }
@@ -835,13 +839,13 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     today: "2026-12-04",
     author: "safety.admin@gmail.com",
   });
-  assert.match(built.html, /2026학년도 현덕초등학교 시설 안전점검 보고서/);
+  assert.match(built.html, /2026학년도 현덕초등학교 12월 시설 안전점검 결과 보고/);
   assert.match(built.html, /점검 장소/);
   assert.match(built.html, /점검한 장소/);
   assert.match(built.html, /이상 없음/);
   assert.match(built.html, /이상 발견/);
   assert.match(built.html, /조치 완료/);
-  assert.match(built.html, /현재 미조치/);
+  assert.match(built.html, /미조치/);
   assert.match(built.html, /담당자별 점검 현황/);
   assert.match(built.html, /2026년 12월 \(2026-12-01 ~ 2026-12-31\)/);
   assert.match(built.html, /장소별 점검 현황/);
@@ -849,7 +853,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.match(built.html, /조치중/);
   assert.match(built.html, /콘센트 파손 \(긴급\)/);
   assert.equal(built.html.includes(">접수<"), false);
-  assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검보고서_2026-12_그록.pdf");
+  assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검결과보고_2026-12_그록.pdf");
   const year = buildReport({
     school: "현덕초등학교",
     yearMode: "school",
@@ -997,4 +1001,268 @@ test("관리기록 탭이 없으면 원본 머리글로 만들고 같은 칸에 
   assert.ok(appended);
   assert.match(appended.body, /학교 설정/);
   assert.match(decodeURIComponent(appended.url), /관리기록/);
+});
+
+test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () => {
+  const place = (id: string, name: string, owner: string, active = true): Location => ({
+    id,
+    type: "교내",
+    building: "본관",
+    floor: "1층",
+    place: name,
+    owner,
+    ownerEmail: `${owner}@school.kr`,
+    fav: false,
+    active,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "전기",
+    cycle: "월간",
+    note: "",
+    created: "2026-03-01",
+  });
+  const locations = [place("A", "장소A", "김"), place("B", "장소B", "박"), place("C", "장소C", "최"), place("D", "장소D", "이"), place("E", "장소E", "정"), place("F", "장소F", "한", false)];
+  const row = (partial: Partial<Fault> & Pick<Fault, "id" | "locId" | "status" | "at">): Fault => ({
+    checker: "김",
+    locType: "교내",
+    location: locations.find((item) => item.id === partial.locId)?.place || partial.locId,
+    field: "전기",
+    item: "이상",
+    etc: "",
+    memo: "",
+    due: "",
+    owner: "김",
+    ownerEmail: "",
+    beforeId: "",
+    beforeUrl: "",
+    afterId: "",
+    afterUrl: "",
+    doneAt: "",
+    doneNote: "",
+    urgent: false,
+    method: "",
+    test: false,
+    ...partial,
+  });
+  const records = [
+    row({ id: "a", locId: "A", status: "양호", at: "2026-12-10T12:00:00.000Z" }),
+    row({ id: "b", locId: "B", status: "접수", at: "2026-12-11T12:00:00.000Z" }),
+    row({ id: "d", locId: "D", status: "수리중", at: "2026-12-12T12:00:00.000Z", doneNote: "교체함" }),
+    row({ id: "e", locId: "E", status: "완료", at: "2026-12-09T12:00:00.000Z", doneAt: "2026-12-13T12:00:00.000Z" }),
+    row({ id: "c-test", locId: "C", status: "접수", at: "2026-12-08T12:00:00.000Z", test: true }),
+    row({ id: "nov", locId: "A", status: "양호", at: "2026-11-15T12:00:00.000Z" }),
+  ];
+  const december = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations, records });
+  assert.equal(december.checkedPlaces, 4);
+  assert.equal(december.missedPlaces, 1);
+  assert.equal(december.badPlaces, 3);
+  assert.equal(december.okPlaces, 1);
+  assert.equal(december.openFaults, 2);
+  assert.equal(december.doneFaults, 1);
+  assert.equal(december.completionPct, 80);
+  assert.deepEqual(december.places.map((item) => item.locId), ["B", "D", "E", "C", "A"]);
+  assert.equal(december.faults.some((item) => item.test), false);
+  const november = monthSnapshot({ school: "현덕초등학교", ym: "2026-11", locations, records });
+  assert.equal(november.checkedPlaces, 1);
+  assert.equal(november.faults.some((item) => item.id === "b"), false);
+  assert.match(reminderText(december), /장소C/);
+  assert.match(reminderText(december), /최/);
+});
+
+test("결과 보고서에는 그 달의 조치 내용과 사진만 들어간다", () => {
+  const loc: Location = {
+    id: "L1",
+    type: "교내",
+    building: "본관",
+    floor: "1층",
+    place: "과학실",
+    owner: "최도윤",
+    ownerEmail: "",
+    fav: false,
+    active: true,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "전기",
+    cycle: "월간",
+    note: "",
+    created: "",
+  };
+  const base: Fault = {
+    id: "open",
+    at: "2026-12-04T12:00:00.000Z",
+    checker: "최도윤",
+    locType: "교내",
+    location: "과학실",
+    field: "전기",
+    item: "<script>alert(1)</script>",
+    etc: "",
+    memo: "실험대",
+    status: "수리중",
+    due: "2026-12-20",
+    owner: "최도윤",
+    ownerEmail: "",
+    beforeId: "",
+    beforeUrl: "data:image/jpeg;base64,abc",
+    afterId: "",
+    afterUrl: "",
+    doneAt: "",
+    doneNote: "업체 연락함",
+    locId: "L1",
+    urgent: false,
+    method: "업체 수리",
+    test: false,
+  };
+  const done: Fault = { ...base, id: "done", status: "완료", item: "전등", doneAt: "2026-12-06T12:00:00.000Z", doneNote: "교체함", beforeUrl: "", method: "" };
+  const older: Fault = { ...base, id: "old", at: "2026-11-02T12:00:00.000Z", status: "접수", doneNote: "", method: "" };
+  const built = buildReport({
+    school: "현덕초등학교",
+    yearMode: "school",
+    locations: [loc],
+    records: [base, done, older],
+    kind: "month",
+    ym: "2026-12",
+    today: "2026-12-07",
+    signature: false,
+  });
+  assert.match(built.html, /업체 연락함/);
+  assert.match(built.html, /업체 수리/);
+  assert.match(built.html, /&lt;script&gt;/);
+  assert.equal(built.html.includes("<script>"), false);
+  assert.match(built.html, /2026-12-06/);
+  assert.match(built.html, /<b>1<\/b>미조치/);
+  assert.equal(built.html.includes("점검 책임자"), false);
+  assert.match(built.html, /<img src="data:image\/jpeg/);
+  assert.match(built.html, /사진 없음/);
+  assert.match(built.filename, /결과보고/);
+  assert.match(built.filename, /2026-12/);
+  assert.match(built.filename, /현덕초등학교/);
+});
+
+test("결과 사진 임베드는 드라이브 API만 쓰고 권한 없는 칸은 비운다", async () => {
+  files.set("photo-ok", {
+    id: "photo-ok",
+    name: "before.jpg",
+    mimeType: "image/jpeg",
+    parents: [],
+    trashed: false,
+    appProperties: {},
+    bytes: Uint8Array.from([255, 216, 255, 217]),
+  });
+  files.set("photo-no", {
+    id: "photo-no",
+    name: "after.jpg",
+    mimeType: "image/jpeg",
+    parents: [],
+    trashed: false,
+    appProperties: { blockRead: "1" },
+    bytes: Uint8Array.from([1]),
+  });
+  let google = 0;
+  let downloads = 0;
+  const wrapped: Fetcher = async (input, init) => {
+    const url = new URL(String(input));
+    if (url.hostname === "drive.google.com") google += 1;
+    if (url.searchParams.get("alt") === "media") downloads += 1;
+    return fetchImpl(input, init);
+  };
+  const html = [
+    '<div class="ph" data-photo-id="photo-ok" data-photo-url="">사진 없음</div>',
+    '<div class="ph" data-photo-id="" data-photo-url="https://drive.google.com/thumbnail?id=photo-ok&amp;sz=w1280">사진 없음</div>',
+    '<div class="ph" data-photo-id="photo-no" data-photo-url="https://drive.google.com/thumbnail?id=photo-no&amp;sz=w1280">사진 없음</div>',
+  ].join("");
+  const next = await embedReportPhotos(html, [], { token: "test-token", fetchImpl: wrapped });
+  assert.equal(google, 0);
+  assert.ok(downloads >= 2);
+  assert.match(next, /data:image\/jpeg/);
+  assert.match(next, /사진 없음/);
+});
+
+test("공문 초안은 기안문 항목과 결과 숫자를 담는다", () => {
+  const loc: Location = {
+    id: "L1",
+    type: "교내",
+    building: "",
+    floor: "",
+    place: "과학실",
+    owner: "최",
+    ownerEmail: "",
+    fav: false,
+    active: true,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "",
+    cycle: "월간",
+    note: "",
+    created: "",
+  };
+  const fault: Fault = {
+    id: "b",
+    at: "2026-12-04T12:00:00.000Z",
+    checker: "최",
+    locType: "교내",
+    location: "과학실",
+    field: "전기",
+    item: "콘센트",
+    etc: "",
+    memo: "",
+    status: "접수",
+    due: "",
+    owner: "최",
+    ownerEmail: "",
+    beforeId: "",
+    beforeUrl: "",
+    afterId: "",
+    afterUrl: "",
+    doneAt: "",
+    doneNote: "교체함",
+    locId: "L1",
+    urgent: false,
+    method: "",
+    test: false,
+  };
+  const snapshot = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations: [loc], records: [fault] });
+  const draft = buildGongmun({
+    snapshot,
+    pdfFilename: "2026학년도_현덕초등학교_안전점검결과보고_2026-12_그록.pdf",
+    receiver: "교육장",
+    related: "관련 공문 1호",
+    sender: "현덕초등학교장",
+    drafter: "김민지",
+    today: "2026-12-07",
+  });
+  assert.equal(draft.title, "2026년 12월 학교 시설 안전점검 결과 보고");
+  for (const text of ["목적", "기간", "대상", "결과 요약", "조치 계획", "붙임", "2026학년도_현덕초등학교_안전점검결과보고_2026-12_그록.pdf", "끝.", "현덕초등학교", "현덕초등학교장", "교육장", "관련 공문 1호"]) {
+    assert.match(draft.bodyText, new RegExp(text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  }
+  assert.ok(draft.bodyText.indexOf("1. ") < draft.bodyText.indexOf("가. "));
+  assert.ok(draft.bodyText.indexOf("가. ") < draft.bodyText.indexOf("1) "));
+  assert.match(draft.bodyText, /과학실/);
+  assert.match(draft.bodyText, new RegExp(String(snapshot.checkedPlaces)));
+  const clear = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations: [loc], records: [{ ...fault, status: "양호", doneNote: "" }] });
+  const doneDraft = buildGongmun({ snapshot: clear, pdfFilename: "결과.pdf", today: "2026-12-07" });
+  assert.match(doneDraft.bodyText, /조치는 완료하였습니다/);
+  assert.equal(doneDraft.bodyText.includes("담당자에게 안내"), false);
+});
+
+test("공문 docx와 hwpx는 본문을 넣고 자리표시자를 남기지 않는다", async () => {
+  const body = "제목: 2026년 12월 학교 시설 안전점검 결과 보고\n<script>";
+  const docx = await buildDocx(body);
+  const docxBytes = new Uint8Array(await docx.arrayBuffer());
+  assert.equal(docxBytes[0], 0x50);
+  assert.equal(docxBytes[1], 0x4b);
+  assert.match(await zipText(docx, "word/document.xml"), /2026년 12월 학교 시설 안전점검 결과 보고/);
+  assert.match(await zipText(docx, "word/document.xml"), /&lt;script&gt;/);
+  const template = readFileSync(new URL("../public/templates/gongmun-result.hwpx", import.meta.url));
+  const hwpx = await buildHwpx(`${body}\n둘째 줄`, template.buffer.slice(template.byteOffset, template.byteOffset + template.byteLength));
+  const section = await zipText(hwpx, "Contents/section0.xml");
+  assert.equal(section.includes("[[BODY]]"), false);
+  assert.match(section, /&lt;script&gt;/);
+  assert.equal(section.includes("<script>"), false);
+  assert.match(section, /둘째 줄/);
 });

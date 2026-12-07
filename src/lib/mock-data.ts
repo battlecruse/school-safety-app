@@ -1,3 +1,4 @@
+import { withBase } from "./base-path";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { addDays, hashPin, localDay } from "./format";
 import { defaultSettings, type AccountKind, type Fault, type Person, type SchoolSnapshot, type User } from "./types";
@@ -109,7 +110,7 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       owner: "최도윤",
       ownerEmail: "choi@happy.school.kr",
       beforeId: "",
-      beforeUrl: "",
+      beforeUrl: withBase("/demo/before-outlet.jpg"),
       afterId: "",
       afterUrl: "",
       doneAt: "",
@@ -134,9 +135,9 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       owner: "박서준",
       ownerEmail: "park@happy.school.kr",
       beforeId: "",
-      beforeUrl: "",
+      beforeUrl: withBase("/demo/before-tile.jpg"),
       afterId: "",
-      afterUrl: "",
+      afterUrl: withBase("/demo/after-tile.jpg"),
       doneAt: "",
       doneNote: "업체 연락함",
       locId: "L004",
@@ -193,6 +194,31 @@ export async function buildDemo(kind: AccountKind = "gmail") {
       urgent: false,
       method: "",
       test: true,
+    },
+    {
+      id: "r-light",
+      at: daysAgo(6),
+      checker: "박서준",
+      locType: "교내",
+      location: "본관 2층 1학년 1반",
+      field: "전기",
+      item: "형광등·LED 깜빡임·불량",
+      etc: "",
+      memo: "",
+      status: "완료",
+      due: addDays(today, -1),
+      owner: "박서준",
+      ownerEmail: "park@happy.school.kr",
+      beforeId: "",
+      beforeUrl: withBase("/demo/before-light.jpg"),
+      afterId: "",
+      afterUrl: withBase("/demo/after-light.jpg"),
+      doneAt: daysAgo(1),
+      doneNote: "전등 교체함",
+      locId: "L003",
+      urgent: false,
+      method: "자체 조치",
+      test: false,
     },
   ];
   const snapshot: SchoolSnapshot = {

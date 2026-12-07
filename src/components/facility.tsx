@@ -3,13 +3,15 @@
 import { useState } from "react";
 import { APP_NAME, DEVELOPER_EMAIL, developerContact, shortVersion } from "@/lib/appInfo";
 import { FIELD_ICON } from "@/lib/catalog";
-import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
+import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearLabel, type CycleState } from "@/lib/format";
+import { monthSnapshot, reminderText } from "@/lib/month-result";
+import { recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
 import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
-import { AdminReports } from "./reports";
+import { AdminReports, ResultReport } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
@@ -812,13 +814,13 @@ function FaultDetail({
 function Dash() {
   const app = useApp();
   const settings = app.settings!;
-  const active = app.locations.filter((loc) => loc.active);
-  const states = active.map((loc) => ({ loc, st: placeCycle(loc, app.records, settings.checkDay) }));
-  const done = states.filter((row) => row.st.state === "done").length;
-  const open = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test);
-  const month = localDay(new Date().toISOString()).slice(0, 7);
-  const doneMonth = app.records.filter((row) => !row.test && row.status === "완료" && localDay(row.at).slice(0, 7) === month).length;
-  const fields = FIELDS.map((field) => ({ field, n: open.filter((row) => row.field === field).length })).filter((row) => row.n);
+  const [ym, setYm] = useState(monthKey(new Date()));
+  const [flow, setFlow] = useState(false);
+  const [copied, setCopied] = useState("");
+  const today = localDay(new Date().toISOString());
+  const snap = monthSnapshot({ school: settings.schoolName, ym, locations: app.locations, records: app.records, today });
+  const overdue = snap.faults.filter((row) => row.due && row.due < today && row.status !== "완료").length;
+  const fields = FIELDS.map((field) => ({ field, n: snap.faults.filter((row) => row.field === field).length })).filter((row) => row.n);
   const maxField = Math.max(1, ...fields.map((row) => row.n));
   const since = localDay(new Date(Date.now() - 183 * 86400000).toISOString());
   const repeats = new Map<string, number>();
@@ -827,61 +829,72 @@ function Dash() {
     repeats.set(row.location, (repeats.get(row.location) || 0) + 1);
   }
   const repeatRows = [...repeats.entries()].filter(([, count]) => count >= 2).sort((a, b) => b[1] - a[1]);
-  const order = { 미점검: 0, 이상발견: 1, 이상없음: 2 };
-  const monthRows = states
-    .map(({ loc, st }) => ({
-      id: loc.id,
-      name: locText(loc),
-      owner: loc.owner || "미지정",
-      result: st.state !== "done" ? "미점검" : st.lastBad ? "이상발견" : "이상없음",
-    }))
-    .sort((a, b) => order[a.result as keyof typeof order] - order[b.result as keyof typeof order]);
-  const overdue = open.filter((row) => row.due && row.due < localDay(new Date().toISOString())).length;
   const circ = 2 * Math.PI * 34;
-  const rate = active.length ? Math.round((done / active.length) * 100) : 0;
-  const arc = active.length ? (done / active.length) * circ : 0;
-  const checkDue = periodOf("월간", localDay(new Date().toISOString()), settings.checkDay).due;
-  const remindDue = addDays(checkDue, settings.followDays || 0);
-  const slash = (ymd: string) => ymd.slice(5).replace("-", "/");
-  const newN = open.filter((row) => row.status === "접수").length;
-  const repN = open.filter((row) => row.status === "수리중").length;
+  const arc = snap.activePlaces ? (snap.checkedPlaces / snap.activePlaces) * circ : 0;
+  const current = ym === monthKey(new Date());
+  const monthNo = Number(ym.slice(5, 7));
   return (
     <div>
-      <div className="stats">
-        <div className="stat blue"><b>{open.length}</b><small>미처리</small></div>
+      <div className="card">
+        <label className="note" style={{ display: "block" }}>
+          월
+          <select aria-label="월" value={ym} onChange={(event) => setYm(event.target.value)} style={{ display: "block", width: "100%", marginTop: 6, minHeight: 44, padding: "8px 12px", borderRadius: 12, border: "1px solid var(--line2)", background: "var(--card)", color: "var(--text)" }}>
+            {recentMonths().map((month) => <option key={month} value={month}>{month}</option>)}
+          </select>
+        </label>
+      </div>
+      <div className="stats" style={{ marginTop: 12 }}>
+        <div className="stat blue"><b>{snap.openFaults}</b><small>미처리</small></div>
         <div className="stat red"><b>{overdue}</b><small>기한 지남</small></div>
-        <div className="stat green"><b>{doneMonth}</b><small>이번 달 완료</small></div>
+        <div className="stat green"><b>{snap.doneFaults}</b><small>{current ? "이번 달 완료" : `${monthNo}월 완료`}</small></div>
       </div>
       <div className="card" style={{ marginTop: 12 }}>
+        <h4>{snap.label} 점검 결과</h4>
         <div className="donut">
           <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden>
             <circle cx="44" cy="44" r="34" fill="none" stroke="var(--gray-bg)" strokeWidth="10" />
             <circle cx="44" cy="44" r="34" fill="none" stroke="var(--green)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
-            <text x="44" y="49" textAnchor="middle" fontSize="18" fontWeight="800" fill="var(--text)">{rate}%</text>
+            <text x="44" y="49" textAnchor="middle" fontSize="18" fontWeight="800" fill="var(--text)">{snap.completionPct}%</text>
           </svg>
-          <div className="tx"><b>이번 달 점검 {done}/{active.length}곳</b><small>안전점검일 {slash(checkDue)} · 재알림 {slash(remindDue)}</small>
-            <div className="pills"><span className="pill new">📥 접수 {newN}</span><span className="pill rep">🔧 수리중 {repN}</span></div>
+          <div className="tx"><b>{snap.checkedPlaces}/{snap.activePlaces}곳</b><small>점검한 활성 장소</small>
+            <div className="pills">
+              <span className="pill bad">이상발견 {snap.badPlaces}</span>
+              <span className="pill ok">조치 완료 {snap.doneFaults}</span>
+              <span className="pill new">미조치 {snap.openFaults}</span>
+              <span className="pill gray">미점검 장소 {snap.missedPlaces}</span>
+            </div>
           </div>
         </div>
       </div>
-      <div className="card"><h4>장소별 점검 현황 <small>미점검 먼저</small></h4>
-        {monthRows.map((row) => {
-          const loc = active.find((item) => item.id === row.id);
+      <div className="card"><h4>장소별 점검 현황 <small>문제 장소 먼저</small></h4>
+        {snap.places.map((row) => {
+          const loc = app.locations.find((item) => item.id === row.locId);
           const banned = loc ? isBanned(app.records, loc) : false;
+          const fault = snap.faults.find((item) => item.locId === row.locId);
+          const status = fault ? (fault.status === "수리중" ? "조치중" : fault.status) : "";
           return (
-          <div key={row.id} className="row">
-            <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}</small></div>
+          <div key={row.locId} className="row">
+            <div className="nm">{banned ? "🚫 " : ""}{row.name}<small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small></div>
             {row.result === "이상없음" ? <span className="pill ok">✅ 이상없음</span> : row.result === "이상발견" ? <span className="pill bad">⚠️ 이상발견</span> : <span className="pill gray">⬜ 미점검</span>}
           </div>
           );
         })}
       </div>
-      <div className="card"><h4>이번 달 분야별 고장</h4>
+      <details className="card">
+        <summary style={{ fontWeight: 800, cursor: "pointer" }}>미점검 장소·담당자</summary>
+        {snap.missedByOwner.length ? snap.missedByOwner.map((group) => (
+          <div key={`${group.owner}-${group.ownerEmail}`} className="row"><div className="nm">{group.owner}<small>{group.places.join(", ")}</small></div></div>
+        )) : <p className="note">이 달에 미점검 장소가 없어요.</p>}
+        <button className="btn ghost" type="button" onClick={() => void navigator.clipboard.writeText(reminderText(snap)).then(() => setCopied("안내문을 복사했어요."))}>미점검 알림 문구 복사</button>
+        {copied ? <p className="note">{copied}</p> : null}
+      </details>
+      <div className="card"><h4>{monthNo}월 분야별 고장</h4>
         {fields.length ? fields.map((row) => (
           <div key={row.field} className="hb"><span>{FIELD_ICON[row.field] || ""} {row.field}</span><div className="b"><i style={{ width: `${(row.n / maxField) * 100}%` }} /></div><span className="v">{row.n}건</span></div>
-        )) : <div className="empty" style={{ padding: 12 }}>미처리 고장이 없어요.</div>}
+        )) : <div className="empty" style={{ padding: 12 }}>이 달 고장 기록이 없어요.</div>}
       </div>
-      <div className="card"><h4>🔁 반복 발생 <small>최근 6개월 · 2회 이상</small></h4>
+      <button className="btn" type="button" onClick={() => setFlow(true)}>📋 이 달 결과 보고 만들기</button>
+      <div className="card" style={{ marginTop: 12 }}><h4>🔁 반복 발생 <small>최근 6개월 · 2회 이상</small></h4>
         {repeatRows.length ? repeatRows.map(([name, count]) => (
           <div key={name} className="row"><div className="nm">{name}</div><span className="pill red">{count}회</span></div>
         )) : <div className="empty" style={{ padding: 14 }}><div className="art" style={{ fontSize: 36 }}>👏</div>최근 6개월 동안 반복된 고장이 없어요.</div>}
@@ -896,7 +909,8 @@ function Dash() {
         <button className="btn ghost" type="button" disabled={!app.connection || app.demo} onClick={() => app.connection && window.open(`https://docs.google.com/spreadsheets/d/${app.connection.spreadsheetId}`, "_blank", "noopener")}>📗 구글 시트</button>
         <button className="btn ghost" type="button" onClick={() => document.getElementById("pdf-report")?.scrollIntoView({ behavior: "smooth", block: "start" })}>📄 PDF 보고서</button>
       </div>
-      <AdminReports />
+      <AdminReports ym={ym} onYm={setYm} />
+      {flow ? <ResultReport ym={ym} onClose={() => setFlow(false)} /> : null}
     </div>
   );
 }

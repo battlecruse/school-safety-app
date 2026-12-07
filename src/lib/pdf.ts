@@ -1,4 +1,7 @@
 import { withBase } from "./base-path";
+import { driveDownload, type Fetcher } from "./google-rest";
+import { driveIdFromUrl } from "./photo-copy";
+import type { Fault } from "./types";
 
 const FONT_MARK = /\/\*__FONTS__\*\/@font-face\{[^}]*\}@font-face\{[^}]*\}/;
 
@@ -25,6 +28,58 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
+function attr(value: string) {
+  return value.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+async function blobToData(blob: Blob) {
+  const bytes = new Uint8Array(await blob.arrayBuffer());
+  const type = blob.type.startsWith("image/") ? blob.type : "image/jpeg";
+  return `data:${type};base64,${bytesToBase64(bytes)}`;
+}
+
+function appPhotoUrl(url: string) {
+  return url.startsWith("/") || url.startsWith("data:image/");
+}
+
+async function loadReportPhoto(id: string, url: string, api?: { token: string; fetchImpl?: Fetcher } | null) {
+  if (url.startsWith("data:image/")) return url;
+  const driveId = id || driveIdFromUrl(url);
+  if (driveId && api?.token) {
+    try {
+      const blob = await driveDownload(api.fetchImpl || fetch, api.token, driveId);
+      return blobToData(blob);
+    } catch {
+      return null;
+    }
+  }
+  if (!appPhotoUrl(url) || url.includes("drive.google.com")) return null;
+  try {
+    const response = await fetch(url);
+    if (!response.ok) return null;
+    return blobToData(await response.blob());
+  } catch {
+    return null;
+  }
+}
+
+export async function embedReportPhotos(html: string, records: Fault[], api?: { token: string; fetchImpl?: Fetcher } | null) {
+  const known = new Map<string, string>();
+  for (const row of records) {
+    if (row.beforeId && row.beforeUrl) known.set(row.beforeId, row.beforeUrl);
+    if (row.afterId && row.afterUrl) known.set(row.afterId, row.afterUrl);
+  }
+  const pattern = /<div class="ph" data-photo-id="([^"]*)" data-photo-url="([^"]*)">사진 없음<\/div>/g;
+  let next = html;
+  for (const match of html.matchAll(pattern)) {
+    const id = attr(match[1]);
+    const data = await loadReportPhoto(id, attr(match[2]) || known.get(id) || "", api);
+    if (!data) continue;
+    next = next.replace(match[0], `<img src="${data}" alt="">`);
+  }
+  return next;
+}
+
 async function paintPdf(doc: Document) {
   await doc.fonts.load('400 16px "Noto Sans KR"');
   await doc.fonts.load('700 18px "Noto Sans KR"');
@@ -47,7 +102,7 @@ async function paintPdf(doc: Document) {
   if (!context) throw new Error("보고서를 그리지 못했습니다.");
   let offset = 0;
   let page = 0;
-  while (offset < canvas.height && page < 24) {
+  while (offset < canvas.height && page < 40) {
     const slice = Math.min(pageHeightPx, canvas.height - offset);
     pageCanvas.width = canvas.width;
     pageCanvas.height = slice;

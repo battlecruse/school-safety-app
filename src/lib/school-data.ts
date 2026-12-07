@@ -782,9 +782,16 @@ export async function uploadDriveFile(api: Api, folderId: string, bytes: Blob, f
   return { id: created.id, url: `https://drive.google.com/file/d/${created.id}/view` };
 }
 
+function reportFileMime(filename: string) {
+  const lower = filename.toLowerCase();
+  if (lower.endsWith(".docx")) return "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+  if (lower.endsWith(".hwpx")) return "application/hwp+zip";
+  return "application/pdf";
+}
+
 export async function saveReportPdf(api: Api, rootId: string, bytes: Blob, filename: string) {
   const folderId = await ensureChildFolder(api, rootId, REPORT_FOLDER_NAME);
-  return uploadDriveFile(api, folderId, bytes, filename, "application/pdf");
+  return uploadDriveFile(api, folderId, bytes, filename, reportFileMime(filename));
 }
 
 export async function uploadEvidenceFile(api: Api, rootId: string, itemName: string, bytes: Blob, filename: string, mime: string) {
