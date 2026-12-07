@@ -395,9 +395,9 @@ const CSS = [
   `.report-pdf-sheet .chip.x{border-color:#b91c1c;background:#fef2f2;color:#991b1b}`,
   `.report-pdf-sheet .chip.b{color:#64748b;background:#f8fafc;border-color:#cbd5e1}`,
   `.report-pdf-sheet table.finds td,.report-pdf-sheet table.help td{font-size:7.5pt}`,
-  `.report-pdf-sheet .pics{white-space:nowrap}`,
-  `.report-pdf-sheet .pics figure{display:inline-block;margin:0 3px 0 0;text-align:center;font-size:7pt;color:#64748b}`,
-  `.report-pdf-sheet .pics img{width:34px;height:34px;object-fit:cover;border-radius:3px;border:1px solid #e2e8f0;display:block}`,
+  `.report-pdf-sheet .pics{white-space:normal;line-height:1.1}`,
+  `.report-pdf-sheet .pics figure{display:block;margin:0 0 2px;text-align:center;font-size:7pt;color:#64748b}`,
+  `.report-pdf-sheet .pics img{width:28px;height:28px;object-fit:cover;border-radius:3px;border:1px solid #e2e8f0;display:block;margin:0 auto}`,
   `.report-pdf-sheet .sub{display:block;margin-top:2px;font-size:7pt;line-height:1.3;color:#64748b}`,
   `.report-pdf-sheet .para{margin:0;font-size:9pt;line-height:1.6}`,
   `.report-pdf-sheet .note{margin:0 0 3px;font-size:9pt;line-height:1.55}`,
@@ -527,8 +527,8 @@ export function summaryHtml(result: MonthResult, options: { origin?: string; pho
 <p class="tally" data-pdf-block>${tallyLine(result)}</p>
 ${heading("분야별 결과")}<table><tr data-pdf-block="head" data-pdf-table="areas"><th>분야</th><th>장소</th><th>제출</th><th>◯</th><th>△</th><th>✕</th><th>결과</th></tr>${areaRows || '<tr data-pdf-block data-pdf-table="areas"><td colspan="7">분야가 없습니다.</td></tr>'}</table>
 ${heading("장소별 결과")}<table class="places"><colgroup><col style="width:16%"><col style="width:8%"><col style="width:8%"><col style="width:7%"><col style="width:11%"><col style="width:5%"><col style="width:5%"><col style="width:5%"><col style="width:10%"><col style="width:25%"></colgroup><tr data-pdf-block="head" data-pdf-table="places"><th>장소</th><th>분야</th><th>담당</th><th>제출</th><th>제출일</th><th>◯</th><th>△</th><th>✕</th><th>결과</th><th>조치 메모</th></tr>${placeRows || '<tr data-pdf-block data-pdf-table="places"><td colspan="10">장소가 없습니다.</td></tr>'}</table>
-${glance ? `${heading("항목 판정")}${glance}` : result.submitted ? `${heading("항목 판정")}<p class="para" data-pdf-block>제출된 체크리스트가 없어요.</p>` : ""}
-${heading("지적사항 및 조치사항")}<table class="finds"><colgroup><col style="width:4%"><col style="width:12%"><col style="width:11%"><col style="width:14%"><col style="width:6%"><col style="width:16%"><col style="width:9%"><col style="width:14%"><col style="width:8%"><col style="width:6%"></colgroup><tr data-pdf-block="head" data-pdf-table="finds"><th>번호</th><th>장소</th><th>위치·부위</th><th>점검항목</th><th>판정</th><th>지적 내용</th><th>조치 구분</th><th>조치 내용</th><th>상태</th><th>사진</th></tr>${findingRows || `<tr data-pdf-block data-pdf-table="finds"><td colspan="10">${emptyNote}</td></tr>`}</table>
+${glance ? `${heading("항목 판정")}${glance}` : ""}
+${heading("지적사항 및 조치사항")}<table class="finds"><colgroup><col style="width:4%"><col style="width:12%"><col style="width:11%"><col style="width:14%"><col style="width:6%"><col style="width:14%"><col style="width:9%"><col style="width:14%"><col style="width:8%"><col style="width:8%"></colgroup><tr data-pdf-block="head" data-pdf-table="finds"><th>번호</th><th>장소</th><th>위치·부위</th><th>점검항목</th><th>판정</th><th>지적 내용</th><th>조치 구분</th><th>조치 내용</th><th>상태</th><th>사진</th></tr>${findingRows || `<tr data-pdf-block data-pdf-table="finds"><td colspan="10">${emptyNote}</td></tr>`}</table>
 ${help}
 ${heading("미제출 장소")}<p class="para" data-pdf-block>${result.missed.length}곳. ${missed}</p>
 <div data-pdf-block>${heading("향후 조치계획")}<p class="para">${esc(shortPlan(result))}</p></div>

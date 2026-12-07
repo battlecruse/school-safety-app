@@ -1206,6 +1206,8 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   const html = summaryHtml(result, { origin: "https://school.test", photos: true });
   assert.match(html, /바닥 &lt;script&gt; 균열/);
   assert.match(html, /https:\/\/school\.test\/guide\/1\.1\.1-1\.webp/);
+  assert.match(html, /항목 판정/);
+  assert.equal(html.includes("제출된 체크리스트가 없어요"), false);
   assert.match(html, /분야별 결과/);
   assert.match(html, /장소별 결과/);
   assert.match(html, /지적사항 및 조치사항/);
@@ -1310,6 +1312,7 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   const missedLocations = missedNames.map((name, index) => place(`M${index}`, name, "교실"));
   const empty = buildMonthResult({ school: "현덕초등학교", ym: "2026-11", locations: missedLocations, records: [], checklists: [] });
   const emptyHtml = summaryHtml(empty, { photos: false });
+  assert.equal(emptyHtml.includes("항목 판정"), false);
   assert.equal(emptyHtml.includes("기타·총평"), false);
   assert.equal(emptyHtml.includes("사진대지"), false);
   const emptyText = buildGian(empty, "");
