@@ -168,7 +168,7 @@ ${monthTable}
 <h2 data-pdf-block>이상 발견 · 조치 내역</h2><table><tr data-pdf-block="head" data-pdf-table="faults"><th>No</th><th>발견일</th><th>장소</th><th>분야</th><th>내용</th><th>상태</th><th>조치 담당</th><th>완료일</th></tr>${faultRows || '<tr data-pdf-block data-pdf-table="faults"><td colspan="8">이상 발견 기록이 없습니다.</td></tr>'}</table>
 <p class="sign" data-pdf-block>점검 책임자 __________ (인)&nbsp;&nbsp;&nbsp;확인 __________ (인)</p>
 </div></body></html>`;
-  const filename = `${yl}_${fileSafe(school)}_안전점검보고서_${input.kind === "year" ? "연간" : input.ym}_그록.pdf`;
+  const filename = `${yl}_${fileSafe(school)}_안전점검보고서_${input.kind === "year" ? "연간" : input.ym}.pdf`;
   return { html, filename, title, label: period.label, from: period.from, to: period.to };
 }
 

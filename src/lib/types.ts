@@ -185,7 +185,8 @@ export const DATA_VERSION = "6.17.0";
 export const DATA_FOLDER_NAME = "학교안전점검_데이터";
 export const PHOTO_FOLDER_NAME = "안전점검사진";
 export const EVIDENCE_FOLDER_NAME = "증빙서류";
-export const REPORT_FOLDER_NAME = "안전점검보고서PDF_그록";
+export const REPORT_FOLDER_NAME = "안전점검보고서PDF";
+export const REPORT_FOLDER_LEGACY = "안전점검보고서PDF_그록";
 export const SHEET_FILE_NAME = "학교안전점검";
 
 export const SHEET_SETTINGS = "설정";

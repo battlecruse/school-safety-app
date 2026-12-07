@@ -96,6 +96,16 @@ export function yearLabel(mode: YearMode, now = new Date()) {
   return `${start}학년도`;
 }
 
+export function yearBounds(mode: YearMode, now = new Date()) {
+  const year = now.getFullYear();
+  const month = now.getMonth() + 1;
+  if (mode === "cal") return { from: `${year}-01-01`, to: `${year}-12-31` };
+  const start = month >= 3 ? year : year - 1;
+  const end = new Date(start + 1, 2, 0);
+  const day = String(end.getDate()).padStart(2, "0");
+  return { from: `${start}-03-01`, to: `${start + 1}-02-${day}` };
+}
+
 export function locText(loc: Pick<Location, "type" | "building" | "floor" | "place">) {
   if (loc.type === "교외") return loc.place || loc.building;
   const building = loc.building === loc.place ? "" : loc.building;

@@ -22,7 +22,7 @@ const buttonVariants = cva(
       size: {
         default: "h-11 px-4",
         lg: "h-12 px-5 text-base",
-        sm: "h-9 px-3",
+        sm: "min-h-11 px-3",
         icon: "size-10",
       },
     },
@@ -92,11 +92,12 @@ export function Modal({
     <Dialog.Root open={open} onOpenChange={(next) => !next && onClose()}>
       <Dialog.Portal>
         <Dialog.Overlay className="fixed inset-0 z-50 bg-black/40" />
-        <Dialog.Content className="fixed top-1/2 left-1/2 z-50 max-h-[85dvh] w-[min(92vw,28rem)] -translate-x-1/2 -translate-y-1/2 overflow-auto rounded-2xl bg-card p-5 shadow-xl">
+        <Dialog.Content className="modal-sheet">
+          <div className="grab" aria-hidden />
           <div className="flex items-start justify-between gap-3">
-            <Dialog.Title className="text-lg font-semibold">{title}</Dialog.Title>
-            <Dialog.Close className="rounded-lg p-1 text-muted-foreground hover:bg-accent" aria-label="닫기">
-              <X className="size-4" />
+            <Dialog.Title className="text-[17px] font-semibold">{title}</Dialog.Title>
+            <Dialog.Close className="xbtn" aria-label="닫기">
+              <X className="size-5" />
             </Dialog.Close>
           </div>
           <div className="mt-3 text-sm leading-6">{children}</div>

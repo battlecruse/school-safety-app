@@ -10,7 +10,7 @@ export const metadata: Metadata = {
   applicationName: "학교 시설 안전점검",
   manifest: withBase("/manifest.webmanifest"),
   robots: { index: false, follow: false },
-  appleWebApp: { capable: true, title: "학교안전점검", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "안전점검", statusBarStyle: "default" },
   icons: {
     icon: [
       { url: withBase("/icons/icon-192.png"), sizes: "192x192", type: "image/png" },
@@ -21,20 +21,22 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#3b4cca",
+  themeColor: "#3B5BFD",
   width: "device-width",
   initialScale: 1,
   colorScheme: "light dark",
 };
 
 export default function RootLayout({ children }: { children: ReactNode }) {
-  const regular = withBase("/fonts/noto-sans-kr-400.woff2");
-  const bold = withBase("/fonts/noto-sans-kr-700.woff2");
+  const regular = withBase("/fonts/pretendard-400.woff2");
+  const semi = withBase("/fonts/pretendard-600.woff2");
+  const bold = withBase("/fonts/pretendard-700.woff2");
+  const noto = withBase("/fonts/noto-sans-kr-400.woff2");
+  const notoBold = withBase("/fonts/noto-sans-kr-700.woff2");
   return (
     <html lang="ko" className="h-full">
       <head>
-        <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
-        <style>{`@font-face{font-family:"Noto Sans KR";src:url("${regular}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${bold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}`}</style>
+        <style>{`@font-face{font-family:Pretendard;src:url("${regular}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:Pretendard;src:url("${semi}") format("woff2");font-weight:600;font-style:normal;font-display:swap}@font-face{font-family:Pretendard;src:url("${bold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${noto}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${notoBold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}`}</style>
       </head>
       <body className="min-h-full bg-background text-foreground antialiased">
         <Script src={withBase("/config.js")} strategy="beforeInteractive" />

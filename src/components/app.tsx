@@ -51,7 +51,8 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
-import { clipFixNote, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
+import { clipFixNote, REPORT_FOLDER_NAME, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
+import { askConfirm, ConfirmHost } from "./confirm";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Toast } from "./bits";
@@ -193,6 +194,7 @@ function Frame() {
   return (
     <>
       {screen}
+      <ConfirmHost />
       <Toast text={model.notice} />
       {model.updateReady ? <UpdateBanner onUpdate={() => void model.applyUpdate()} /> : null}
     </>
@@ -815,8 +817,8 @@ function useSchoolApp(): AppModel {
       setAdminMode(false);
       setPhase("welcome");
     },
-    disconnect: () => {
-      if (!window.confirm("이 브라우저에서만 연결을 끊습니다. 드라이브의 기록은 지우지 않습니다.")) return;
+    disconnect: async () => {
+      if (!(await askConfirm({ title: "연결을 끊을까요?", body: "이 브라우저에서만 연결을 끊어요. 드라이브의 기록은 지우지 않아요.", ok: "연결 끊기", danger: true }))) return;
       if (bag.current.demo) {
         leaveDemo();
         return;
@@ -997,7 +999,7 @@ function useSchoolApp(): AppModel {
         if (!bag.current.connection?.rootFolderId) throw new Error("데이터 폴더가 없습니다.");
         const token = await apiToken(false);
         await saveReportPdf({ token }, bag.current.connection.rootFolderId, blob, filename);
-        setNotice("안전점검보고서PDF_그록 폴더에 보고서를 저장했습니다.");
+        setNotice(`${REPORT_FOLDER_NAME} 폴더에 보고서를 저장했습니다.`);
       });
     },
     uploadEvidence: async (name, file, done) => {

@@ -27,6 +27,7 @@ import {
   DATA_VERSION,
   EVIDENCE_FOLDER_NAME,
   PHOTO_FOLDER_NAME,
+  REPORT_FOLDER_LEGACY,
   REPORT_FOLDER_NAME,
   SHEET_FILE_NAME,
   SHEET_AUDIT,
@@ -885,8 +886,25 @@ export async function uploadDriveFile(api: Api, folderId: string, bytes: Blob, f
   return { id: created.id, url: `https://drive.google.com/file/d/${created.id}/view` };
 }
 
+async function findNamedFolder(api: Api, parentId: string, name: string) {
+  const listed = await driveList(
+    f(api),
+    api.token,
+    `name = '${name}' and '${parentId}' in parents and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+  );
+  return listed.files?.find((file) => file.name === name)?.id || "";
+}
+
+export async function resolveReportFolder(api: Api, parentId: string) {
+  const current = await findNamedFolder(api, parentId, REPORT_FOLDER_NAME);
+  if (current) return current;
+  const legacy = await findNamedFolder(api, parentId, REPORT_FOLDER_LEGACY);
+  if (legacy) return legacy;
+  return ensureChildFolder(api, parentId, REPORT_FOLDER_NAME);
+}
+
 export async function saveReportPdf(api: Api, rootId: string, bytes: Blob, filename: string) {
-  const folderId = await ensureChildFolder(api, rootId, REPORT_FOLDER_NAME);
+  const folderId = await resolveReportFolder(api, rootId);
   return uploadDriveFile(api, folderId, bytes, filename, "application/pdf");
 }
 

@@ -8,6 +8,7 @@ import { monthKey } from "@/lib/format";
 import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
 import { qualityOf, useApp } from "./context";
+import { askConfirm } from "./confirm";
 import { Field, TextArea } from "./ui";
 
 type PhotoDraft = { id: string; url: string; file?: Blob };
@@ -142,7 +143,7 @@ export function ChecklistScreen({
   async function save(submit: boolean) {
     if (locked) return;
     if (submit && progress.done < progress.total) return;
-    if (submit && !window.confirm("이 점검 내용을 제출할까요?")) return;
+    if (submit && !(await askConfirm({ title: "점검을 제출할까요?", body: "이 점검 내용을 제출해요.", ok: "제출" }))) return;
     const inflight = new Set(items.flatMap((item) => (rows[item.id]?.photos || []).filter((photo) => photo.file).map((photo) => photo.url)));
     const stored = await app.saveChecklist({ ...payload(), submit });
     if (!stored) return;
@@ -168,7 +169,8 @@ export function ChecklistScreen({
 
   function markAll() {
     if (locked) return;
-    if (!window.confirm("모든 항목을 ◯ 이상 없음으로 표시할까요?")) return;
+    void askConfirm({ title: "모두 ◯로 표시할까요?", body: "모든 항목을 ◯ 이상 없음으로 표시해요.", ok: "표시" }).then((ok) => {
+      if (!ok || locked) return;
     dirty.current = true;
     const next: Record<string, DraftRow> = {};
     for (const item of items) {
@@ -176,6 +178,7 @@ export function ChecklistScreen({
       next[item.id] = { mark: "O", memo: row?.memo || "", spot: row?.spot || "", photos: row?.photos || [] };
     }
     setRows(next);
+    });
   }
 
   if (!loc?.guideArea || !items.length) {

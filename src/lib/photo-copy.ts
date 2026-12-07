@@ -15,6 +15,7 @@ import {
   APP_MARKER,
   EVIDENCE_FOLDER_NAME,
   PHOTO_FOLDER_NAME,
+  REPORT_FOLDER_LEGACY,
   REPORT_FOLDER_NAME,
   type Checklist,
   type Connection,
@@ -413,7 +414,8 @@ async function folderJobs(api: Api, sourceRootId: string, legal: LegalItem[]) {
       });
     }
   }
-  const reportRoot = children.find((file) => file.name === REPORT_FOLDER_NAME && file.mimeType === FOLDER);
+  const reportRoot = children.find((file) => file.name === REPORT_FOLDER_NAME && file.mimeType === FOLDER)
+    || children.find((file) => file.name === REPORT_FOLDER_LEGACY && file.mimeType === FOLDER);
   if (reportRoot?.id) {
     const files = await driveListAll(fetchOf(api), api.token, `'${reportRoot.id}' in parents and trashed = false`).catch(() => []);
     files.forEach((file) => {
@@ -504,7 +506,12 @@ export async function copySchoolFiles(
 
   async function folderFor(job: Job) {
     if (job.dest === "photos") return photoFolderId;
-    if (job.dest === "report") return ensureFolder(api, dest.rootFolderId, REPORT_FOLDER_NAME);
+    if (job.dest === "report") {
+      const listed = await driveListAll(fetchOf(api), api.token, `'${dest.rootFolderId}' in parents and trashed = false and mimeType = '${FOLDER}'`).catch(() => []);
+      const kept = listed.find((file) => file.name === REPORT_FOLDER_NAME) || listed.find((file) => file.name === REPORT_FOLDER_LEGACY);
+      if (kept?.id) return kept.id;
+      return ensureFolder(api, dest.rootFolderId, REPORT_FOLDER_NAME);
+    }
     const parent = await ensureFolder(api, dest.rootFolderId, EVIDENCE_FOLDER_NAME);
     const item = await ensureFolder(api, parent, job.evidenceItem || "항목");
     if (job.evidenceItem) folderByItem.set(job.evidenceItem, item);

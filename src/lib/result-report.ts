@@ -306,8 +306,8 @@ export function buildMonthResult(input: {
     open: findings.filter((row) => row.status !== "완료").length,
     docTitle: `${year}년 ${Number(month)}월 학교 안전점검의 날 점검 총괄표`,
     findings,
-    summaryFile: `${base}_점검총괄표_${input.ym}_그록.pdf`,
-    gianFile: `${base}_기안문_${input.ym}_그록.pdf`,
+    summaryFile: `${base}_점검총괄표_${input.ym}.pdf`,
+    gianFile: `${base}_기안문_${input.ym}.pdf`,
   };
 }
 

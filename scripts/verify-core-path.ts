@@ -37,6 +37,7 @@ import {
   saveChecklists,
   saveLegal,
   saveLocations,
+  ensureChildFolder,
   saveRecords,
   saveReportPdf,
   recopySchoolFiles,
@@ -439,13 +440,13 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   assert.equal(copied.records[0]?.afterUrl, "https://example.test/old.jpg");
 
   const pdf = new Blob([new TextEncoder().encode("%PDF-1.4 demo")], { type: "application/pdf" });
-  const saved = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_현덕초등학교_안전점검보고서_2026-12_그록.pdf");
-  const reportFolder = [...files.values()].find((file) => file.name === "안전점검보고서PDF_그록" && !file.trashed);
+  const saved = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_현덕초등학교_안전점검보고서_2026-12.pdf");
+  const reportFolder = [...files.values()].find((file) => file.name === "안전점검보고서PDF" && !file.trashed);
   assert.equal(reportFolder?.parents[0], connection.rootFolderId);
   assert.equal(files.get(saved.id)?.parents[0], reportFolder?.id);
   assert.equal(files.get(saved.id)?.mimeType, "application/pdf");
   await saveReportPdf(api, connection.rootFolderId, pdf, "다시.pdf");
-  assert.equal([...files.values()].filter((file) => file.name === "안전점검보고서PDF_그록" && !file.trashed).length, 1);
+  assert.equal([...files.values()].filter((file) => file.name === "안전점검보고서PDF" && !file.trashed).length, 1);
 
   const evidence = await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-04_점검.pdf", "application/pdf");
   const evidenceRoot = [...files.values()].find((file) => file.name === "증빙서류" && file.parents[0] === connection.rootFolderId);
@@ -475,7 +476,9 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   sharedFile.appProperties.blockCopy = "1";
   sharedFile.appProperties.blockApi = "1";
   const pdf = new Blob([new TextEncoder().encode("%PDF-1.4 copy")], { type: "application/pdf" });
-  const report = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_복사초등학교_안전점검보고서_연간_그록.pdf");
+  const legacyFolder = await ensureChildFolder(api, connection.rootFolderId, "안전점검보고서PDF_그록");
+  const report = await saveReportPdf(api, connection.rootFolderId, pdf, "2026학년도_복사초등학교_안전점검보고서_연간.pdf");
+  assert.equal(files.get(report.id)?.parents[0], legacyFolder);
   const evidence = await uploadEvidenceFile(api, connection.rootFolderId, "소방시설 작동점검", pdf, "2026-12-04_점검.pdf", "application/pdf");
   const sourcePhoto = JSON.stringify(files.get(photo.id));
   const loaded = await loadSchool(api, connection.spreadsheetId);
@@ -537,7 +540,7 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   assert.notEqual(legal?.evidence, evidence.folderUrl);
   const rewrittenEvidence = legal?.evidence || "";
   const reportCopy = [...files.values()].find((file) => file.appProperties.sourceId === report.id && !file.trashed);
-  assert.equal(reportCopy?.name, "2026학년도_복사초등학교_안전점검보고서_연간_그록.pdf");
+  assert.equal(reportCopy?.name, "2026학년도_복사초등학교_안전점검보고서_연간.pdf");
   assert.equal([...files.values()].filter((file) => file.appProperties.sourceId === photo.id && !file.trashed).length, 1);
 
   const again = await recopySchoolFiles(api, handover.connection);
@@ -884,7 +887,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.match(built.html, /조치중/);
   assert.match(built.html, /콘센트 파손 \(긴급\)/);
   assert.equal(built.html.includes(">접수<"), false);
-  assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검보고서_2026-12_그록.pdf");
+  assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검보고서_2026-12.pdf");
   const year = buildReport({
     school: "현덕초등학교",
     yearMode: "school",
@@ -895,7 +898,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     today: "2026-12-04",
   });
   assert.match(year.html, /월별 점검 현황/);
-  assert.match(year.filename, /연간_그록\.pdf$/);
+  assert.match(year.filename, /연간\.pdf$/);
   assert.equal(nextEvidenceDate("2026-01-31", 1), "2026-02-28");
   assert.equal(nextEvidenceDate("2026-12-04", 12), "2027-12-04");
   assert.equal(nextEvidenceDate("2026-12-04", 0), "");

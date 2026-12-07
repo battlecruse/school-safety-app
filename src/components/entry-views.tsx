@@ -170,7 +170,7 @@ export function SetupView() {
         <Field label="관할 교육지원청">
           <Input value={office} maxLength={60} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(event) => setOffice(event.target.value)} />
         </Field>
-        <Field label="확인 번호 4자리">
+        <Field label="관리자 비밀번호 4자리">
           <Input
             inputMode="numeric"
             autoComplete="off"
@@ -181,7 +181,7 @@ export function SetupView() {
             required
           />
         </Field>
-        <Field label="비밀번호 확인">
+        <Field label="한 번 더 입력">
           <Input
             inputMode="numeric"
             autoComplete="off"
@@ -192,7 +192,7 @@ export function SetupView() {
           />
         </Field>
         {pin && again && pin !== again ? <p className="text-sm text-destructive">비밀번호가 서로 다릅니다.</p> : null}
-        <p className="text-xs leading-5 text-muted-foreground">이 번호는 관리자를 넘겨받을 때 씁니다. 공동관리자 처음 비밀번호는 따로 1234입니다.</p>
+        <p className="text-xs leading-5 text-muted-foreground">이 번호는 관리자 비밀번호예요. 공동관리자 처음 비밀번호는 관리자에게 받으세요.</p>
         <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !schoolName.trim() || !isPin(pin) || pin !== again}>
           드라이브에 만들기
         </Button>
@@ -263,7 +263,7 @@ export function HandoverView() {
             required
           />
         </Field>
-        <Field label="비밀번호 확인">
+        <Field label="한 번 더 입력">
           <Input
             inputMode="numeric"
             maxLength={4}

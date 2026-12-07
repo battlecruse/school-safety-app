@@ -22,6 +22,7 @@ type Detail = {
 
 export type Wizard = {
   step: number;
+  mode: "check" | "fault";
   loc: { id: string; type: "교내" | "교외"; text: string } | null;
   field: string;
   checked: string[];
@@ -60,7 +61,7 @@ function Confetti() {
 }
 
 export function emptyWizard(): Wizard {
-  return { step: 1, loc: null, field: "", checked: [], etcBy: {}, q: "", iq: "", details: {}, fixNote: "", done: false, doneCount: 0, urgentCount: 0 };
+  return { step: 1, mode: "check", loc: null, field: "", checked: [], etcBy: {}, q: "", iq: "", details: {}, fixNote: "", done: false, doneCount: 0, urgentCount: 0 };
 }
 
 export function bootWizard(boot: "menu" | "photo" | null, locations: Location[]): Wizard {
@@ -70,9 +71,9 @@ export function bootWizard(boot: "menu" | "photo" | null, locations: Location[])
   const picked = { id: loc.id, type: loc.type, text: locText(loc) };
   if (boot === "photo") {
     const key = "전기::콘센트 파손·탄 자국";
-    return { ...emptyWizard(), step: 3, loc: picked, field: "전기", checked: [key] };
+    return { ...emptyWizard(), mode: "fault", step: 3, loc: picked, field: "전기", checked: [key] };
   }
-  return { ...emptyWizard(), step: 2, loc: picked, field: "전기" };
+  return { ...emptyWizard(), mode: "check", step: 2, loc: picked, field: "전기" };
 }
 
 function ownerIndex(people: Person[], field: string, locId: string, locations: Location[]) {
@@ -169,10 +170,10 @@ export function Report({
               <button className="mini" type="button" onClick={() => setWizard({ ...wizard, loc: null })}>바꾸기</button>
             </div>
             {picked && banned(picked.id) ? <div className="alert red" style={{ marginTop: 12 }}><span className="em">🚫</span><div>사용 금지 장소예요. 긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</div></div> : null}
-            <div className="card" style={{ marginTop: 12, textAlign: "center" }}>
-              <p style={{ margin: "4px 0 0", fontWeight: 800, fontSize: 17 }}>항목마다 ◯ △ ✕로 점검해요</p>
-              <button className="btn" type="button" disabled={!wizard.loc.id} onClick={() => setWizard({ ...wizard, step: 2 })}>점검 시작</button>
-              <p className="note">해당 없는 항목은 관리자가 장소에서 빼 둡니다.</p>
+            <div className="card choice">
+              <button className="btn" type="button" disabled={!wizard.loc.id} onClick={() => setWizard({ ...wizard, mode: "check", step: 2 })}>✓ 체크리스트로 점검</button>
+              <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, mode: "fault", step: 2 })}>⚠ 고장만 빠르게 신고</button>
+              <p className="note">체크리스트는 등록된 장소만 할 수 있어요. 빠른 신고는 사진과 항목 하나로 끝나요.</p>
             </div>
           </>
         ) : (
@@ -215,7 +216,7 @@ export function Report({
     );
   }
 
-  if (wizard.step === 2 && wizard.loc?.id) {
+  if (wizard.step === 2 && wizard.mode === "check" && wizard.loc?.id) {
     return (
       <ChecklistScreen
         locId={wizard.loc.id}
@@ -262,8 +263,8 @@ export function Report({
           ))}
         </div>
         {wizard.field ? <div className="grp-t" style={{ marginTop: 14 }}>{FIELD_ICON[wizard.field]} {wizard.field} · 해당하는 것을 모두 눌러 주세요</div> : null}
-        {items.length > 8 ? (
-          <div className="srch" style={{ marginTop: 12 }}><input type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(event) => setWizard({ ...wizard, iq: event.target.value })} /></div>
+        {wizard.field ? (
+          <div className="srch"><input type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(event) => setWizard({ ...wizard, iq: event.target.value })} /></div>
         ) : null}
         <div className="items" style={{ marginTop: 12 }}>
           {items.map((item) => {
@@ -276,25 +277,26 @@ export function Report({
               </button>
             );
           })}
-          <button type="button" className={`item etc${etcText ? " on" : ""}`} onClick={() => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: etcText ? "" : " " } })}>
+            <button type="button" className={`item etc${etcText ? " on" : ""}`} onClick={() => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: etcText ? "" : " " } })}>
             <span className="cb">{etcText ? "✓" : ""}</span>
-            ✏️ {wizard.field || "이 분야"} 기타
+            기타(직접 쓰기)
           </button>
           {wizard.etcBy[wizard.field] ? (
             <div className="etcbox"><input className="fld" placeholder="메뉴에 없는 고장 내용을 적어 주세요" aria-label="기타 고장 내용" value={wizard.etcBy[wizard.field].trim()} onChange={(event) => setWizard({ ...wizard, etcBy: { ...wizard.etcBy, [wizard.field]: event.target.value || " " } })} /></div>
           ) : null}
         </div>
         <div className="check-note">
-          <Field label="조치·수정 내용 (선택)">
+            <Field label="총괄표에 들어갈 조치 내용">
             <TextArea
               rows={3}
               maxLength={300}
               placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다."
-              aria-label="조치·수정 내용"
+              aria-label="총괄표에 들어갈 조치 내용"
               value={wizard.fixNote}
               style={{ minHeight: "4.6rem" }}
               onChange={(event) => setWizard({ ...wizard, fixNote: event.target.value.slice(0, 300) })}
             />
+            <p className="note">점검 총괄표 ‘조치 내용’ 칸에 들어가요.</p>
           </Field>
         </div>
         <GuideSheet open={guideOpen} title={wizard.loc?.text ? `${wizard.loc.text} 점검 안내` : "점검 안내"} guideId={guideId} onClose={() => setGuideOpen(false)} />
