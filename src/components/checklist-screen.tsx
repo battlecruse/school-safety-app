@@ -1,9 +1,9 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { guideGroupsFor, guideNote, guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
-import { applicableItems, answerOf, progressOf, type CheckAnswer, type CheckMark } from "@/lib/checklist";
+import { addItemPhotos, applicableItems, answerOf, progressOf, type CheckAnswer, type CheckMark } from "@/lib/checklist";
 import { monthKey } from "@/lib/format";
 import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
@@ -54,35 +54,36 @@ export function ChecklistScreen({
   const [fixNote, setFixNote] = useState("");
   const [hint, setHint] = useState<GuideItem | null>(null);
   const [ready, setReady] = useState(false);
+  const skipDraft = useRef(false);
 
   useEffect(() => {
     const fromSheet = saved
       ? Object.fromEntries(saved.answers.map((row) => [row.itemId, { mark: row.mark, memo: row.memo, photos: row.photos.map((photo) => ({ ...photo })) }]))
       : null;
     let fromLocal: { rows?: Record<string, DraftRow>; fixNote?: string } | null = null;
-    if (!saved) {
-      try {
-        fromLocal = JSON.parse(localStorage.getItem(draftKey(locId, ym)) || "null");
-      } catch {
-        fromLocal = null;
-      }
+    try {
+      fromLocal = JSON.parse(localStorage.getItem(draftKey(locId, ym)) || "null");
+    } catch {
+      fromLocal = null;
     }
-    const source = fromSheet || fromLocal?.rows || {};
+    const localRows = fromLocal?.rows;
+    const resumeEdit = Boolean(saved?.status === "제출" && localRows);
+    const source = (resumeEdit ? localRows : fromSheet || localRows) || {};
     const next: Record<string, DraftRow> = {};
     for (const item of items) {
       const row = source[item.id];
       next[item.id] = { mark: row?.mark || "", memo: row?.memo || "", photos: row?.photos || [] };
     }
     setRows(next);
-    setFixNote(saved?.fixNote || fromLocal?.fixNote || "");
+    setFixNote(resumeEdit ? fromLocal?.fixNote || "" : saved?.fixNote || fromLocal?.fixNote || "");
     setReady(true);
   }, [locId, ym, saved, items]);
 
   useEffect(() => {
-    if (!ready || saved?.status === "제출") return;
+    if (!ready || skipDraft.current) return;
     const answers = Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, { mark: row.mark, memo: row.memo, photos: row.photos.filter((photo) => !photo.file) }]));
     localStorage.setItem(draftKey(locId, ym), JSON.stringify({ rows: answers, fixNote }));
-  }, [rows, fixNote, ready, locId, ym, saved?.status]);
+  }, [rows, fixNote, ready, locId, ym]);
 
   const answers: CheckAnswer[] = items.map((item) => ({
     itemId: item.id,
@@ -107,7 +108,7 @@ export function ChecklistScreen({
       const { blob } = await compressPhoto(file, qualityOf(app.settings), `${place} ${itemId}`);
       made.push({ id: "", url: URL.createObjectURL(blob), file: blob });
     }
-    patch(itemId, { photos: [...(rows[itemId]?.photos || []), ...made] });
+    setRows((current) => addItemPhotos(current, itemId, made));
   }
 
   function payload() {
@@ -128,10 +129,23 @@ export function ChecklistScreen({
   async function save(submit: boolean) {
     if (submit && progress.done < progress.total) return;
     if (submit && !window.confirm("이 점검 내용을 제출할까요?")) return;
-    const ok = await app.saveChecklist({ ...payload(), submit });
-    if (ok && submit) {
+    const stored = await app.saveChecklist({ ...payload(), submit });
+    if (!stored) return;
+    if (submit) {
+      skipDraft.current = true;
       localStorage.removeItem(draftKey(locId, ym));
       onDone(answers.filter((row) => row.mark === "X").length);
+      return;
+    }
+    if (saved?.status === "제출") {
+      setRows((current) => {
+        const next = { ...current };
+        for (const answer of stored) {
+          const prev = next[answer.itemId] || { mark: "" as const, memo: "", photos: [] };
+          next[answer.itemId] = { ...prev, mark: answer.mark, memo: answer.memo, photos: answer.photos.map((photo) => ({ ...photo })) };
+        }
+        return next;
+      });
     }
   }
 

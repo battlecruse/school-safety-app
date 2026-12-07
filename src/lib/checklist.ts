@@ -1,4 +1,5 @@
 import { guideGroupsFor, guideItemById, type GuideItem } from "@/data/inspectionGuide";
+import { monthKey } from "./format";
 import { clipFixNote, type CheckAnswer, type CheckMark, type Checklist, type CheckPhoto, type Fault, type Location } from "./types";
 
 export type { CheckAnswer, CheckMark, Checklist, CheckPhoto };
@@ -61,15 +62,44 @@ export function answersJson(answers: CheckAnswer[]) {
   );
 }
 
-/** 빈 칸으로 같은 달 기록을 덮지 않으려면 fill, 선생님이 직접 고치면 replace. */
-export function spreadFixNote(records: Fault[], locId: string, ym: string, note: string, mode: "fill" | "replace") {
+/** 점검 월은 시트의 UTC 시각이 아니라 화면과 같은 지역 달력으로 맞춘다. */
+export function sameChecklistMonth(at: string, ym: string) {
+  return monthKey(at) === ym;
+}
+
+/** 이미 제출한 점검의 임시 저장은 시트를 되돌리지 않는다. */
+export function keepSubmittedDraft(prev: { status: string } | undefined, submit: boolean) {
+  return !submit && prev?.status === "제출";
+}
+
+export function addItemPhotos<T extends { mark: CheckMark | ""; memo: string; photos: CheckPhoto[] }>(
+  rows: Record<string, T>,
+  itemId: string,
+  added: T["photos"],
+): Record<string, T> {
+  const prev = rows[itemId];
+  const photos = [...(prev?.photos || []), ...added] as T["photos"];
+  const next = { ...(prev || { mark: "" as const, memo: "" }), photos } as T;
+  return { ...rows, [itemId]: next };
+}
+
+/** 빈 칸으로 같은 달 기록을 덮지 않으려면 fill, 선생님이 직접 고치면 replace. 시험 기록은 시험끼리만 맞춘다. */
+export function spreadFixNote(records: Fault[], locId: string, ym: string, note: string, mode: "fill" | "replace", test = false) {
   const next = clipFixNote(note);
   if (mode === "fill" && !next) return records;
   return records.map((row) => {
-    if (!locId || row.locId !== locId || row.test || row.at.slice(0, 7) !== ym || row.fixNote === next) return row;
+    if (!locId || row.locId !== locId || row.test !== test || !sameChecklistMonth(row.at, ym) || row.fixNote === next) return row;
     return { ...row, fixNote: next };
   });
 }
+
+export type ChecklistFaultUpdate = {
+  id: string;
+  status?: "양호";
+  memo?: string;
+  beforeId?: string;
+  beforeUrl?: string;
+};
 
 export function planChecklistFaults(input: {
   existing: Fault[];
@@ -84,13 +114,23 @@ export function planChecklistFaults(input: {
 }) {
   const note = clipFixNote(input.fixNote);
   const create: Omit<Fault, "id">[] = [];
-  const updates: { id: string; status: "양호" }[] = [];
-  const monthRows = input.existing.filter((row) => row.locId === input.loc.id && !row.test && row.at.slice(0, 7) === input.ym);
+  const updates: ChecklistFaultUpdate[] = [];
+  const monthRows = input.existing.filter((row) => row.locId === input.loc.id && row.test === input.test && sameChecklistMonth(row.at, input.ym));
   for (const answer of input.answers) {
     const linked = monthRows.filter((row) => row.guideItemId === answer.itemId);
     if (answer.mark === "X") {
-      const open = linked.some((row) => row.status === "접수" || row.status === "수리중");
-      if (open) continue;
+      const open = linked.filter((row) => row.status === "접수" || row.status === "수리중");
+      if (open.length) {
+        const photo = answer.photos.find((item) => item.id || item.url);
+        for (const row of open) {
+          updates.push({
+            id: row.id,
+            memo: answer.memo,
+            ...(photo ? { beforeId: photo.id, beforeUrl: photo.url } : {}),
+          });
+        }
+        continue;
+      }
       const guide = guideItemById(answer.itemId);
       const photo = answer.photos[0];
       create.push({
@@ -155,8 +195,10 @@ export function checklistBoard(locations: Location[], checklists: Checklist[], r
       if (mark === "O" || mark === "T" || mark === "X") counts[mark] += 1;
       else counts.blank += 1;
       if (mark === "X") {
-        const closed = records.some((row) => row.locId === loc.id && row.guideItemId === item.id && !row.test && row.at.slice(0, 7) === ym && row.status === "완료");
-        if (!closed) openX += 1;
+        const related = records.filter((row) => row.locId === loc.id && row.guideItemId === item.id && !row.test && sameChecklistMonth(row.at, ym));
+        const stillOpen = related.some((row) => row.status === "접수" || row.status === "수리중");
+        const closed = related.some((row) => row.status === "완료");
+        if (stillOpen || !closed) openX += 1;
       }
       return { item, answer };
     });

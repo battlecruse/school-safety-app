@@ -16,11 +16,11 @@ import {
 import { isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { displayName, hashPin, isPin, isStaffPin, localDay, locText, nid, nowIso } from "@/lib/format";
+import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
 import { explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
-import { planChecklistFaults, spreadFixNote } from "@/lib/checklist";
+import { keepSubmittedDraft, planChecklistFaults, sameChecklistMonth, spreadFixNote } from "@/lib/checklist";
 import { readHandoverResume, writeHandoverResume } from "@/lib/photo-copy";
 import { DEMO_CONNECTION, buildDemo } from "@/lib/mock-data";
 import {
@@ -50,7 +50,7 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
-import { clipFixNote, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
+import { clipFixNote, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
 import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, OfflineView, SetupView, WelcomeView } from "./entry-views";
 import { Toast } from "./bits";
@@ -1194,9 +1194,10 @@ function useSchoolApp(): AppModel {
           });
         }
         const note = clipFixNote(drafts[0]?.fixNote || "");
-        const ym = added[0]?.at.slice(0, 7) || "";
+        const ym = added[0] ? monthKey(added[0].at) : "";
+        const testing = Boolean(current.settings?.testMode);
         const locIds = [...new Set(drafts.map((draft) => draft.locId).filter(Boolean))];
-        const prior = locIds.reduce((rows, locId) => spreadFixNote(rows, locId, ym, note, "fill"), current.records);
+        const prior = locIds.reduce((rows, locId) => spreadFixNote(rows, locId, ym, note, "fill", testing), current.records);
         const next = [...prior, ...added];
         const changed = next.filter((row) => !current.records.some((old) => old.id === row.id && old.fixNote === row.fixNote && old.status === row.status));
         await persist({ records: next });
@@ -1258,7 +1259,7 @@ function useSchoolApp(): AppModel {
         const note = clipFixNote(fixNote);
         const target = current.records.find((row) => row.id === id);
         if (!target) return;
-        const next = spreadFixNote(current.records, target.locId, target.at.slice(0, 7), note, "replace").map((row) => (row.id === id ? { ...row, fixNote: note } : row));
+        const next = spreadFixNote(current.records, target.locId, monthKey(target.at), note, "replace", target.test).map((row) => (row.id === id ? { ...row, fixNote: note } : row));
         const changed = next.filter((row, index) => row.fixNote !== current.records[index]?.fixNote);
         await persist({ records: next });
         if (!current.demo && current.connection && changed.length) {
@@ -1271,7 +1272,7 @@ function useSchoolApp(): AppModel {
       });
     },
     saveChecklist: async (input) => {
-      let saved = false;
+      let saved: CheckAnswer[] | null = null;
       await guard(input.submit ? "점검을 저장하는 중" : "임시 저장 중", async () => {
         const current = bag.current;
         const loc = current.locations.find((item) => item.id === input.locId);
@@ -1296,7 +1297,13 @@ function useSchoolApp(): AppModel {
           }
           answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), photos });
         }
+        const testing = Boolean(current.settings?.testMode);
         const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym);
+        if (keepSubmittedDraft(prev, input.submit)) {
+          setNotice("임시 저장했어요. 이미 낸 점검은 그대로 두고, 다시 제출하면 바뀝니다.");
+          saved = answers;
+          return;
+        }
         const nextCheck: Checklist = {
           id: prev?.id || nid("c"),
           locId: input.locId,
@@ -1318,15 +1325,21 @@ function useSchoolApp(): AppModel {
             fixNote: nextCheck.fixNote,
             answers,
             now: nowIso(),
-            test: Boolean(current.settings?.testMode),
+            test: testing,
           });
           const created: Fault[] = plan.create.map((row) => ({ ...row, id: nid("r") }));
           records = records.map((row) => {
             const hit = plan.updates.find((item) => item.id === row.id);
-            return hit ? { ...row, status: hit.status } : row;
+            if (!hit) return row;
+            return {
+              ...row,
+              ...(hit.status ? { status: hit.status } : {}),
+              ...(hit.memo !== undefined ? { memo: hit.memo } : {}),
+              ...(hit.beforeId !== undefined ? { beforeId: hit.beforeId, beforeUrl: hit.beforeUrl || "" } : {}),
+            };
           });
           records = [...records, ...created];
-          const monthRows = records.filter((row) => row.locId === loc.id && !row.test && row.at.slice(0, 7) === input.ym);
+          const monthRows = records.filter((row) => row.locId === loc.id && row.test === testing && sameChecklistMonth(row.at, input.ym));
           if (!answers.some((row) => row.mark === "X") && !monthRows.length) {
             records = [...records, {
               id: nid("r"),
@@ -1352,15 +1365,15 @@ function useSchoolApp(): AppModel {
               locId: loc.id,
               urgent: false,
               method: "",
-              test: Boolean(current.settings?.testMode),
+              test: testing,
             }];
           }
-          records = spreadFixNote(records, loc.id, input.ym, nextCheck.fixNote, "fill");
+          records = spreadFixNote(records, loc.id, input.ym, nextCheck.fixNote, "fill", testing);
         }
         const checklistsNext = [...current.checklists.filter((row) => row.id !== nextCheck.id), nextCheck];
         const changedRecords = records.filter((row) => {
           const old = current.records.find((item) => item.id === row.id);
-          return !old || old.status !== row.status || old.fixNote !== row.fixNote;
+          return !old || old.status !== row.status || old.fixNote !== row.fixNote || old.memo !== row.memo || old.beforeId !== row.beforeId || old.beforeUrl !== row.beforeUrl;
         });
         await persist({ checklists: checklistsNext, records });
         if (!current.demo && current.connection) {
@@ -1370,7 +1383,7 @@ function useSchoolApp(): AppModel {
           await pullLatest(token);
         }
         setNotice(input.submit ? "점검을 제출했어요." : "임시 저장했어요. 이어서 할 수 있어요.");
-        saved = true;
+        saved = answers;
       });
       return saved;
     },

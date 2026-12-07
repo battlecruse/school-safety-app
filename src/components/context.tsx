@@ -89,7 +89,7 @@ export type AppModel = {
     fixNote: string;
     submit: boolean;
     answers: (CheckAnswer & { files?: Blob[] })[];
-  }) => Promise<boolean>;
+  }) => Promise<CheckAnswer[] | null>;
   trashOld: () => Promise<string>;
   install: () => Promise<void>;
   refresh: () => Promise<void>;

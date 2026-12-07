@@ -857,7 +857,7 @@ function MonthReportEntry({ label, onClose }: { label: string; onClose: () => vo
 function placeFixNote(records: { locId: string; test: boolean; at: string; fixNote: string }[], checklists: { locId: string; ym: string; status: string; fixNote: string }[], locId: string, ym: string) {
   const sheet = checklists.find((row) => row.locId === locId && row.ym === ym && row.status === "제출" && row.fixNote.trim());
   if (sheet) return sheet.fixNote.trim();
-  const notes = records.filter((row) => row.locId === locId && !row.test && row.at.slice(0, 7) === ym && row.fixNote.trim());
+  const notes = records.filter((row) => row.locId === locId && !row.test && monthKey(row.at) === ym && row.fixNote.trim());
   notes.sort((a, b) => a.at.localeCompare(b.at));
   return notes.at(-1)?.fixNote.trim() || "";
 }

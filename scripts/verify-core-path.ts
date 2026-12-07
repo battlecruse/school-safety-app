@@ -9,7 +9,7 @@ import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
-import { applicableItems, checklistBoard, planChecklistFaults, spreadFixNote } from "../src/lib/checklist";
+import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, sameChecklistMonth, spreadFixNote } from "../src/lib/checklist";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -1210,4 +1210,89 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   assert.equal(board.places[0]?.locId, "L005");
   assert.equal(board.places[1]?.submitted, false);
   assert.equal(board.openX, 1);
+  assert.equal(keepSubmittedDraft({ status: "제출" }, false), true);
+  assert.equal(keepSubmittedDraft({ status: "제출" }, true), false);
+  assert.equal(keepSubmittedDraft({ status: "임시" }, false), false);
+  const photos = addItemPhotos(
+    addItemPhotos({ "2.2.2": { mark: "X", memo: "", photos: [{ id: "a", url: "a" }] } }, "2.2.2", [{ id: "b", url: "b" }]),
+    "2.2.2",
+    [{ id: "c", url: "c" }],
+  );
+  assert.deepEqual(photos["2.2.2"]?.photos.map((photo) => photo.id), ["a", "b", "c"]);
+  const live = { ...sampleFault("live"), locId: "L005", guideItemId: "2.2.2", memo: "처음", beforeId: "old", beforeUrl: "old-url" };
+  const testRow = { ...sampleFault("trial"), locId: "L005", guideItemId: "2.2.2", test: true, memo: "시험" };
+  const trial = planChecklistFaults({
+    existing: [live],
+    loc,
+    locationText: "과학실",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "시험 결함", photos: [] }],
+    now: "2026-12-04T01:00:00.000Z",
+    test: true,
+  });
+  assert.equal(trial.updates.length, 0);
+  assert.equal(trial.create.length, 1);
+  assert.equal(trial.create[0]?.test, true);
+  const retried = planChecklistFaults({
+    existing: [live, testRow],
+    loc,
+    locationText: "과학실",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "시험 다시", photos: [] }],
+    now: "2026-12-04T01:10:00.000Z",
+    test: true,
+  });
+  assert.equal(retried.create.length, 0);
+  assert.equal(retried.updates.length, 1);
+  assert.equal(retried.updates[0]?.id, "trial");
+  assert.equal(retried.updates[0]?.memo, "시험 다시");
+  const opened = planChecklistFaults({
+    existing: [live],
+    loc,
+    locationText: "과학실",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "다시 가려짐", photos: [{ id: "new-photo", url: "new-url" }] }],
+    now: "2026-12-04T02:00:00.000Z",
+    test: false,
+  });
+  assert.equal(opened.create.length, 0);
+  assert.equal(opened.updates[0]?.id, "live");
+  assert.equal(opened.updates[0]?.memo, "다시 가려짐");
+  assert.equal(opened.updates[0]?.beforeId, "new-photo");
+  const edge = new Date(2026, 11, 1, 0, 30).toISOString();
+  assert.equal(sameChecklistMonth(edge, "2026-12"), true);
+  const linked = planChecklistFaults({
+    existing: [{ ...live, at: edge }],
+    loc,
+    locationText: "과학실",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "2.2.2", mark: "X", memo: "달 경계", photos: [] }],
+    now: edge,
+    test: false,
+  });
+  assert.equal(linked.create.length, 0);
+  assert.equal(linked.updates[0]?.memo, "달 경계");
+  const notes = spreadFixNote([live, testRow], "L005", "2026-12", "시험만", "replace", true);
+  assert.equal(notes.find((row) => row.id === "live")?.fixNote, "");
+  assert.equal(notes.find((row) => row.id === "trial")?.fixNote, "시험만");
+  const reopened = checklistBoard(
+    [loc],
+    checks,
+    [
+      { ...live, status: "완료" },
+      { ...live, id: "again", status: "접수", at: "2026-12-05T08:05:00.000Z" },
+    ],
+    "2026-12",
+  );
+  assert.equal(reopened.openX, 1);
+  const closed = checklistBoard([loc], checks, [{ ...live, status: "완료" }], "2026-12");
+  assert.equal(closed.openX, 0);
 });
