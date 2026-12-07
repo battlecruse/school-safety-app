@@ -1366,7 +1366,6 @@ function Admin({
 
 function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd: () => void }) {
   const app = useApp();
-  const [coMail, setCoMail] = useState(Boolean(app.settings?.coMail));
   const [query, setQuery] = useState("");
   const [activeTab, setActiveTab] = useState<"on" | "off">("on");
   const shown = app.locations.filter((loc) => (activeTab === "on" ? loc.active : !loc.active) && (!query.trim() || `${locText(loc)} ${loc.owner}`.includes(query.trim())));
@@ -1380,18 +1379,6 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         <p className="note">
           ① 선생님 옆 공동관리자를 체크해요. ② 그 선생님이 이름 확인 뒤 🔐에서 처음 비밀번호 1234로 들어와요. ③ 들어온 뒤 내 PIN으로 바꾸면 본인 PIN으로 들어와요. PIN을 잊었으면 PIN 초기화를 눌러 주세요.
         </p>
-        <label className="chk">
-          <input
-            type="checkbox"
-            checked={coMail}
-            disabled={Boolean(app.busy)}
-            onChange={(e) => {
-              setCoMail(e.target.checked);
-              void app.saveSchoolSettings({ coMail: e.target.checked });
-            }}
-          />
-          공동관리자도 같은 관리 표시
-        </label>
         {app.people.map((p) => (
           <div key={p.name} className="row">
             <div className="nm">{p.name}<small>{p.email || "구글 계정 없음"}{p.coAdmin ? (p.pinHash ? " · PIN 있음" : " · 초기 PIN(1234)") : ""}</small></div>

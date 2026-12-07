@@ -767,7 +767,7 @@ function useSchoolApp(): AppModel {
         }
         if ("authMode" in patch) await noteAdmin("본인 확인 방식", detail({ mode: patch.authMode }));
         if ("testMode" in patch) await noteAdmin("테스트 모드", patch.testMode ? "켬" : "끔");
-        if ("coMail" in patch) await noteAdmin("공동관리자 표시 설정", patch.coMail ? "켬" : "끔");
+        if ("coMail" in patch) await noteAdmin("공동관리자 설정", patch.coMail ? "켬" : "끔");
         if (["photoQuality", "cleanupYears", "previewMode", "notify", "notifyHour", "weekendNotify", "manualUrl"].some((key) => key in patch)) {
           await noteAdmin("설정 저장(기존 화면)", "");
         }
