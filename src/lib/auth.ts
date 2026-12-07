@@ -121,7 +121,7 @@ export async function ensureGoogle() {
           pending?.reject(
             status === "drive"
               ? new MissingDriveScopeError()
-              : new Error("이름과 이메일 권한이 필요해요. 다시 로그인할 때 계정 정보에 체크해 주세요."),
+              : new Error("이름과 구글 계정 권한이 필요해요. 다시 로그인할 때 계정 정보에 체크해 주세요."),
           );
           pending = null;
           return;
@@ -179,7 +179,7 @@ export async function fetchProfile(token: string): Promise<User> {
   });
   if (!res.ok) throw new GoogleApiError(res.status, "사용자 정보를 가져오지 못했습니다.");
   const data = (await res.json()) as { email?: string; name?: string; picture?: string };
-  if (!data.email) throw new Error("구글 계정 이메일을 받지 못했습니다.");
+  if (!data.email) throw new Error("구글 계정을 받지 못했습니다.");
   return { email: data.email.toLowerCase(), name: data.name || data.email, picture: data.picture };
 }
 

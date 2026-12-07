@@ -54,7 +54,7 @@ export function explainGoogleError(error: unknown) {
     if (error.status === 401) return "로그인이 만료되었습니다. 다시 로그인해 주세요.";
     if (error.status === 403 && error.insufficientScope) return DRIVE_SCOPE_HINT;
     if (error.status === 403) {
-      return "이 계정으로는 파일을 열거나 수정할 수 없습니다. 관리자가 이메일을 편집자로 공유했는지, 학교 관리자가 이 앱을 허용했는지 확인해 주세요.";
+      return "이 계정으로는 파일을 열거나 수정할 수 없습니다. 관리자가 구글 계정을 편집자로 공유했는지, 학교 관리자가 이 앱을 허용했는지 확인해 주세요.";
     }
     if (error.status === 404) return "파일을 찾지 못했습니다. 초대된 파일을 한 번 선택해 주세요.";
     return error.message || "구글 드라이브에 연결하지 못했습니다.";

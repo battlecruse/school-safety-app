@@ -1390,11 +1390,11 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
               void app.saveSchoolSettings({ coMail: e.target.checked });
             }}
           />
-          공동관리자도 관리자 메일 받기 (메일은 이 앱이 보내지 않아요)
+          공동관리자도 같은 관리 표시
         </label>
         {app.people.map((p) => (
           <div key={p.name} className="row">
-            <div className="nm">{p.name}<small>{p.email || "메일 없음"}{p.coAdmin ? (p.pinHash ? " · PIN 있음" : " · 초기 PIN(1234)") : ""}</small></div>
+            <div className="nm">{p.name}<small>{p.email || "구글 계정 없음"}{p.coAdmin ? (p.pinHash ? " · PIN 있음" : " · 초기 PIN(1234)") : ""}</small></div>
             <label className="chk"><input type="checkbox" checked={p.coAdmin} disabled={Boolean(app.busy)} onChange={(e) => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, coAdmin: e.target.checked } : row))} /> 공동관리자</label>
             {p.coAdmin ? <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, pinHash: "" } : row))}>PIN 초기화</button> : null}
           </div>
@@ -1479,7 +1479,7 @@ function PlaceImport() {
   return (
     <section className="card">
       <h4>📥 엑셀로 한 번에 등록 <small>선택</small></h4>
-      <p className="note">양식에 <b>구역/건물 · 층 · 장소명 · 점검분야 · 점검주기 · 담당자 · 연락/메일 · 비고</b>를 채워 올리면, 바뀌는 내용을 먼저 보여 드려요.</p>
+      <p className="note">양식에 <b>구역/건물 · 층 · 장소명 · 점검분야 · 점검주기 · 담당자 · 구글 계정 · 비고</b>를 채워 올리면, 바뀌는 내용을 먼저 보여 드려요.</p>
       <div className="btnrow">
         <button className="mini" type="button" onClick={() => void import("xlsx").then((XLSX) => {
           const rows = PLACE_TEMPLATE.trim().split("\n").map((line) => line.split(","));
@@ -1604,7 +1604,7 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
         </details>
       ) : null}
       <Field label="담당자"><Input value={loc.owner} onChange={(e) => setLoc({ ...loc, owner: e.target.value })} /></Field>
-      <Field label="연락처/메일"><Input value={loc.ownerEmail} onChange={(e) => setLoc({ ...loc, ownerEmail: e.target.value })} /></Field>
+      <Field label="구글 계정"><Input value={loc.ownerEmail} onChange={(e) => setLoc({ ...loc, ownerEmail: e.target.value })} /></Field>
       <Field label="점검분야 (여러 개는 · 로)">
         <div className="flex flex-wrap gap-2 text-sm">
           {FIELDS.map((field) => {
@@ -1626,7 +1626,7 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
       </Field>
       <Field label="비고"><Input value={loc.note} onChange={(event) => setLoc({ ...loc, note: event.target.value })} /></Field>
       <Field label="대리 담당자"><Input value={loc.deputy} onChange={(e) => setLoc({ ...loc, deputy: e.target.value })} /></Field>
-      <Field label="대리 이메일"><Input value={loc.deputyEmail} onChange={(e) => setLoc({ ...loc, deputyEmail: e.target.value })} /></Field>
+      <Field label="대리 구글 계정"><Input value={loc.deputyEmail} onChange={(e) => setLoc({ ...loc, deputyEmail: e.target.value })} /></Field>
       <div className="grid grid-cols-2 gap-2">
         <Field label="대리 시작"><Input type="date" value={loc.deputyStart} onChange={(e) => setLoc({ ...loc, deputyStart: e.target.value })} /></Field>
         <Field label="대리 종료"><Input type="date" value={loc.deputyEnd} onChange={(e) => setLoc({ ...loc, deputyEnd: e.target.value })} /></Field>
@@ -1782,7 +1782,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <h4>담당자 한꺼번에 바꾸기</h4>
         <Field label="지금 담당자"><Input value={bulkFrom} onChange={(event) => setBulkFrom(event.target.value)} /></Field>
         <Field label="새 담당자"><Input value={bulkTo} onChange={(event) => setBulkTo(event.target.value)} /></Field>
-        <Field label="새 메일"><Input value={bulkMail} onChange={(event) => setBulkMail(event.target.value)} /></Field>
+        <Field label="새 구글 계정"><Input value={bulkMail} onChange={(event) => setBulkMail(event.target.value)} /></Field>
         <Button className="mt-2" disabled={!bulkFrom.trim() || !bulkTo.trim()} onClick={() => {
           const next = app.locations.map((loc) => loc.owner === bulkFrom.trim() ? { ...loc, owner: bulkTo.trim(), ownerEmail: bulkMail.trim().toLowerCase() || loc.ownerEmail } : loc);
           void app.replaceLocations(next, { op: "replaceOwner" });
@@ -1831,10 +1831,10 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             <div className="mt-2"><QrImage text={link} label="초대 QR" /></div>
           </>
         ) : null}
-        <Field label="편집자로 초대할 이메일">
+        <Field label="편집자로 초대할 구글 계정">
           <Input value={emails} placeholder="park@happy.school.kr" onChange={(e) => setEmails(e.target.value)} />
         </Field>
-        <Button className="mt-2" disabled={!emails.split(/[\s,]+/).some((e) => validEmail(e))} onClick={() => void app.shareEmails(emails.split(/[\s,]+/).map((e) => e.trim().toLowerCase()).filter(validEmail))}>초대 메일 보내기</Button>
+        <Button className="mt-2" disabled={!emails.split(/[\s,]+/).some((e) => validEmail(e))} onClick={() => void app.shareEmails(emails.split(/[\s,]+/).map((e) => e.trim().toLowerCase()).filter(validEmail))}>초대 보내기</Button>
         {app.user && !app.user.email.endsWith("@gmail.com") && !app.user.email.endsWith("@googlemail.com") ? (
           <Button className="mt-2" variant="outline" onClick={() => void app.shareDomain()}>학교 계정 전체와 공유</Button>
         ) : null}

@@ -81,7 +81,7 @@ export function parsePlaceRows(raw: string[][]) {
     const found: Record<string, number> = {};
     (raw[i] || []).slice(0, 25).forEach((cell, index) => {
       const key = String(cell || "").replace(/\s|\(.*?\)|\*/g, "");
-      if (/^담당자(연락|메일|이메일|전화)/.test(key) || /연락|메일|전화/.test(key)) {
+      if (/^담당자(연락|메일|이메일|전화|구글계정)/.test(key) || /연락|메일|전화|계정/.test(key)) {
         if (!("contact" in found)) found.contact = index;
         return;
       }
@@ -148,7 +148,7 @@ export function diffPlaces(items: PlaceRow[], locations: Location[], deactivate:
     if (item.type !== current.type) diffs.push(`구분 ${current.type} → ${item.type}`);
     if (item.owner !== current.owner) diffs.push(`담당자 ${current.owner || "-"} → ${item.owner || "-"}`);
     if (item.contact.includes("@") && item.contact.toLowerCase() !== current.ownerEmail) {
-      diffs.push(`메일 ${current.ownerEmail || "-"} → ${item.contact}`);
+      diffs.push(`구글 계정 ${current.ownerEmail || "-"} → ${item.contact}`);
     }
     if (item.fields !== current.fields) diffs.push(`분야 ${current.fields || "-"} → ${item.fields || "-"}`);
     if (item.cycle !== normCycle(current.cycle)) diffs.push(`주기 ${normCycle(current.cycle)} → ${item.cycle}`);
@@ -208,4 +208,4 @@ export function applyPlaceDiff(locations: Location[], parsed: PlaceRow[], diff: 
   return next;
 }
 
-export const PLACE_TEMPLATE = "구역/건물,층,장소명,점검분야,점검주기,담당자,담당자 연락/메일,비고\n본관,1층,교무실,소방·전기,월간,,,\n";
+export const PLACE_TEMPLATE = "구역/건물,층,장소명,점검분야,점검주기,담당자,담당자 구글 계정,비고\n본관,1층,교무실,소방·전기,월간,,,\n";

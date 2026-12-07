@@ -210,7 +210,7 @@ export function JoinView() {
       </button>
       <h1 className="mt-3 text-xl font-semibold">초대받아 참여</h1>
       <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
-        <li>관리자가 내 구글 이메일을 편집자로 초대합니다. 개인 Gmail 관리자는 학교 전체 공유 대신 이메일로 초대합니다.</li>
+        <li>관리자가 내 구글 계정을 편집자로 초대합니다. 개인 구글 계정 관리자는 학교 전체 공유 대신 계정으로 초대합니다.</li>
         <li>점검 시트를 한 번만 고릅니다. 사진 폴더는 고르지 않습니다.</li>
         <li>내가 찍은 사진은 내 드라이브의 안전점검사진 폴더에 저장되고, 관리자 시트에 연결됩니다.</li>
       </ol>

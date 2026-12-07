@@ -767,7 +767,7 @@ function useSchoolApp(): AppModel {
         }
         if ("authMode" in patch) await noteAdmin("본인 확인 방식", detail({ mode: patch.authMode }));
         if ("testMode" in patch) await noteAdmin("테스트 모드", patch.testMode ? "켬" : "끔");
-        if ("coMail" in patch) await noteAdmin("공동관리자 메일 설정", patch.coMail ? "켬" : "끔");
+        if ("coMail" in patch) await noteAdmin("공동관리자 표시 설정", patch.coMail ? "켬" : "끔");
         if (["photoQuality", "cleanupYears", "previewMode", "notify", "notifyHour", "weekendNotify", "manualUrl"].some((key) => key in patch)) {
           await noteAdmin("설정 저장(기존 화면)", "");
         }
@@ -1052,14 +1052,14 @@ function useSchoolApp(): AppModel {
         assertAdmin();
         const current = bag.current;
         if (current.demo) {
-          setNotice("체험 모드에서는 메일을 보내지 않습니다. 링크만 복사해 볼 수 있습니다.");
+          setNotice("체험 모드에서는 초대를 보내지 않습니다. 링크만 복사해 볼 수 있습니다.");
           return;
         }
         if (!current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
         const token = await apiToken(false);
         const errors = await shareWithEmails({ token }, current.connection, emails);
         if (errors.length) setError(errors.slice(0, 2).join(" "));
-        else setNotice("초대 메일을 보냈습니다. 선생님은 링크를 열고 점검 시트를 한 번만 고르면 됩니다.");
+        else setNotice("초대를 보냈습니다. 선생님은 링크를 열고 점검 시트를 한 번만 고르면 됩니다.");
       });
     },
     shareDomain: async () => {
@@ -1068,7 +1068,7 @@ function useSchoolApp(): AppModel {
         const email = bag.current.settings?.adminEmail || "";
         const domain = email.split("@")[1] || "";
         if (!domain || domain === "gmail.com" || domain === "googlemail.com") {
-          throw new Error("개인 Gmail은 학교 전체 공유를 쓸 수 없습니다. 이메일로 초대해 주세요.");
+          throw new Error("개인 구글 계정은 학교 전체 공유를 쓸 수 없습니다. 구글 계정으로 초대해 주세요.");
         }
         if (bag.current.demo) {
           setNotice(`체험 모드에서는 ${domain}에 실제로 공유하지 않습니다.`);

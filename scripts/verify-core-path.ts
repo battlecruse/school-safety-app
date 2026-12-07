@@ -866,12 +866,17 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     author: "safety.admin@gmail.com",
   });
   assert.match(built.html, /2026학년도 현덕초등학교 시설 안전점검 보고서/);
-  assert.match(built.html, /점검 장소/);
-  assert.match(built.html, /점검한 장소/);
-  assert.match(built.html, /이상 없음/);
-  assert.match(built.html, /이상 발견/);
-  assert.match(built.html, /조치 완료/);
-  assert.match(built.html, /현재 미조치/);
+  assert.match(built.html, /등록 장소/);
+  assert.match(built.html, /기록 있는 곳/);
+  assert.match(built.html, /양호 기록/);
+  assert.match(built.html, /고장 기록/);
+  assert.match(built.html, /완료 고장/);
+  assert.match(built.html, /미처리 고장/);
+  assert.match(built.html, /점검 기록·신고 기준입니다/);
+  assert.match(built.html, /class="sign" data-pdf-block/);
+  assert.match(built.html, /data-pdf-block="head" data-pdf-table="faults"/);
+  assert.match(built.html, /data-pdf-block data-pdf-table="places"/);
+  assert.equal(built.html.includes("현재 미조치"), false);
   assert.match(built.html, /담당자별 점검 현황/);
   assert.match(built.html, /2026년 12월 \(2026-12-01 ~ 2026-12-31\)/);
   assert.match(built.html, /장소별 점검 현황/);

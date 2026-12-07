@@ -100,8 +100,8 @@ export function buildReport(input: {
   const placeRows = active
     .map((loc, index) => {
       const group = per.get(loc.id);
-      const result = !group ? '<span class="no">미점검</span>' : group.bad ? `<span class="bad">이상발견 ${group.bad}</span>` : '<span class="ok">이상없음</span>';
-      return `<tr><td>${index + 1}</td><td>${esc(locText(loc))}</td><td>${esc(loc.fields || "-")}</td><td>${esc(loc.cycle || "월간")}</td><td>${esc(loc.owner || "-")}</td><td>${group ? group.n : 0}</td><td>${esc(group?.last || "-")}</td><td>${esc(group?.by || "")}</td><td>${result}</td></tr>`;
+      const result = !group ? '<span class="no">기록 없음</span>' : group.bad ? `<span class="bad">이상발견 ${group.bad}</span>` : '<span class="ok">이상없음</span>';
+      return `<tr data-pdf-block data-pdf-table="places"><td>${index + 1}</td><td>${esc(locText(loc))}</td><td>${esc(loc.fields || "-")}</td><td>${esc(loc.cycle || "월간")}</td><td>${esc(loc.owner || "-")}</td><td>${group ? group.n : 0}</td><td>${esc(group?.last || "-")}</td><td>${esc(group?.by || "")}</td><td>${result}</td></tr>`;
     })
     .join("");
   const faultRows = faults
@@ -109,7 +109,7 @@ export function buildReport(input: {
       const duePast = row.due && row.due < today && row.status !== "완료";
       const cls = row.status === "완료" ? "ok" : duePast ? "no" : "bad";
       const status = row.status === "수리중" ? "조치중" : row.status;
-      return `<tr><td>${index + 1}</td><td>${esc(localDay(row.at))}</td><td>${esc(row.location)}</td><td>${esc(row.field)}</td><td>${esc(row.etc || row.item)}${row.urgent ? " (긴급)" : ""}</td><td class="${cls}">${esc(status)}</td><td>${esc(row.owner || "-")}</td><td>${esc(row.doneAt ? localDay(row.doneAt) : "-")}</td></tr>`;
+      return `<tr data-pdf-block data-pdf-table="faults"><td class="nw">${index + 1}</td><td class="nw">${esc(localDay(row.at))}</td><td>${esc(row.location)}</td><td class="nw">${esc(row.field)}</td><td>${esc(row.etc || row.item)}${row.urgent ? " (긴급)" : ""}</td><td class="nw ${cls}">${esc(status)}</td><td class="nw">${esc(row.owner || "-")}</td><td class="nw">${esc(row.doneAt ? localDay(row.doneAt) : "-")}</td></tr>`;
     })
     .join("");
   let monthTable = "";
@@ -127,10 +127,10 @@ export function buildReport(input: {
       .sort()
       .map((key) => {
         const group = byMonth.get(key)!;
-        return `<tr><td>${key}</td><td>${group.places.size}</td><td>${group.ok}</td><td>${group.bad}</td></tr>`;
+        return `<tr data-pdf-block data-pdf-table="months"><td>${key}</td><td>${group.places.size}</td><td>${group.ok}</td><td>${group.bad}</td></tr>`;
       })
       .join("");
-    monthTable = `<h2>월별 점검 현황</h2><table><tr><th>월</th><th>점검한 장소</th><th>이상 없음</th><th>이상 발견</th></tr>${lines || '<tr><td colspan="4">기록이 없습니다.</td></tr>'}</table>`;
+    monthTable = `<h2 data-pdf-block>월별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="months"><th>월</th><th>기록 있는 곳</th><th>양호 기록</th><th>고장 기록</th></tr>${lines || '<tr data-pdf-block data-pdf-table="months"><td colspan="4">기록이 없습니다.</td></tr>'}</table>`;
   }
   const people = new Map<string, { n: number; c: number }>();
   for (const loc of active.filter((item) => item.active)) {
@@ -141,29 +141,33 @@ export function buildReport(input: {
     people.set(key, group);
   }
   const personRows = [...people.entries()]
-    .map(([name, group]) => `<tr><td>${esc(name)}</td><td>${group.n}</td><td>${group.c}</td><td>${group.n ? Math.round((group.c * 100) / group.n) : 0}%</td></tr>`)
+    .map(([name, group]) => `<tr data-pdf-block data-pdf-table="people"><td>${esc(name)}</td><td>${group.n}</td><td>${group.c}</td><td>${group.n ? Math.round((group.c * 100) / group.n) : 0}%</td></tr>`)
     .join("");
   const base = (input.fontBase || "").replace(/\/$/, "");
   const css = [
     `/*__FONTS__*/@font-face{font-family:"Noto Sans KR";src:url("${base}/fonts/noto-sans-kr-400.woff2") format("woff2");font-weight:400;font-style:normal}`,
     `@font-face{font-family:"Noto Sans KR";src:url("${base}/fonts/noto-sans-kr-700.woff2") format("woff2");font-weight:700;font-style:normal}`,
-    '@page{size:A4;margin:14mm}body{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:9.5pt;color:#1f2937;margin:0;background:#fff;width:794px;box-sizing:border-box;padding:36px}',
+    '@page{size:A4;margin:14mm}body{margin:0;background:#fff}',
+    '.month-report{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:9.5pt;color:#1f2937;margin:0;background:#fff;width:794px;box-sizing:border-box;padding:28px 40px 28px}',
     "h1{font-size:17pt;margin:0 0 2px;color:#1e3a8a}.sub{color:#475569;margin:0 0 12px}h2{font-size:11.5pt;color:#1e3a8a;border-left:4px solid #3b82f6;padding-left:8px;margin:16px 0 6px}",
-    "table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:4px 5px;font-size:8.5pt;text-align:left;vertical-align:top}th{background:#e8efff;color:#1e3a8a}",
-    ".kp td{border:none;padding:0 6px 0 0;width:16.6%}.box{border:1px solid #cbd5e1;border-radius:6px;padding:8px 10px;text-align:center}.box b{display:block;font-size:15pt;color:#1e3a8a}",
-    ".ok{color:#15803d;font-weight:700}.bad{color:#c2410c;font-weight:700}.no{color:#b91c1c;font-weight:700}.sign{margin-top:22px;text-align:right}",
+    "table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:4px 5px 6px;font-size:8.5pt;text-align:left;vertical-align:top;line-height:1.45}th{background:#e8efff;color:#1e3a8a;white-space:nowrap}.nw{white-space:nowrap}",
+    ".kp td{border:none;padding:0 6px 0 0;width:16.6%}.box{border:1px solid #cbd5e1;border-radius:6px;padding:8px 4px;text-align:center}.box b{display:block;font-size:15pt;color:#1e3a8a}.box span{display:block;font-size:8pt;line-height:1.35}",
+    ".basis{margin:8px 0 0;color:#475569;font-size:8.5pt;line-height:1.5}",
+    ".ok{color:#15803d;font-weight:700}.bad{color:#c2410c;font-weight:700}.no{color:#b91c1c;font-weight:700}",
+    ".sign{margin:20px 0 0;padding:4px 12px 12px;line-height:2;text-align:right;white-space:nowrap}",
   ].join("");
-  const box = (value: number, label: string) => `<td><div class="box"><b>${value}</b>${esc(label)}</div></td>`;
+  const box = (value: number, label: string) => `<td><div class="box"><b>${value}</b><span>${esc(label)}</span></div></td>`;
   const title = `${yl} ${school} 시설 안전점검 보고서`;
-  const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${css}</style></head><body>
+  const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${css}</style></head><body><div class="month-report">
 <h1>${esc(title)}</h1><p class="sub">${esc(period.label)} (${period.from} ~ ${period.to}) · 작성일 ${esc(today)}${input.author ? ` · ${esc(input.author)}` : ""}</p>
-<table class="kp"><tr>${box(active.length, "점검 장소")}${box(checkedPlaces, "점검한 장소")}${box(okN, "이상 없음")}${box(faults.length, "이상 발견")}${box(doneN, "조치 완료")}${box(stillOpen, "현재 미조치")}</tr></table>
+<table class="kp"><tr data-pdf-block>${box(active.length, "등록 장소")}${box(checkedPlaces, "기록 있는 곳")}${box(okN, "양호 기록")}${box(faults.length, "고장 기록")}${box(doneN, "완료 고장")}${box(stillOpen, "미처리 고장")}</tr></table>
+<p class="basis" data-pdf-block>숫자는 점검 기록·신고 기준입니다. 체크리스트 제출 수는 점검 총괄표에 있습니다.</p>
 ${monthTable}
-<h2>장소별 점검 현황</h2><table><tr><th>No</th><th>장소</th><th>점검분야</th><th>주기</th><th>담당자</th><th>횟수</th><th>최근 점검</th><th>점검자</th><th>결과</th></tr>${placeRows || '<tr><td colspan="9">등록된 장소가 없습니다.</td></tr>'}</table>
-<h2>담당자별 점검 현황</h2><table><tr><th>담당자</th><th>담당 장소</th><th>점검한 장소</th><th>점검률</th></tr>${personRows || '<tr><td colspan="4">-</td></tr>'}</table>
-<h2>이상 발견 · 조치 내역</h2><table><tr><th>No</th><th>발견일</th><th>장소</th><th>분야</th><th>내용</th><th>상태</th><th>조치 담당</th><th>완료일</th></tr>${faultRows || '<tr><td colspan="8">이상 발견 기록이 없습니다.</td></tr>'}</table>
-<p class="sign">점검 책임자: ________________ (인)　　확인: ________________ (인)</p>
-</body></html>`;
+<h2 data-pdf-block>장소별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="places"><th>No</th><th>장소</th><th>점검분야</th><th>주기</th><th>담당자</th><th>횟수</th><th>최근 점검</th><th>점검자</th><th>결과</th></tr>${placeRows || '<tr data-pdf-block data-pdf-table="places"><td colspan="9">등록된 장소가 없습니다.</td></tr>'}</table>
+<h2 data-pdf-block>담당자별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="people"><th>담당자</th><th>담당 장소</th><th>기록 있는 곳</th><th>점검률</th></tr>${personRows || '<tr data-pdf-block data-pdf-table="people"><td colspan="4">-</td></tr>'}</table>
+<h2 data-pdf-block>이상 발견 · 조치 내역</h2><table><tr data-pdf-block="head" data-pdf-table="faults"><th>No</th><th>발견일</th><th>장소</th><th>분야</th><th>내용</th><th>상태</th><th>조치 담당</th><th>완료일</th></tr>${faultRows || '<tr data-pdf-block data-pdf-table="faults"><td colspan="8">이상 발견 기록이 없습니다.</td></tr>'}</table>
+<p class="sign" data-pdf-block>점검 책임자 __________ (인)&nbsp;&nbsp;&nbsp;확인 __________ (인)</p>
+</div></body></html>`;
   const filename = `${yl}_${fileSafe(school)}_안전점검보고서_${input.kind === "year" ? "연간" : input.ym}_그록.pdf`;
   return { html, filename, title, label: period.label, from: period.from, to: period.to };
 }

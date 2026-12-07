@@ -19,9 +19,9 @@ export function accountKind(email: string): { kind: AccountKind; domain: string 
 export function modeNote(email: string) {
   const { kind, domain } = accountKind(email);
   if (kind === "gmail") {
-    return "개인 Gmail 모드입니다. 선생님은 이메일 초대로 들어옵니다. 관리자를 바꿀 때는 데이터를 복사합니다.";
+    return "개인 구글 계정 모드입니다. 선생님은 구글 계정 초대로 들어옵니다. 관리자를 바꿀 때는 데이터를 복사합니다.";
   }
-  return `학교 계정 모드입니다 (${domain}). 학교 전체 공유 또는 이메일 초대를 쓸 수 있습니다. 다른 학교나 개인 Gmail로 바꿀 때는 데이터를 복사합니다.`;
+  return `학교 계정 모드입니다 (${domain}). 학교 전체 공유 또는 구글 계정 초대를 쓸 수 있습니다. 다른 학교나 개인 구글 계정으로 바꿀 때는 데이터를 복사합니다.`;
 }
 
 export function isPin(pin: string) {
