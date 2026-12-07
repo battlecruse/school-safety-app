@@ -111,12 +111,8 @@ export function Facility() {
       ) : null}
       <main className="wrap">
         {!app.checkerName && !app.adminMode ? (
-          <>
-            <NameGate onPick={() => setNameOpen(true)} />
-            <DeveloperCredit />
-          </>
+          <NameGate onPick={() => setNameOpen(true)} />
         ) : app.tab === "home" ? (
-          <>
           <Home
             viewAs={viewAs}
             onEndView={() => {
@@ -148,9 +144,8 @@ export function Facility() {
             onQr={() => setQrOpen(true)}
             onManual={() => setManualOpen(true)}
           />
-          <DeveloperCredit />
-          </>
         ) : null}
+        {app.tab === "home" ? <DeveloperCredit /> : null}
 
         {app.checkerName && app.tab === "check" ? (
           <CheckList
