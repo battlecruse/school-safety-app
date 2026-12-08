@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode, type SyntheticEvent } from "react";
 import { APP_NAME, DEVELOPER_NAME, shortVersion } from "@/lib/appInfo";
 import { addDays, clampCount, CYCLES, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeDialogTitle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
@@ -30,6 +30,7 @@ import { ChecklistBoard } from "./checklist-board";
 import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
+import { bindScreenHistory, bootScreenHistory, commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen, type AppScreen } from "@/lib/screen-history";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
 
 type OpenFilter = "all" | "mine" | "over" | "new" | "rep" | "urg";
@@ -71,6 +72,66 @@ export function Facility() {
   const [viewAs, setViewAs] = useState("");
   const [statMonth, setStatMonth] = useState(monthKey(new Date()));
   const openScroll = useRef(false);
+  const historyReady = useRef(false);
+  const screenNow = (): AppScreen => ({
+    tab: app.tab,
+    adm,
+    mode: wizard.mode,
+    step: app.tab === "report" ? wizard.step : 0,
+    done: app.tab === "report" && wizard.done,
+    openId: "",
+    hintId: "",
+    fold: "",
+    formGuide: false,
+    guide: guideBrowse,
+    manual: manualOpen,
+    name: nameOpen,
+    pin: pinOpen,
+    qr: qrOpen,
+    loc: Boolean(locEdit),
+    ask: Boolean(ask),
+    confirm: false,
+  });
+  if (!historyReady.current) {
+    historyReady.current = true;
+    bootScreenHistory(screenNow());
+  }
+  useEffect(() => bindScreenHistory(), []);
+  useEffect(() => subscribeScreen((screen) => {
+    if (screen.tab !== app.tab) app.setTab(screen.tab as Tab);
+    if (screen.adm === "dash" || screen.adm === "places" || screen.adm === "set") setAdm(screen.adm);
+    if (screen.guide !== guideBrowse) setGuideBrowse(screen.guide);
+    if (screen.manual !== manualOpen) setManualOpen(screen.manual);
+    if (screen.name !== nameOpen) setNameOpen(screen.name);
+    if (screen.pin !== pinOpen) setPinOpen(screen.pin);
+    if (screen.qr !== qrOpen) setQrOpen(screen.qr);
+    if (screen.ask !== Boolean(ask)) setAsk(screen.ask ? ask : null);
+    if (!screen.loc) {
+      setLocEdit(null);
+      setLocAdding(false);
+    }
+    if (screen.tab === "report") {
+      setWizard((current) => current.step === screen.step && current.mode === screen.mode && current.done === screen.done
+        ? current
+        : { ...current, step: screen.step || 1, mode: screen.mode === "check" ? "check" : "fault", done: screen.done });
+    }
+  }), [app, adm, ask, guideBrowse, locEdit, manualOpen, nameOpen, pinOpen, qrOpen, wizard.done, wizard.mode, wizard.step]);
+  useEffect(() => {
+    commitScreen({
+      tab: app.tab,
+      adm,
+      mode: wizard.mode,
+      step: app.tab === "report" ? wizard.step : 0,
+      done: app.tab === "report" && wizard.done,
+      guide: guideBrowse,
+      manual: manualOpen,
+      name: nameOpen,
+      pin: pinOpen,
+      qr: qrOpen,
+      loc: Boolean(locEdit),
+      ask: Boolean(ask),
+    });
+  }, [adm, app.tab, ask, guideBrowse, locEdit, manualOpen, nameOpen, pinOpen, qrOpen, wizard.done, wizard.mode, wizard.step]);
   useEffect(() => {
     setFilter(app.adminMode ? "all" : "mine");
   }, [app.adminMode]);
@@ -148,8 +209,10 @@ export function Facility() {
             <>
               <div className="hd-top">
                 <button className="hd-back" type="button" aria-label="뒤로" onClick={() => {
-                  if (app.tab === "report" && wizard.step > 1 && !wizard.done) setWizard({ ...wizard, step: wizard.step - 1 });
-                  else app.setTab("home");
+                  if (!goBack((screen) => screen.tab === app.tab)) {
+                    if (app.tab === "report" && wizard.step > 1 && !wizard.done) setWizard({ ...wizard, step: wizard.step - 1 });
+                    else app.setTab("home");
+                  }
                 }}>←</button>
                 <div className="hd-tt">
                   <small>{head.small}</small>
@@ -302,16 +365,16 @@ export function Facility() {
         </div>
       </nav>
 
-      <Modal open={Boolean(ask)} title={ask?.title || ""} onClose={() => setAsk(null)}>
+      <Modal open={Boolean(ask)} title={ask?.title || ""} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.ask)) setAsk(null); }}>
         <p className="whitespace-pre-wrap">{ask?.msg}</p>
         <div className="btns">
-          <button className="btn ghost" type="button" onClick={() => setAsk(null)}>취소</button>
+          <button className="btn ghost" type="button" onClick={() => { if (!goBack((screen) => screen.ask)) setAsk(null); }}>취소</button>
           <button
             className="btn"
             type="button"
             onClick={() => {
               const run = ask?.run;
-              setAsk(null);
+              if (!goBack((screen) => screen.ask)) setAsk(null);
               run?.();
             }}
           >
@@ -320,9 +383,9 @@ export function Facility() {
         </div>
       </Modal>
 
-      <ManualSheet open={manualOpen} admin={app.adminMode} onClose={() => setManualOpen(false)} />
-      <GuideSheet open={guideBrowse} browse title="점검 안내" onClose={() => setGuideBrowse(false)} />
-      <Modal open={qrOpen} title="선생님 초대 QR" onClose={() => setQrOpen(false)}>
+      <ManualSheet open={manualOpen} admin={app.adminMode} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.manual)) setManualOpen(false); }} />
+      <GuideSheet open={guideBrowse} browse title="점검 안내" onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.guide)) setGuideBrowse(false); }} />
+      <Modal open={qrOpen} title="선생님 초대 QR" onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.qr)) setQrOpen(false); }}>
         {app.connection ? (
           <div className="space-y-2 text-sm">
             <QrImage text={inviteUrl(app.connection)} label="초대 QR" />
@@ -333,17 +396,17 @@ export function Facility() {
           <p>연결된 학교 데이터가 없어요.</p>
         )}
       </Modal>
-      <Modal open={pinOpen} title={app.adminMode ? "관리자 모드" : "관리자 모드로 전환"} onClose={() => setPinOpen(false)}>
+      <Modal open={pinOpen} title={app.adminMode ? "관리자 모드" : "관리자 모드로 전환"} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.pin)) setPinOpen(false); }}>
         <PinBox
           owner={owner}
-          onClose={() => setPinOpen(false)}
+          onClose={() => { if (!goBack((screen) => screen.pin)) setPinOpen(false); }}
         />
       </Modal>
-      <Modal open={nameOpen} title="이름 고르기" onClose={() => setNameOpen(false)}>
-        <NamePick onDone={() => setNameOpen(false)} />
+      <Modal open={nameOpen} title="이름 고르기" onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.name)) setNameOpen(false); }}>
+        <NamePick onDone={() => { if (!goBack((screen) => screen.name)) setNameOpen(false); }} />
       </Modal>
-      <Modal open={Boolean(locEdit)} title={placeDialogTitle(locAdding)} onClose={() => { setLocEdit(null); setLocAdding(false); }}>
-        {locEdit ? <LocForm initial={locEdit} onClose={() => { setLocEdit(null); setLocAdding(false); }} /> : null}
+      <Modal open={Boolean(locEdit)} title={placeDialogTitle(locAdding)} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.loc)) { setLocEdit(null); setLocAdding(false); } }}>
+        {locEdit ? <LocForm initial={locEdit} adding={locAdding} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.loc)) { setLocEdit(null); setLocAdding(false); } }} /> : null}
       </Modal>
     </div>
   );
@@ -732,6 +795,20 @@ function OpenList({
   const app = useApp();
   const [openId, setOpenId] = useState<string | null>(null);
   const [statusView, setStatusView] = useState<FaultStatusView>("open");
+  const sawOpen = useRef(false);
+  useEffect(() => subscribeScreen((screen) => setOpenId(screen.openId || null)), []);
+  useEffect(() => {
+    if (!sawOpen.current) {
+      sawOpen.current = true;
+      const top = historyTop();
+      if (top?.openId) {
+        setOpenId(top.openId);
+        return;
+      }
+    }
+    commitScreen({ openId: openId || "" });
+    return () => { commitScreen({ openId: "" }); };
+  }, [openId]);
   const today = localDay(new Date().toISOString());
   const rows = sortFaultQueue(
     app.records.filter((row) => !row.test && (row.status === "접수" || row.status === "수리중" || row.status === "완료")),
@@ -819,7 +896,7 @@ function OpenList({
             <div className="empty">
               <div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>
               내가 맡은 고장이 없어요.
-              <button className="mini" type="button" onClick={() => { setFilter("all"); setMethod(""); }}>전체 {counts.all}건 보기</button>
+              {counts.all > 0 ? <button className="mini" type="button" onClick={() => { setFilter("all"); setMethod(""); }}>전체 {counts.all}건 보기</button> : null}
             </div>
           ) : (
             <div className="empty"><div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>이 조건에 맞는 고장이 없어요.</div>
@@ -827,13 +904,13 @@ function OpenList({
         ) : null}
       </div>
       {current ? (
-        <div className="sheet-bg" onClick={() => setOpenId(null)}>
+        <div className="sheet-bg" onClick={() => { if (!isApplyingHistory() && !goBack((screen) => screen.openId === openId)) setOpenId(null); }}>
           <div className="sheet" role="dialog" aria-modal="true" aria-label={current.etc || current.item} onClick={(event) => event.stopPropagation()}>
             <h3>
               <FieldMark field={current.field} /> {current.etc || current.item}
-              <button className="xbtn" type="button" aria-label="닫기" onClick={() => setOpenId(null)}>✕</button>
+              <button className="xbtn" type="button" aria-label="닫기" onClick={() => { if (!isApplyingHistory() && !goBack((screen) => screen.openId === openId)) setOpenId(null); }}>✕</button>
             </h3>
-            <FaultDetail row={current} compressing={compressing} setCompressing={setCompressing} onClose={() => setOpenId(null)} />
+            <FaultDetail row={current} compressing={compressing} setCompressing={setCompressing} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.openId === openId)) setOpenId(null); }} />
           </div>
         </div>
       ) : null}
@@ -912,7 +989,7 @@ function FaultDetail({
       </Field>
       <Field label="총괄표에 들어갈 조치 내용">
         <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." value={fixNote} onChange={(e) => setFixNote(e.target.value.slice(0, 300))} />
-        <p className="note">점검 총괄표 ‘조치 내용’ 칸에 들어가요.</p>
+        <p className="note">점검 총괄표 ‘조치 내용’ 칸에 들어가요. {fixNote.length}/300</p>
       </Field>
       <Field label="조치 구분">
         <select className="h-11 w-full rounded-xl border border-border bg-card px-3" aria-label="조치 구분" value={plan} onChange={(event) => setPlan(event.target.value as "" | "현지시정" | "보수보강" | "정밀안전진단")}>
@@ -1630,7 +1707,7 @@ async function rowsFromWorkbook(file: File) {
   return XLSX.utils.sheet_to_json(sheet, { header: 1, raw: false, defval: "" }) as string[][];
 }
 
-function LocForm({ initial, onClose }: { initial: Location; onClose: () => void }) {
+function LocForm({ initial, adding, onClose }: { initial: Location; adding?: boolean; onClose: () => void }) {
   const app = useApp();
   const [loc, setLoc] = useState(initial);
   const [areaTouched, setAreaTouched] = useState(Boolean(initial.guideArea));
@@ -1713,13 +1790,13 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
         <Field label="대리 종료"><Input type="date" value={loc.deputyEnd} onChange={(e) => setLoc({ ...loc, deputyEnd: e.target.value })} /></Field>
       </div>
       <label className="chkrow flex items-center gap-2 text-sm"><input type="checkbox" checked={loc.fav} onChange={(e) => setLoc({ ...loc, fav: e.target.checked })} /> <Star size={16} strokeWidth={2} aria-hidden /> 자주 쓰는 장소 (고장 알리기 화면 위쪽)</label>
-      <Button className="w-full" disabled={!loc.place.trim() && !loc.building.trim()} onClick={() => void app.saveLocation({ ...loc, place: loc.place.trim(), id: loc.id || "" }).then(onClose)}>저장</Button>
-      {loc.id ? (
+      <Button className="w-full" disabled={!loc.place.trim() && !loc.building.trim()} onClick={() => void app.saveLocation({ ...loc, place: loc.place.trim(), id: adding ? "" : loc.id }).then(onClose)}>저장</Button>
+      {!adding && loc.id ? (
         <Button variant={loc.active ? "destructive" : "outline"} className="w-full" onClick={() => void app.saveLocation({ ...loc, active: !loc.active }).then(onClose)}>
           {loc.active ? "사용 안 함 (기록은 남아요)" : "다시 사용"}
         </Button>
       ) : null}
-      {loc.id ? <p className="locid">{loc.id}</p> : null}
+      {!adding && loc.id ? <p className="locid">{loc.id}</p> : null}
     </div>
   );
 }
@@ -1794,6 +1871,25 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const link = app.connection ? inviteUrl(app.connection) : "";
   const hand = app.connection ? handoverUrl(app.connection) : "";
   const schoolAccount = isSchoolGoogleAccount(app.user);
+  const [openFolds, setOpenFolds] = useState<string[]>(["school"]);
+  const sawFold = useRef(false);
+  useEffect(() => subscribeScreen((screen) => setOpenFolds(screen.fold ? screen.fold.split(",") : [])), []);
+  useEffect(() => {
+    if (!sawFold.current) {
+      sawFold.current = true;
+      const top = historyTop();
+      if (top?.fold && top.fold !== "school") {
+        setOpenFolds(top.fold.split(","));
+        return;
+      }
+    }
+    commitScreen({ fold: openFolds.join(",") });
+  }, [openFolds]);
+  const foldProps = (id: string) => ({ open: openFolds.includes(id) });
+  const toggleFold = (id: string) => (event: SyntheticEvent) => {
+    event.preventDefault();
+    setOpenFolds(openFolds.includes(id) ? openFolds.filter((item) => item !== id) : [...openFolds, id]);
+  };
   function saveSchoolForm() {
     const nextDay = clampCount(checkDay, 1, 28, 4);
     setCheckDay(String(nextDay));
@@ -1810,8 +1906,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   }
   return (
     <div className="folds">
-      <details className="fold" open>
-        <summary>① 학교 정보 <small>학교 이름, 교육지원청, 담당자, 연도 표시</small><ChevronDown size={18} /></summary>
+      <details className="fold" {...foldProps("school")}>
+        <summary onClick={toggleFold("school")}>① 학교 정보 <small>학교 이름, 교육지원청, 담당자, 연도 표시</small><ChevronDown size={18} /></summary>
       <section className="card">
         <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 현덕초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
         <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
@@ -1827,8 +1923,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <button className="btn" type="button" onClick={saveSchoolForm}>저장</button>
       </section>
       </details>
-      <details className="fold">
-        <summary>② 점검 일정 <small>점검일, 기한, 재알림, 법정점검 예정일</small><ChevronDown size={18} /></summary>
+      <details className="fold" {...foldProps("schedule")}>
+        <summary onClick={toggleFold("schedule")}>② 점검 일정 <small>점검일, 기한, 재알림, 법정점검 예정일</small><ChevronDown size={18} /></summary>
         <section className="card">
           <div className="row2">
             <div className="calrow">
@@ -1859,8 +1955,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           ))}
         </section>
       </details>
-      <details className="fold">
-        <summary>③ 사람·권한 <small>관리자, 본인 확인, 초대, 담당자 바꾸기, 넘겨받기</small><ChevronDown size={18} /></summary>
+      <details className="fold" {...foldProps("people")}>
+        <summary onClick={toggleFold("people")}>③ 사람·권한 <small>관리자, 본인 확인, 초대, 담당자 바꾸기, 넘겨받기</small><ChevronDown size={18} /></summary>
       <section className="card">
         <h4>담당자 본인 확인 <small>이름을 고를 때</small></h4>
         <div className="seg">
@@ -1919,8 +2015,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         }}>장소 담당자 바꾸기</Button>
       </section>
       </details>
-      <details className="fold">
-        <summary>④ 도구·고급 <small>QR, 사진, 시트, 테스트, 앱 정보</small><ChevronDown size={18} /></summary>
+      <details className="fold" {...foldProps("tools")}>
+        <summary onClick={toggleFold("tools")}>④ 도구·고급 <small>QR, 사진, 시트, 테스트, 앱 정보</small><ChevronDown size={18} /></summary>
       <section className="card">
         <h4>장소별 QR</h4>
         <div className="srch"><input type="search" value={qrQuery} placeholder="장소 검색" aria-label="QR 장소 검색" onChange={(event) => setQrQuery(event.target.value)} /></div>

@@ -48,6 +48,7 @@ import {
   lookupReportFolderName,
   saveReportPdf,
   savePeople,
+  blankLocation,
   saveChecklists,
   saveRecords,
   saveSettings,
@@ -57,7 +58,8 @@ import {
   uploadEvidenceFile,
   uploadPhoto,
 } from "@/lib/school-data";
-import { blankLocation } from "@/lib/school-data";
+import { readDemoChecklists, readDemoRecords, writeDemoChecklists, writeDemoRecords } from "@/lib/demo-store";
+import { mergeLocations } from "@/lib/place-edit";
 import { CHECKER_KEY, CHECKER_MEMORY_MS, CHECKER_UNTIL_KEY, savedCheckerName } from "@/lib/duty";
 import { normalizeFaultRecord } from "@/lib/fault-field";
 import { clipFixNote, REPORT_FOLDER_NAME, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
@@ -321,14 +323,16 @@ function useSchoolApp(): AppModel {
       checkerName: checker,
     };
     const records = (isDemo ? readDemoRecords(snapshot.records) : snapshot.records).map(normalizeFaultRecord);
+    const checklists = isDemo ? readDemoChecklists(snapshot.checklists || []) : snapshot.checklists || [];
     bag.current.records = records;
+    bag.current.checklists = checklists;
     setUser(profile);
     setSettings(snapshot.settings);
     setLocations(snapshot.locations);
     setMenu(snapshot.menu);
     setPeople(snapshot.people);
     setRecords(records);
-    setChecklists(snapshot.checklists || []);
+    setChecklists(checklists);
     setLegal(snapshot.legal);
     setConnection(next);
     setDemo(isDemo);
@@ -774,6 +778,7 @@ function useSchoolApp(): AppModel {
     if (patch.menu) setMenu(patch.menu);
     if (patch.settings) setSettings(patch.settings);
     if (patch.records && bag.current.demo) writeDemoRecords(patch.records);
+    if (patch.checklists && bag.current.demo) writeDemoChecklists(patch.checklists);
   }, []);
 
   const reflectCalendar = useCallback(async (settings: Settings, legal: LegalItem[]) => {
@@ -998,9 +1003,7 @@ function useSchoolApp(): AppModel {
         assertAdmin();
         const before = bag.current.locations;
         const nextLoc = loc.id ? loc : blankLocation(loc);
-        const next = loc.id
-          ? bag.current.locations.map((item) => (item.id === loc.id ? nextLoc : item))
-          : [...bag.current.locations, nextLoc];
+        const next = mergeLocations(bag.current.locations, nextLoc);
         const records = linkText
           ? bag.current.records.map((row) =>
               !row.locId && row.location === linkText ? { ...row, locId: nextLoc.id, location: locText(nextLoc) } : row,
@@ -1526,26 +1529,3 @@ function useSchoolApp(): AppModel {
   return model;
 }
 
-const DEMO_RECORD_KEY = "safety.demo.records";
-
-function readDemoRecords(fallback: Fault[]): Fault[] {
-  if (typeof sessionStorage === "undefined") return fallback;
-  try {
-    const raw = sessionStorage.getItem(DEMO_RECORD_KEY);
-    if (!raw) return fallback;
-    const parsed = JSON.parse(raw) as Fault[];
-    if (!Array.isArray(parsed) || parsed.some((row) => !row || typeof row.id !== "string")) return fallback;
-    return parsed;
-  } catch {
-    return fallback;
-  }
-}
-
-function writeDemoRecords(records: Fault[]) {
-  if (typeof sessionStorage === "undefined") return;
-  try {
-    sessionStorage.setItem(DEMO_RECORD_KEY, JSON.stringify(records));
-  } catch {
-    /* 용량이 넘으면 이번 화면의 메모리 기록만 유지합니다. */
-  }
-}

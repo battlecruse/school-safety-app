@@ -1,10 +1,11 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { FieldMark } from "./field-mark";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
+import { commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen } from "@/lib/screen-history";
 import { clipFixNote, FIELDS, METHODS, type Location, type Person } from "@/lib/types";
 import { qualityOf, useApp, type FaultDraft } from "./context";
 import { ChecklistScreen } from "./checklist-screen";
@@ -116,6 +117,19 @@ export function Report({
   const app = useApp();
   const [free, setFree] = useState("");
   const [guideOpen, setGuideOpen] = useState(false);
+  const sawGuide = useRef(false);
+  useEffect(() => subscribeScreen((screen) => setGuideOpen(screen.formGuide)), []);
+  useEffect(() => {
+    if (!sawGuide.current) {
+      sawGuide.current = true;
+      if (historyTop()?.formGuide) {
+        setGuideOpen(true);
+        return;
+      }
+    }
+    commitScreen({ formGuide: guideOpen });
+    return () => { commitScreen({ formGuide: false }); };
+  }, [guideOpen]);
   const guidePlace = app.locations.find((loc) => loc.id === wizard.loc?.id);
   const guideId = guidePlace?.guideArea || "";
   const locations = app.locations.filter((loc) => loc.active);
@@ -224,7 +238,7 @@ export function Report({
       <ChecklistScreen
         locId={wizard.loc.id}
         place={wizard.loc.text}
-        onBack={() => setWizard({ ...wizard, step: 1 })}
+        onBack={() => { if (!goBack((screen) => screen.tab === "report" && screen.step === wizard.step)) setWizard({ ...wizard, step: 1 }); }}
         onDone={(issues) => setWizard({ ...wizard, done: true, doneCount: issues, urgentCount: 0 })}
       />
     );
@@ -299,12 +313,12 @@ export function Report({
               style={{ minHeight: "4.6rem" }}
               onChange={(event) => setWizard({ ...wizard, fixNote: event.target.value.slice(0, 300) })}
             />
-            <p className="note">점검 총괄표 ‘조치 내용’ 칸에 들어가요.</p>
+            <p className="note">점검 총괄표 ‘조치 내용’ 칸에 들어가요. {wizard.fixNote.length}/300</p>
           </Field>
         </div>
-        <GuideSheet open={guideOpen} title={wizard.loc?.text ? `${wizard.loc.text} 점검 안내` : "점검 안내"} guideId={guideId} onClose={() => setGuideOpen(false)} />
+        <GuideSheet open={guideOpen} title={wizard.loc?.text ? `${wizard.loc.text} 점검 안내` : "점검 안내"} guideId={guideId} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.formGuide)) setGuideOpen(false); }} />
         <div className="wbar"><div className="wbar-in">
-          <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, step: 1 })}>← 이전</button>
+          <button className="btn ghost" type="button" onClick={() => { if (!goBack((screen) => screen.tab === "report" && screen.step === wizard.step)) setWizard({ ...wizard, step: 1 }); }}>← 이전</button>
           <button className="btn" type="button" disabled={!count} onClick={() => setWizard({ ...wizard, step: 3 })}>{count ? `${count}건 선택 · 다음 →` : "문제를 골라 주세요"}</button>
         </div></div>
       </div>
@@ -377,7 +391,7 @@ export function Report({
         );
       })}
       <div className="wbar"><div className="wbar-in">
-        <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, step: 2 })}>← 이전</button>
+        <button className="btn ghost" type="button" onClick={() => { if (!goBack((screen) => screen.tab === "report" && screen.step === wizard.step)) setWizard({ ...wizard, step: 2 }); }}>← 이전</button>
         <button
           className="btn hot"
           type="button"

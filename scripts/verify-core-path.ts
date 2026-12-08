@@ -17,6 +17,9 @@ import { chartField, faultFieldName, fieldChartCounts } from "../src/lib/fault-f
 import { FIELDS } from "../src/lib/types";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, officerLabel, openBreakdown, photoHeading, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml, termLabel } from "../src/lib/result-report";
+import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
+import { mergeLocations } from "../src/lib/place-edit";
+import { commitStack, type AppScreen } from "../src/lib/screen-history";
 import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -2346,4 +2349,59 @@ test("안전점검의 날은 1~28로 맞추고 QR 인쇄는 시트만 보여 준
   assert.doesNotMatch(print, /visibility:\s*hidden/);
   assert.match(css, /\.qr-cell p\s*\{[^}]*overflow-wrap:\s*anywhere/);
   assert.match(css, /\.qr-cell img[^}]*width:\s*100%/);
+  assert.match(css, /@media \(min-width: 1024px\)[\s\S]*\.wbar\s*\{[^}]*bottom:\s*0[^}]*background:\s*var\(--bg\)/);
+  assert.match(css, /@media \(min-width: 900px\) and \(max-width: 1023px\)[\s\S]*\.wbar\s*\{[^}]*background:\s*var\(--bg\)/);
+});
+
+test("새 장소는 없는 id면 뒤에 붙고 있는 장소는 그 자리에서 바뀐다", () => {
+  const existing = [{ id: "L1", place: "가" }, { id: "L2", place: "나" }];
+  const added = mergeLocations(existing, { id: "L3", place: "다" });
+  assert.deepEqual(added.map((row) => row.id), ["L1", "L2", "L3"]);
+  const edited = mergeLocations(added, { id: "L2", place: "나동" });
+  assert.equal(edited.length, 3);
+  assert.equal(edited[1]?.place, "나동");
+  assert.equal(mergeLocations(existing, { id: "", place: "빈" }).at(-1)?.place, "빈");
+});
+
+test("긴 표 행은 글자 줄 사이에서 페이지가 나뉜다", () => {
+  const lines = Array.from({ length: 40 }, (_, index) => ({ top: 406 + index * 20, bottom: 424 + index * 20 }));
+  const cuts = pageBreaks(1500, 500, [{ top: 400, bottom: 1300, lines }]);
+  assert.equal(cuts[0], 0);
+  assert.ok(cuts[1] && cuts[1] > 400 && cuts[1] < 500);
+  for (const cut of cuts) {
+    for (const line of lines) assert.equal(line.top < cut - 0.5 && line.bottom > cut + 0.5, false);
+  }
+  assert.deepEqual(pageBreaks(800, 500, [{ top: 0, bottom: 800 }]), [0, 500]);
+});
+
+test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 칸을 바꾼다", () => {
+  const home = {
+    tab: "home", adm: "dash", mode: "fault", step: 0, done: false, openId: "", hintId: "", fold: "",
+    formGuide: false, guide: false, manual: false, name: false, pin: false, qr: false, loc: false, ask: false, confirm: false,
+  } satisfies AppScreen;
+  const step = { ...home, tab: "report", step: 2 };
+  const again = commitStack([home], home);
+  assert.equal(again.op, "same");
+  const opened = commitStack([home], step);
+  assert.equal(opened.op, "push");
+  assert.equal(opened.stack.length, 2);
+  const finished = commitStack(opened.stack, { ...step, done: true });
+  assert.equal(finished.op, "replace");
+  assert.equal(finished.stack.length, 2);
+  assert.equal(finished.stack[1]?.done, true);
+});
+
+test("데모 점검은 세션에 남았다가 다시 읽힌다", () => {
+  const store = new Map<string, string>();
+  const memory = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+  };
+  Object.defineProperty(globalThis, "sessionStorage", { value: memory, configurable: true });
+  writeDemoChecklists([{ id: "c1", locId: "L1", ym: "2026-12", checker: "김", answers: [], fixNote: "", submittedAt: "", status: "제출" }]);
+  const read = readDemoChecklists([]);
+  assert.equal(read[0]?.id, "c1");
+  assert.equal(read[0]?.locId, "L1");
+  store.set("safety.demo.checklists", "[]");
+  assert.equal(readDemoChecklists([{ id: "keep", locId: "L9", ym: "", checker: "", answers: [], fixNote: "", submittedAt: "", status: "임시" }]).length, 0);
 });

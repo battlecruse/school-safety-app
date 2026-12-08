@@ -5,6 +5,7 @@ import { createPortal } from "react-dom";
 import { guideGroupsFor, guideNote, guidePhotoSrc, type GuideItem } from "@/data/inspectionGuide";
 import { addItemPhotos, applicableItems, progressOf, resumeSubmittedDraft, swipeStep, type CheckAnswer, type CheckMark } from "@/lib/checklist";
 import { monthKey } from "@/lib/format";
+import { commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen } from "@/lib/screen-history";
 import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
 import { qualityOf, useApp } from "./context";
@@ -55,6 +56,24 @@ export function ChecklistScreen({
   const [rows, setRows] = useState<Record<string, DraftRow>>({});
   const [fixNote, setFixNote] = useState("");
   const [hint, setHint] = useState<GuideItem | null>(null);
+  const sawHint = useRef(false);
+  useEffect(() => subscribeScreen((screen) => {
+    if (!screen.hintId) setHint(null);
+    else setHint((current) => current?.id === screen.hintId ? current : groups.flatMap((group) => group.items).find((item) => item.id === screen.hintId) || null);
+  }), [groups]);
+  useEffect(() => {
+    if (!sawHint.current) {
+      sawHint.current = true;
+      const top = historyTop();
+      const item = top?.hintId ? groups.flatMap((group) => group.items).find((row) => row.id === top.hintId) : null;
+      if (item) {
+        setHint(item);
+        return;
+      }
+    }
+    commitScreen({ hintId: hint?.id || "" });
+    return () => { commitScreen({ hintId: "" }); };
+  }, [groups, hint]);
   const [ready, setReady] = useState(false);
   const skipDraft = useRef(false);
   const dirty = useRef(false);
@@ -252,9 +271,10 @@ export function ChecklistScreen({
       <div className="check-note">
         <Field label="조치·수정 내용 (선택)">
           <TextArea rows={3} maxLength={300} placeholder="예: 화장실 세면대 수도꼭지 누수를 수리했습니다." disabled={locked} aria-label="조치·수정 내용" value={fixNote} style={{ minHeight: "4.6rem" }} onChange={(event) => { if (locked) return; dirty.current = true; setFixNote(clipFixNote(event.target.value)); }} />
+          <p className="note">{fixNote.length}/300</p>
         </Field>
       </div>
-      {hint ? <HintSheet item={hint} onClose={() => setHint(null)} /> : null}
+      {hint ? <HintSheet item={hint} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => Boolean(screen.hintId))) setHint(null); }} /> : null}
       <div className="wbar"><div className="wbar-in">
         <button className="btn ghost" type="button" disabled={Boolean(app.busy)} onClick={() => void save(false)}>임시 저장</button>
         <button className="btn" type="button" disabled={Boolean(app.busy) || progress.done < progress.total} onClick={() => void save(true)}>

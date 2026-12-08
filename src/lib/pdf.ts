@@ -25,7 +25,22 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
-export type PdfBlock = { top: number; bottom: number; head?: boolean; table?: string; keep?: boolean };
+export type PdfLine = { top: number; bottom: number };
+export type PdfBlock = { top: number; bottom: number; head?: boolean; table?: string; keep?: boolean; lines?: PdfLine[] };
+
+function avoidTextLines(cut: number, start: number, blocks: PdfBlock[]) {
+  const lines = blocks.flatMap((block) => block.lines || []);
+  let next = cut;
+  for (let pass = 0; pass < 12; pass += 1) {
+    let top = Number.POSITIVE_INFINITY;
+    for (const line of lines) {
+      if (line.top < next - 0.5 && line.bottom > next + 0.5 && line.top > start + 8) top = Math.min(top, line.top);
+    }
+    if (!Number.isFinite(top)) break;
+    next = top;
+  }
+  return next > start + 8 ? next : cut;
+}
 
 export function repeatedHeader(start: number, blocks: PdfBlock[]) {
   if (start <= 0) return undefined;
@@ -61,6 +76,7 @@ export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
       const prev = blocks.map((block) => block.top).filter((top) => top > start + 80 && top < cut - 8).sort((a, b) => a - b).pop();
       if (prev !== undefined && total - prev <= page) cut = prev;
     }
+    cut = avoidTextLines(cut, start, blocks);
     if (cut <= start + 8) cut = Math.min(total, start + page);
     cuts.push(cut);
     start = cut;
@@ -72,7 +88,7 @@ export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
       const heads = blocks.filter((block) => block.head && block.top > prev + 160 && block.top < last && total - block.top <= page && total - block.top >= 120);
       const pick = heads[heads.length - 1]?.top
         ?? blocks.map((block) => block.top).filter((top) => top > prev + 160 && top < last && top > last - 320 && total - top <= page).sort((a, b) => a - b)[0];
-      if (pick !== undefined) cuts[cuts.length - 1] = pick;
+      if (pick !== undefined) cuts[cuts.length - 1] = avoidTextLines(pick, prev, blocks);
     }
   }
   return cuts;
@@ -88,7 +104,12 @@ export function layoutPages(total: number, page: number, blocks: PdfBlock[]) {
     if (total - start <= room + 8) break;
     const shifted = blocks
       .filter((block) => block.bottom > start + 1)
-      .map((block) => ({ ...block, top: Math.max(0, block.top - start), bottom: block.bottom - start }));
+      .map((block) => ({
+        ...block,
+        top: Math.max(0, block.top - start),
+        bottom: block.bottom - start,
+        lines: block.lines?.map((line) => ({ top: line.top - start, bottom: line.bottom - start })).filter((line) => line.bottom > 1),
+      }));
     const local = pageBreaks(total - start, room, shifted);
     const rel = local[1] ?? Math.min(total - start, room);
     const cut = Math.min(total, start + Math.max(rel, 1));
@@ -105,11 +126,36 @@ export function layoutPages(total: number, page: number, blocks: PdfBlock[]) {
   return cuts;
 }
 
+function textLines(el: HTMLElement, hostTop: number): PdfLine[] {
+  const lines: PdfLine[] = [];
+  const walker = el.ownerDocument.createTreeWalker(el, NodeFilter.SHOW_TEXT);
+  let node = walker.nextNode();
+  while (node) {
+    if ((node.textContent || "").trim()) {
+      const range = el.ownerDocument.createRange();
+      range.selectNodeContents(node);
+      for (const rect of range.getClientRects()) {
+        if (rect.height < 1 || rect.width < 1) continue;
+        lines.push({ top: rect.top - hostTop, bottom: rect.bottom - hostTop });
+      }
+    }
+    node = walker.nextNode();
+  }
+  return lines;
+}
+
 function blockBoxes(node: HTMLElement): PdfBlock[] {
   const host = node.getBoundingClientRect();
   return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
     const rect = el.getBoundingClientRect();
-    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head", table: el.dataset.pdfTable || undefined, keep: el.dataset.pdfKeep === "1" };
+    return {
+      top: rect.top - host.top,
+      bottom: rect.bottom - host.top,
+      head: el.dataset.pdfBlock === "head",
+      table: el.dataset.pdfTable || undefined,
+      keep: el.dataset.pdfKeep === "1",
+      lines: textLines(el, host.top),
+    };
   }).filter((block) => block.bottom > block.top + 1);
 }
 
