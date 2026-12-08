@@ -50,8 +50,12 @@ export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
     if (head) cut = head.top;
     const kept = [...blocks].reverse().find((block) => block.keep && block.top > start + 80 && block.top < cut);
     if (kept) {
-      const next = blocks.find((block) => block.top >= kept.bottom - 1);
-      if (next && next.top >= cut - 2) cut = kept.top;
+      const holds = blocks.some((block) => block !== kept && block.top <= kept.top + 1 && block.bottom > kept.bottom + 1 && block.bottom <= cut + 1);
+      const followed = blocks.some((block) => block !== kept && block.top >= kept.bottom - 1 && block.top < cut - 2);
+      if (!holds && !followed) {
+        const next = blocks.find((block) => block !== kept && block.top >= kept.bottom - 1);
+        if (next && next.top >= cut - 2) cut = kept.top;
+      }
     }
     if (total - cut < 64) {
       const prev = blocks.map((block) => block.top).filter((top) => top > start + 80 && top < cut - 8).sort((a, b) => a - b).pop();

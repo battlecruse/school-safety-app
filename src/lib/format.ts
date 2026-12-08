@@ -243,7 +243,9 @@ export function placeCycle(loc: Location, records: Fault[], checkDay: number, no
   const last = mine.slice().sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   const lastDay = last ? localDay(last.at) : "";
   const windowEnd = today > period.due ? today : period.due;
-  const done = placeInspected(checklists, loc.id, period.start, windowEnd);
+  let from = period.start;
+  if (normCycle(loc.cycle) === "주간" && period.start.slice(0, 7) !== period.due.slice(0, 7)) from = `${period.due.slice(0, 7)}-01`;
+  const done = placeInspected(checklists, loc.id, from, windowEnd);
   let due = period.due;
   const created = /^\d{4}-\d{2}-\d{2}/.test(loc.created || "") ? loc.created.slice(0, 10) : "";
   if (!done && created && created > period.due) {

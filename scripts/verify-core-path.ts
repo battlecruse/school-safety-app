@@ -1010,6 +1010,9 @@ test("place cycle follows each place period", () => {
   assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-11", status: "제출" }]).state, "soon");
   assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-12", status: "임시" }]).state, "soon");
   assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-12", status: "제출", test: true }]).state, "soon");
+  assert.equal(placeCycle({ ...loc, cycle: "주간" }, [], 4, friday, [{ locId: "L1", ym: "2026-11", status: "제출" }]).state, "soon");
+  assert.equal(placeCycle({ ...loc, cycle: "주간" }, [], 4, friday, [{ locId: "L1", ym: "2026-12", status: "제출" }]).state, "done");
+  assert.equal(placeCycle({ ...loc, cycle: "주간" }, [], 4, new Date(2026, 10, 27), [{ locId: "L1", ym: "2026-11", status: "제출" }]).state, "done");
   const hidden = placeCycle(
     { ...loc, cycle: "매일" },
     [{ id: "t", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: true }],
@@ -1522,6 +1525,12 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
     { top: 0, bottom: 40 },
     { top: 800, bottom: 840, head: true, keep: true },
     { top: 860, bottom: 940 },
+    { top: 1100, bottom: 1400 },
+  ]), [0, 1000]);
+  assert.deepEqual(pageBreaks(1400, 1000, [
+    { top: 0, bottom: 40 },
+    { top: 800, bottom: 960 },
+    { top: 810, bottom: 850, head: true, keep: true },
     { top: 1100, bottom: 1400 },
   ]), [0, 1000]);
 });
