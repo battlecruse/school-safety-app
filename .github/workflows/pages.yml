@@ -24,6 +24,7 @@ jobs:
           node-version: 20
           cache: npm
       - run: npm ci
+      - run: npx playwright install chromium
       - run: npm run test:core
       - run: npm run build
         env:

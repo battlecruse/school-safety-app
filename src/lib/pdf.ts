@@ -307,14 +307,14 @@ function tallestText(row: HTMLTableRowElement, flowing: boolean[]) {
   return best;
 }
 
-function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
+export function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
   const cells = [...row.cells];
   if (!cells.length) return;
   const placeAt = placeColumn(row);
   const flowing = cells.map((cell, index) => flowingCell(cell, index, placeAt));
   if (!flowing.some(Boolean)) return;
   const source = cells.map((cell, index) => (flowing[index] ? cellPlain(cell) : ""));
-  const placeName = placeAt >= 0 ? cellPlain(cells[placeAt]) : "";
+  const placeName = placeAt >= 0 ? cellPlain(cells[placeAt]).replace(/\s*\(계속\)\s*$/, "") : "";
   const parts = source.map((text, index) => {
     if (!flowing[index] || !text) return [] as string[];
     const probe = (budget: number) => (sample: string) => textHeight(cells[index], sample) <= budget;
@@ -341,11 +341,13 @@ function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
     const budget = budgetFor(index);
     const current = rows[index];
     if (!current) continue;
+    let stalled = 0;
     for (let guard = 0; guard < 400 && current.offsetHeight > budget; guard += 1) {
       const cellIndex = tallestText(current, flowing);
       if (cellIndex < 0) break;
       let next = rows[index + 1];
       if (!next) {
+        if (rows.length >= 40) break;
         next = continuationRow(row, placeAt, placeName);
         current.after(next);
         rows.push(next);
@@ -356,11 +358,15 @@ function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
       const before = current.offsetHeight;
       const snapshot = { from: from.textContent || "", to: to.textContent || "" };
       if (!moveWord(from, to, "end")) break;
-      if (current.offsetHeight >= before) {
+      if (shrinkStep(before, current.offsetHeight) === "undo") {
         from.textContent = snapshot.from;
         to.textContent = snapshot.to;
         break;
       }
+      if (current.offsetHeight >= before) {
+        stalled += 1;
+        if (stalled >= 48) break;
+      } else stalled = 0;
     }
     for (let guard = 0; guard < 400 && current.offsetHeight < budget - lineBox(current); guard += 1) {
       const donor = rows.slice(index + 1).find((item) => flowing.some((on, cell) => on && (item.cells[cell]?.textContent || "").trim()));
@@ -384,24 +390,38 @@ function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
   });
 }
 
-function splitTallRows(root: HTMLElement, pageCss: number) {
-  const candidates = [...root.querySelectorAll<HTMLTableRowElement>("tr[data-pdf-block]")]
+function sheetRows(root: HTMLElement) {
+  return [...root.querySelectorAll<HTMLTableRowElement>("tr[data-pdf-block]")]
     .filter((row) => row.dataset.pdfBlock !== "head");
-  if (!candidates.some((row) => row.offsetHeight > 220)) return;
-  const seen = new Set<HTMLTableRowElement>();
-  for (let pass = 0; pass < 8; pass += 1) {
+}
+
+export function shrinkStep(before: number, after: number) {
+  return after > before ? "undo" : "keep";
+}
+
+export function splitPassLimit(rowCount: number) {
+  return Math.max(24, rowCount * 4 + 8);
+}
+
+export function splitTallRows(root: HTMLElement, pageCss: number) {
+  const initial = sheetRows(root);
+  if (!initial.some((row) => row.offsetHeight > 220)) return;
+  const stuck = new Set<HTMLTableRowElement>();
+  const limit = splitPassLimit(initial.length);
+  for (let pass = 0; pass < limit; pass += 1) {
     const blocks = blockBoxes(root);
     const total = Math.max(root.scrollHeight, root.offsetHeight, 1);
     const starts = layoutPages(total, pageCss, blocks);
-    const tall = candidates.find((row) => {
-      if (!row.isConnected || seen.has(row)) return false;
+    const tall = sheetRows(root).find((row) => {
+      if (stuck.has(row)) return false;
       const room = rowRoom(row, root, pageCss, starts, blocks);
       return row.offsetHeight > room.later + 8;
     });
     if (!tall) return;
-    seen.add(tall);
+    const before = tall.offsetHeight;
     const room = rowRoom(tall, root, pageCss, starts, blocks);
     splitOneRow(tall, room.first, room.later);
+    if (!tall.isConnected || tall.offsetHeight > before - 1) stuck.add(tall);
   }
 }
 

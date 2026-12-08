@@ -20,7 +20,7 @@ import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, offi
 import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
 import { mergeLocations } from "../src/lib/place-edit";
 import { commitStack, historyRecord, type AppScreen } from "../src/lib/screen-history";
-import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, splitFittedText, takeFit } from "../src/lib/pdf";
+import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, shrinkStep, splitFittedText, splitPassLimit, takeFit } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -2393,6 +2393,11 @@ test("긴 칸 글은 높이에 맞게 나뉘고 글자가 빠지지 않는다", 
   const full = chunkHeights(40, 900, 16);
   assert.equal(full.first, full.later);
   assert.ok(full.later > 800);
+  assert.ok(splitPassLimit(9) >= 9 * 4);
+  assert.ok(splitPassLimit(20) > splitPassLimit(9));
+  assert.equal(shrinkStep(80, 80), "keep");
+  assert.equal(shrinkStep(80, 64), "keep");
+  assert.equal(shrinkStep(80, 96), "undo");
 });
 
 test("화면 이동은 관리자 세션을 지우지 않는다", () => {
