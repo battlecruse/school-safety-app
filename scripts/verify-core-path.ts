@@ -2339,8 +2339,10 @@ test("안전점검의 날은 1~28로 맞추고 QR 인쇄는 시트만 보여 준
   const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
   const print = css.slice(css.indexOf("@media print"));
   assert.match(print, /#qrView\s*\{[^}]*display:\s*block/);
-  assert.match(print, /break-inside:\s*avoid/);
-  assert.match(print, /page-break-inside:\s*avoid/);
+  assert.match(print, /#qrView \.qr-grid\s*\{[^}]*display:\s*table/);
+  assert.match(print, /#qrView tr\s*\{[^}]*break-inside:\s*avoid[^}]*page-break-inside:\s*avoid/);
+  assert.match(print, /#qrView \.qr-card\s*\{[^}]*display:\s*table-cell/);
+  assert.doesNotMatch(print, /inline-block/);
   assert.doesNotMatch(print, /visibility:\s*hidden/);
   assert.match(css, /\.qr-cell p\s*\{[^}]*overflow-wrap:\s*anywhere/);
   assert.match(css, /\.qr-cell img[^}]*width:\s*100%/);

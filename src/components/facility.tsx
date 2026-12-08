@@ -2046,23 +2046,31 @@ function printPlaceQr() {
   if (!sheet) return;
   const view = document.createElement("div");
   view.id = "qrView";
-  const grid = document.createElement("div");
+  const grid = document.createElement("table");
   grid.className = "qr-grid";
-  sheet.querySelectorAll(".qr-cell").forEach((cell) => {
-    const card = document.createElement("div");
-    card.className = "qr-card";
-    const img = cell.querySelector("img");
-    if (img?.src) {
-      const copy = document.createElement("img");
-      copy.src = img.src;
-      copy.alt = img.alt;
-      card.appendChild(copy);
+  const cells = [...sheet.querySelectorAll(".qr-cell")];
+  for (let index = 0; index < cells.length; index += 3) {
+    const row = document.createElement("tr");
+    for (let column = 0; column < 3; column += 1) {
+      const card = document.createElement("td");
+      card.className = "qr-card";
+      const cell = cells[index + column];
+      if (cell) {
+        const img = cell.querySelector("img");
+        if (img?.src) {
+          const copy = document.createElement("img");
+          copy.src = img.src;
+          copy.alt = img.alt;
+          card.appendChild(copy);
+        }
+        const name = document.createElement("b");
+        name.textContent = cell.querySelector("p")?.textContent || "";
+        card.appendChild(name);
+      }
+      row.appendChild(card);
     }
-    const name = document.createElement("b");
-    name.textContent = cell.querySelector("p")?.textContent || "";
-    card.appendChild(name);
-    grid.appendChild(card);
-  });
+    grid.appendChild(row);
+  }
   view.appendChild(grid);
   document.body.appendChild(view);
   document.body.classList.add("printing-qr");

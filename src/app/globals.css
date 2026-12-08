@@ -357,8 +357,10 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
 
 @media print {
   #qrView { display: block; position: static; inset: auto; width: auto; height: auto; overflow: visible; background: #fff; padding: 0; color: #111; }
-  #qrView .qr-grid { display: block; }
-  #qrView .qr-card { display: inline-block; vertical-align: top; box-sizing: border-box; width: calc(100% / 3); margin: 0 0 8mm; padding: 3mm 3mm 4mm; break-inside: avoid; page-break-inside: avoid; text-align: center; }
+  #qrView .qr-grid { display: table; width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 4mm 8mm; }
+  #qrView tr { break-inside: avoid; page-break-inside: avoid; }
+  #qrView .qr-card { display: table-cell; width: 33.33%; vertical-align: top; box-sizing: border-box; padding: 3mm; break-inside: avoid; page-break-inside: avoid; text-align: center; }
+  #qrView .qr-card:empty { border: 0; padding: 0; }
   #qrView .qr-card img { display: block; width: 100%; height: auto; aspect-ratio: 1; margin: 0 auto; background: #fff; }
   #qrView .qr-card b { display: block; width: 100%; margin-top: 2mm; color: #111; font-size: 11pt; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; white-space: normal; }
 }
