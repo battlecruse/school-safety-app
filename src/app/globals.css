@@ -321,7 +321,8 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
 .empty .mini { margin-top: 10px; }
 .calrow { display: flex; align-items: flex-end; gap: 8px; }
 .calrow .grow { flex: 1; min-width: 0; }
-.caladd { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 12px; background: var(--gray-100); color: var(--text); }
+.caldate { margin-top: 16px; }
+.caladd { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 12px; background: var(--gray-100); color: var(--text); text-decoration: none; }
 @media (max-width: 480px) {
   .hd:not(.home) { padding: 6px 10px; }
   .hd:not(.home) .hd-top { gap: 6px; }

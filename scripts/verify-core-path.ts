@@ -5,7 +5,7 @@ import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
-import { buildCalendarItems, CALENDAR_EVENTS_SCOPE, calendarTemplateUrl, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
@@ -1788,6 +1788,9 @@ test("캘린더 일정은 두 번 저장해도 중복되지 않고 빈 날짜는
       for (const event of events.values()) if (event.key === key) return event.id;
       return null;
     },
+    async listAppEvents() {
+      return [...events.values()].map((event) => ({ id: event.id, key: event.key }));
+    },
   };
   const items = buildCalendarItems({
     schoolName: "현덕초등학교",
@@ -1857,4 +1860,127 @@ test("넘겨받으면 캘린더 자동 등록이 꺼지고 일정 번호가 비�
   assert.equal(copied.settings.calendarSync, false);
   assert.deepEqual(copied.settings.calendarEventIds, {});
   assert.equal(copied.settings.schoolName, "현덕초등학교");
+});
+
+test("날짜를 비우면 저장된 번호가 없어도 표시로 찾아 지운다", async () => {
+  const events = new Map<string, { id: string; key: string }>();
+  events.set("evt-fire", { id: "evt-fire", key: "소방시설 작동점검" });
+  const removed: string[] = [];
+  const api: CalendarApi = {
+    async insert() { throw new Error("insert"); },
+    async patch() { return null; },
+    async remove(id) {
+      removed.push(id);
+      events.delete(id);
+    },
+    async findByKey(key) {
+      for (const event of events.values()) if (event.key === key) return event.id;
+      return null;
+    },
+    async listAppEvents() {
+      return [...events.values()];
+    },
+  };
+  const cleared = await reconcileCalendar(api, [{
+    key: "소방시설 작동점검",
+    summary: "[현덕초등학교] 소방시설 작동점검",
+    date: "",
+    description: "설명",
+  }], {});
+  assert.deepEqual(removed, ["evt-fire"]);
+  assert.equal(cleared.ids["소방시설 작동점검"], undefined);
+  assert.equal(cleared.error, "");
+  const again = await reconcileCalendar(api, [{
+    key: "소방시설 작동점검",
+    summary: "[현덕초등학교] 소방시설 작동점검",
+    date: "",
+    description: "설명",
+  }], cleared.ids);
+  assert.deepEqual(removed, ["evt-fire"]);
+  assert.equal(again.updated, 0);
+});
+
+test("목록에서 빠진 법정 항목 일정은 번호나 앱 표시로 지운다", async () => {
+  const events = new Map<string, { id: string; key: string; body?: CalendarBody }>();
+  events.set("evt-check", { id: "evt-check", key: "안전점검의 날" });
+  events.set("evt-stored", { id: "evt-stored", key: "승강기 안전점검" });
+  events.set("evt-listed", { id: "evt-listed", key: "저수조 청소·수질검사" });
+  const api: CalendarApi = {
+    async insert(body) {
+      const id = "evt-new";
+      events.set(id, { id, key: body.extendedProperties.private.key, body });
+      return id;
+    },
+    async patch(id, body) {
+      const found = events.get(id);
+      if (!found) return null;
+      events.set(id, { id, key: body.extendedProperties.private.key, body });
+      return id;
+    },
+    async remove(id) { events.delete(id); },
+    async findByKey(key) {
+      for (const event of events.values()) if (event.key === key) return event.id;
+      return null;
+    },
+    async listAppEvents() {
+      return [...events.values()].map((event) => ({ id: event.id, key: event.key }));
+    },
+  };
+  const result = await reconcileCalendar(api, [{
+    key: "안전점검의 날",
+    summary: "[현덕초등학교] 안전점검의 날",
+    date: "2027-01-04",
+    description: "설명",
+    recurrence: ["RRULE:FREQ=MONTHLY;BYMONTHDAY=4"],
+  }], { "안전점검의 날": "evt-check", "승강기 안전점검": "evt-stored" });
+  assert.equal(events.has("evt-stored"), false);
+  assert.equal(events.has("evt-listed"), false);
+  assert.equal(events.has("evt-check"), true);
+  assert.equal(result.ids["승강기 안전점검"], undefined);
+  assert.equal(result.ids["저수조 청소·수질검사"], undefined);
+  assert.equal(result.ids["안전점검의 날"], "evt-check");
+  assert.equal(result.error, "");
+});
+
+test("캘린더에서 이미 없는 일정 410은 지운 것으로 본다", async () => {
+  const deleted: string[] = [];
+  const fetchImpl = async (input: string, init?: RequestInit) => {
+    const decoded = decodeURIComponent(input);
+    if (init?.method === "DELETE") {
+      deleted.push(input);
+      return new Response("", { status: 410 });
+    }
+    if (decoded.includes("key=")) return new Response(JSON.stringify({ items: [{ id: "evt-cleared" }] }), { status: 200 });
+    if (decoded.includes("privateExtendedProperty")) {
+      return new Response(JSON.stringify({
+        items: [{ id: "evt-gone", extendedProperties: { private: { app: "school-safety", key: "없어진 점검" } } }],
+      }), { status: 200 });
+    }
+    return new Response("{}", { status: 500 });
+  };
+  const client = googleCalendarClient("tok", fetchImpl);
+  await client.remove("already-gone");
+  const result = await reconcileCalendar(client, [{
+    key: "소방시설 작동점검",
+    summary: "[현덕초등학교] 소방시설 작동점검",
+    date: "",
+    description: "설명",
+  }], {});
+  assert.equal(result.error, "");
+  assert.equal(result.ids["소방시설 작동점검"], undefined);
+  assert.equal(result.ids["없어진 점검"], undefined);
+  assert.ok(deleted.some((url) => url.includes("evt-cleared")));
+  assert.ok(deleted.some((url) => url.includes("evt-gone")));
+});
+
+test("조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈다", () => {
+  const next = disableCalendarSync({
+    calendarSync: true,
+    calendarEventIds: { "안전점검의 날": "evt-1" },
+    schoolName: "현덕초등학교",
+  });
+  assert.equal(next.calendarSync, false);
+  assert.equal(next.calendarEventIds["안전점검의 날"], "evt-1");
+  assert.equal(next.schoolName, "현덕초등학교");
+  assert.equal(CALENDAR_DENIED, "캘린더 권한을 받지 못했어요. 대신 일정 옆 「캘린더에 추가」 버튼을 써 주세요.");
 });

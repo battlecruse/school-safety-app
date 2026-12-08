@@ -1716,24 +1716,17 @@ function EtcPromote() {
 
 function CalendarAdd({ school, itemName, date, authuser }: { school: string; itemName: string; date: string; authuser: string }) {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const href = calendarTemplateUrl({
+    schoolName: school,
+    itemName,
+    date,
+    appUrl: `${window.location.origin}${withBase("/")}`,
+    authuser,
+  });
   return (
-    <button
-      className="caladd"
-      type="button"
-      aria-label={`${itemName} 캘린더에 추가`}
-      onClick={() => {
-        const url = calendarTemplateUrl({
-          schoolName: school,
-          itemName,
-          date,
-          appUrl: `${window.location.origin}${withBase("/")}`,
-          authuser,
-        });
-        window.open(url, "_blank", "noopener,noreferrer");
-      }}
-    >
+    <a className="caladd" href={href} target="_blank" rel="noopener" aria-label={`${itemName} 캘린더에 추가`}>
       <CalendarPlus size={18} strokeWidth={2} aria-hidden />
-    </button>
+    </a>
   );
 }
 
@@ -1798,7 +1791,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>저장</button>
           {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
           {app.legal.map((item) => (
-            <div className="calrow" key={item.name}>
+            <div className="calrow caldate" key={item.name}>
               <label className="grow">
                 {item.name}
                 <Input type="date" className="mt-1" aria-label={`${item.name} 다음 예정일`} value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />

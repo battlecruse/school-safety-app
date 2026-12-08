@@ -18,7 +18,7 @@ import {
 import { isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, reconcileCalendar, sameEventIds } from "@/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, disableCalendarSync, googleCalendarClient, reconcileCalendar, sameEventIds } from "@/lib/calendar";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
@@ -786,6 +786,15 @@ function useSchoolApp(): AppModel {
         token = ok ? calendarAccessToken() : "";
       }
       if (!token) {
+        const next = disableCalendarSync(settings);
+        await persist({ settings: next });
+        try {
+          if (bag.current.connection) {
+            await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
+          }
+        } catch {
+          /* 시트에 끄지 못해도 화면의 자동 등록은 끈 상태로 둡니다. */
+        }
         setCalendarNote({ text: CALENDAR_DENIED, error: true });
         return;
       }

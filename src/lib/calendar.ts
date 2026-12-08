@@ -31,7 +31,14 @@ export type CalendarApi = {
   patch: (id: string, body: CalendarBody) => Promise<string | null>;
   remove: (id: string) => Promise<void>;
   findByKey: (key: string) => Promise<string | null>;
+  /** 이 앱이 만든 일정. key가 현재 항목에 없으면 지웁니다. */
+  listAppEvents: () => Promise<{ id: string; key: string }[]>;
 };
+
+/** 조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈 설정입니다. */
+export function disableCalendarSync<T extends { calendarSync: boolean }>(settings: T): T {
+  return { ...settings, calendarSync: false };
+}
 
 export function calendarStatusLine(updated: number) {
   return `캘린더에 ${updated}건 반영했어요`;
@@ -150,16 +157,23 @@ export function sameEventIds(left: Record<string, string>, right: Record<string,
 
 export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[], stored: Record<string, string>) {
   const ids = { ...stored };
+  const current = new Set(items.map((item) => item.key));
+  const dropped = new Set<string>();
   let updated = 0;
   let error = "";
+  const drop = async (id: string) => {
+    if (!id || dropped.has(id)) return;
+    dropped.add(id);
+    await api.remove(id);
+    updated += 1;
+  };
   for (const item of items) {
     const known = ids[item.key] || "";
     try {
       if (!item.date) {
-        if (!known) continue;
-        await api.remove(known);
+        const id = known || (await api.findByKey(item.key)) || "";
+        if (id) await drop(id);
         delete ids[item.key];
-        updated += 1;
         continue;
       }
       const body = eventBody(item);
@@ -181,6 +195,29 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
     } catch {
       error = CALENDAR_FAIL;
     }
+  }
+  for (const [key, id] of Object.entries({ ...ids })) {
+    if (current.has(key)) continue;
+    try {
+      await drop(id);
+      delete ids[key];
+    } catch {
+      error = CALENDAR_FAIL;
+    }
+  }
+  try {
+    const listed = await api.listAppEvents();
+    for (const event of listed) {
+      if (!event.key || current.has(event.key)) continue;
+      try {
+        await drop(event.id);
+        delete ids[event.key];
+      } catch {
+        error = CALENDAR_FAIL;
+      }
+    }
+  } catch {
+    error = CALENDAR_FAIL;
   }
   return { ids, updated, error };
 }
@@ -208,7 +245,7 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
     },
     async remove(id) {
       const res = await fetchImpl(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "DELETE", headers });
-      if (res.status === 404 || res.status === 204 || res.ok) return;
+      if (res.status === 404 || res.status === 410 || res.status === 204 || res.ok) return;
       throw new Error("calendar");
     },
     async findByKey(key) {
@@ -221,6 +258,30 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
       if (!res.ok) throw new Error("calendar");
       const data = (await res.json()) as { items?: { id?: string }[] };
       return data.items?.find((item) => item.id)?.id || null;
+    },
+    async listAppEvents() {
+      const found: { id: string; key: string }[] = [];
+      let pageToken = "";
+      for (let page = 0; page < 5; page += 1) {
+        const url = new URL(CALENDAR_BASE);
+        url.searchParams.append("privateExtendedProperty", `app=${CALENDAR_APP}`);
+        url.searchParams.set("maxResults", "250");
+        if (pageToken) url.searchParams.set("pageToken", pageToken);
+        const res = await fetchImpl(url.toString(), { headers });
+        if (res.status === 404) return found;
+        if (!res.ok) throw new Error("calendar");
+        const data = (await res.json()) as {
+          items?: { id?: string; extendedProperties?: { private?: { key?: string } } }[];
+          nextPageToken?: string;
+        };
+        for (const item of data.items || []) {
+          const key = item.extendedProperties?.private?.key || "";
+          if (item.id && key) found.push({ id: item.id, key });
+        }
+        pageToken = data.nextPageToken || "";
+        if (!pageToken) break;
+      }
+      return found;
     },
   };
 }
