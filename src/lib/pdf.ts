@@ -144,6 +144,18 @@ function textLines(el: HTMLElement, hostTop: number): PdfLine[] {
   return lines;
 }
 
+function snapWord(text: string, end: number) {
+  const fitted = text.slice(0, Math.max(0, end));
+  const rest = text.slice(fitted.length);
+  if (!rest) return { take: fitted, rest: "" };
+  if (/\s$/.test(fitted) || /^\s/.test(rest)) return { take: fitted.trimEnd(), rest: rest.trimStart() };
+  const breakAt = Math.max(fitted.lastIndexOf(" "), fitted.lastIndexOf("\n"), fitted.lastIndexOf("\t"));
+  if (breakAt <= 0) return { take: fitted, rest };
+  const take = fitted.slice(0, breakAt).trimEnd();
+  if (!take) return { take: fitted, rest };
+  return { take, rest: (fitted.slice(breakAt) + rest).trimStart() };
+}
+
 export function takeFit(text: string, fits: (sample: string) => boolean) {
   if (!text) return { take: "", rest: "" };
   if (fits(text)) return { take: text, rest: "" };
@@ -155,29 +167,40 @@ export function takeFit(text: string, fits: (sample: string) => boolean) {
     if (fits(text.slice(0, mid))) low = mid;
     else high = mid - 1;
   }
-  return { take: text.slice(0, low), rest: text.slice(low) };
+  return snapWord(text, low);
 }
 
-export function splitFittedText(text: string, fits: (sample: string) => boolean) {
+export function splitFittedText(text: string, fits: (sample: string) => boolean, nextFits: (sample: string) => boolean = fits) {
   const parts: string[] = [];
   let rest = text;
   for (let guard = 0; rest && guard < 200; guard += 1) {
-    if (fits(rest)) {
+    const check = parts.length === 0 ? fits : nextFits;
+    if (check(rest)) {
       parts.push(rest);
       return parts;
     }
-    const cut = takeFit(rest, fits);
-    if (!cut.take) break;
+    const cut = takeFit(rest, check);
+    if (!cut.take || cut.rest === rest) {
+      parts.push(rest);
+      return parts;
+    }
     parts.push(cut.take);
-    if (cut.rest === rest) break;
     rest = cut.rest;
   }
   if (rest) parts.push(rest);
   return parts;
 }
 
+export function chunkHeights(left: number, pageBody: number, line: number) {
+  const safeLine = Math.max(12, line);
+  const later = Math.max(safeLine * 3, pageBody - safeLine);
+  const room = left - safeLine;
+  const first = room >= safeLine * 3 ? Math.min(later, room) : later;
+  return { first, later };
+}
+
 function cellPlain(cell: HTMLElement) {
-  return (cell.innerText || cell.textContent || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+  return (cell.innerText || cell.textContent || "").replace(/\u00a0/g, " ").replace(/[^\S\n]+/g, " ").replace(/ *\n */g, "\n").trim();
 }
 
 function lineBox(cell: HTMLElement) {
@@ -227,7 +250,64 @@ function flowingCell(cell: HTMLTableCellElement, index: number, placeAt: number)
   return cellPlain(cell).length >= 24;
 }
 
-function splitOneRow(row: HTMLTableRowElement, maxH: number) {
+function headerReserve(row: HTMLTableRowElement) {
+  const head = row.closest("table")?.querySelector("tr[data-pdf-block='head']");
+  const height = head?.getBoundingClientRect().height || 0;
+  if (height < 8) return 40;
+  return Math.min(72, Math.max(24, height + 2));
+}
+
+function rowRoom(row: HTMLTableRowElement, root: HTMLElement, pageCss: number, starts: number[], blocks: PdfBlock[]) {
+  const top = row.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  let pageStart = 0;
+  for (const cut of starts) if (cut <= top + 1) pageStart = cut;
+  const head = pageStart > 0 ? repeatedHeader(pageStart, blocks) : undefined;
+  const used = head ? Math.min(72, Math.max(24, head.bottom - head.top + 2)) : 0;
+  const room = pageStart > 0 ? Math.max(240, pageCss - used) : pageCss;
+  const nextCut = starts.find((cut) => cut > top + 1) ?? pageStart + room;
+  const line = Math.max(12, ...[...row.cells].map((cell) => lineBox(cell)));
+  return { ...chunkHeights(Math.max(line, nextCut - top), Math.max(240, pageCss - headerReserve(row)), line), line };
+}
+
+function continuationRow(row: HTMLTableRowElement, placeAt: number, placeName: string) {
+  const copy = row.cloneNode(true) as HTMLTableRowElement;
+  [...copy.cells].forEach((cell, index) => {
+    if (index === placeAt) cell.textContent = `${placeName} (계속)`.trim();
+    else if (!cell.classList.contains("num")) cell.textContent = "";
+  });
+  return copy;
+}
+
+function moveWord(from: HTMLTableCellElement, to: HTMLTableCellElement, edge: "start" | "end") {
+  const src = from.textContent || "";
+  const match = edge === "start" ? /^\s*\S+/.exec(src) : /(\s*\S+)\s*$/.exec(src);
+  if (!match || match.index === undefined) return false;
+  const word = match[0].trim();
+  if (!word) return false;
+  from.textContent = edge === "start" ? src.slice(match[0].length).trimStart() : src.slice(0, match.index).trimEnd();
+  const prev = to.textContent || "";
+  to.textContent = edge === "start" ? (prev ? `${prev} ${word}` : word) : (prev ? `${word} ${prev}` : word);
+  return true;
+}
+
+function tallestText(row: HTMLTableRowElement, flowing: boolean[]) {
+  let best = -1;
+  let height = 0;
+  flowing.forEach((on, index) => {
+    if (!on) return;
+    const cell = row.cells[index];
+    const text = cell?.textContent || "";
+    if (!text.trim() || !cell) return;
+    const measured = textHeight(cell, text);
+    if (measured >= height) {
+      height = measured;
+      best = index;
+    }
+  });
+  return best;
+}
+
+function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
   const cells = [...row.cells];
   if (!cells.length) return;
   const placeAt = placeColumn(row);
@@ -235,57 +315,93 @@ function splitOneRow(row: HTMLTableRowElement, maxH: number) {
   if (!flowing.some(Boolean)) return;
   const source = cells.map((cell, index) => (flowing[index] ? cellPlain(cell) : ""));
   const placeName = placeAt >= 0 ? cellPlain(cells[placeAt]) : "";
-  const made: HTMLTableRowElement[] = [];
-  const build = (slack: number) => {
-    made.forEach((item) => item.remove());
-    made.length = 0;
-    const parts = source.map((text, index) => {
-      if (!flowing[index] || !text) return [] as string[];
-      const line = lineBox(cells[index]);
-      const budget = Math.max(line * 2, maxH - line - slack);
-      return splitFittedText(text, (sample) => textHeight(cells[index], sample) <= budget);
-    });
-    const count = Math.max(1, ...parts.map((part) => part.length));
-    let anchor: HTMLTableRowElement = row;
-    for (let piece = 0; piece < count; piece += 1) {
-      const target = piece === 0 ? row : row.cloneNode(true) as HTMLTableRowElement;
-      const tds = [...target.cells];
-      for (let index = 0; index < tds.length; index += 1) {
-        if (flowing[index]) {
-          tds[index].textContent = parts[index][piece] || "";
-          continue;
-        }
-        if (piece === 0) continue;
-        if (index === placeAt) tds[index].textContent = `${placeName} (계속)`.trim();
-        else if (!tds[index].classList.contains("num")) tds[index].textContent = "";
+  const parts = source.map((text, index) => {
+    if (!flowing[index] || !text) return [] as string[];
+    const probe = (budget: number) => (sample: string) => textHeight(cells[index], sample) <= budget;
+    return splitFittedText(text, probe(Math.max(lineBox(cells[index]) * 2, first - 8)), probe(Math.max(lineBox(cells[index]) * 2, later - 8)));
+  });
+  const count = Math.max(1, ...parts.map((part) => part.length));
+  const rows: HTMLTableRowElement[] = [row];
+  let anchor: HTMLTableRowElement = row;
+  for (let piece = 0; piece < count; piece += 1) {
+    const target = piece === 0 ? row : continuationRow(row, placeAt, placeName);
+    const tds = [...target.cells];
+    for (let index = 0; index < tds.length; index += 1) {
+      if (!flowing[index]) continue;
+      tds[index].textContent = parts[index][piece] || "";
+    }
+    if (piece > 0) {
+      anchor.after(target);
+      anchor = target;
+      rows.push(target);
+    }
+  }
+  const budgetFor = (index: number) => (index === 0 ? first : later);
+  for (let index = 0; index < rows.length; index += 1) {
+    const budget = budgetFor(index);
+    const current = rows[index];
+    if (!current) continue;
+    for (let guard = 0; guard < 400 && current.offsetHeight > budget; guard += 1) {
+      const cellIndex = tallestText(current, flowing);
+      if (cellIndex < 0) break;
+      let next = rows[index + 1];
+      if (!next) {
+        next = continuationRow(row, placeAt, placeName);
+        current.after(next);
+        rows.push(next);
       }
-      if (piece > 0) {
-        anchor.after(target);
-        anchor = target;
-        made.push(target);
+      const from = current.cells[cellIndex];
+      const to = next.cells[cellIndex];
+      if (!from || !to) break;
+      const before = current.offsetHeight;
+      const snapshot = { from: from.textContent || "", to: to.textContent || "" };
+      if (!moveWord(from, to, "end")) break;
+      if (current.offsetHeight >= before) {
+        from.textContent = snapshot.from;
+        to.textContent = snapshot.to;
+        break;
       }
     }
-    return [row, ...made];
-  };
-  let slack = 0;
-  let rows = build(slack);
-  for (let attempt = 0; attempt < 4; attempt += 1) {
-    const tall = rows.find((item) => item.offsetHeight > maxH);
-    if (!tall) return;
-    slack += tall.offsetHeight - maxH + 12;
-    rows = build(slack);
+    for (let guard = 0; guard < 400 && current.offsetHeight < budget - lineBox(current); guard += 1) {
+      const donor = rows.slice(index + 1).find((item) => flowing.some((on, cell) => on && (item.cells[cell]?.textContent || "").trim()));
+      if (!donor) break;
+      const cellIndex = tallestText(donor, flowing);
+      if (cellIndex < 0) break;
+      const from = donor.cells[cellIndex];
+      const to = current.cells[cellIndex];
+      if (!from || !to) break;
+      const snapshot = { from: from.textContent || "", to: to.textContent || "" };
+      if (!moveWord(from, to, "start")) break;
+      if (current.offsetHeight > budget) {
+        from.textContent = snapshot.from;
+        to.textContent = snapshot.to;
+        break;
+      }
+    }
   }
+  rows.slice(1).forEach((extra) => {
+    if (flowing.every((on, index) => !on || !(extra.cells[index]?.textContent || "").trim())) extra.remove();
+  });
 }
 
 function splitTallRows(root: HTMLElement, pageCss: number) {
-  const maxH = Math.max(180, Math.floor(pageCss - 96));
+  const candidates = [...root.querySelectorAll<HTMLTableRowElement>("tr[data-pdf-block]")]
+    .filter((row) => row.dataset.pdfBlock !== "head");
+  if (!candidates.some((row) => row.offsetHeight > 220)) return;
   const seen = new Set<HTMLTableRowElement>();
-  for (let pass = 0; pass < 12; pass += 1) {
-    const tall = [...root.querySelectorAll<HTMLTableRowElement>("tr[data-pdf-block]")]
-      .find((row) => row.dataset.pdfBlock !== "head" && row.offsetHeight > maxH && !seen.has(row));
+  for (let pass = 0; pass < 8; pass += 1) {
+    const blocks = blockBoxes(root);
+    const total = Math.max(root.scrollHeight, root.offsetHeight, 1);
+    const starts = layoutPages(total, pageCss, blocks);
+    const tall = candidates.find((row) => {
+      if (!row.isConnected || seen.has(row)) return false;
+      const room = rowRoom(row, root, pageCss, starts, blocks);
+      return row.offsetHeight > room.later + 8;
+    });
     if (!tall) return;
     seen.add(tall);
-    splitOneRow(tall, maxH);
+    const room = rowRoom(tall, root, pageCss, starts, blocks);
+    splitOneRow(tall, room.first, room.later);
   }
 }
 

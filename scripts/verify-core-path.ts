@@ -20,7 +20,7 @@ import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, offi
 import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
 import { mergeLocations } from "../src/lib/place-edit";
 import { commitStack, historyRecord, type AppScreen } from "../src/lib/screen-history";
-import { layoutPages, pageBreaks, repeatedHeader, splitFittedText, takeFit } from "../src/lib/pdf";
+import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, splitFittedText, takeFit } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -2383,6 +2383,16 @@ test("긴 칸 글은 높이에 맞게 나뉘고 글자가 빠지지 않는다", 
   assert.deepEqual(takeFit("abc", () => true), { take: "abc", rest: "" });
   assert.deepEqual(takeFit("abc", () => false), { take: "a", rest: "bc" });
   assert.deepEqual(takeFit("", () => true), { take: "", rest: "" });
+  assert.deepEqual(takeFit("긴 글 시험", (sample) => sample.length <= 5), { take: "긴 글", rest: "시험" });
+  assert.deepEqual(takeFit("하나 둘 셋", (sample) => sample.length <= 4), { take: "하나 둘", rest: "셋" });
+  assert.deepEqual(takeFit("첫째줄\n둘째줄", (sample) => sample.length <= 5), { take: "첫째줄", rest: "둘째줄" });
+  assert.deepEqual(splitFittedText("하나 둘 셋 넷 다섯", (sample) => sample.length <= 5), ["하나 둘", "셋 넷", "다섯"]);
+  const sized = chunkHeights(300, 900, 16);
+  assert.equal(sized.later, 884);
+  assert.equal(sized.first, 284);
+  const full = chunkHeights(40, 900, 16);
+  assert.equal(full.first, full.later);
+  assert.ok(full.later > 800);
 });
 
 test("화면 이동은 관리자 세션을 지우지 않는다", () => {
@@ -2398,6 +2408,15 @@ test("화면 이동은 관리자 세션을 지우지 않는다", () => {
   assert.equal(adminSessionActive("999", 1000), false);
   assert.equal(adminSessionActive("1000", 1000), false);
   assert.equal(adminSessionActive("5000", 1000), true);
+  const appSource = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
+  for (const mark of ["const leaveDemo", "const connectJoin", "logout: () =>", "disconnect: async", "leaveAdmin: () =>"]) {
+    const start = appSource.indexOf(mark);
+    assert.ok(start >= 0, mark);
+    const next = appSource.indexOf("\n  const ", start + mark.length);
+    const slice = appSource.slice(start, next > start ? next : start + 1800);
+    assert.match(slice, /clearAdminUntil/);
+  }
+  assert.match(appSource, /adminRestored/);
 });
 
 test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 칸을 바꾼다", () => {

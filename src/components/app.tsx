@@ -71,6 +71,10 @@ import { Facility } from "./facility";
 
 const ADMIN_UNTIL = "safety.adminUntil";
 
+function clearAdminUntil() {
+  try { sessionStorage.removeItem(ADMIN_UNTIL); } catch { /* 세션을 지우지 못해도 관리자 모드는 끕니다. */ }
+}
+
 type Bag = {
   demo: boolean;
   user: User | null;
@@ -278,8 +282,10 @@ function useSchoolApp(): AppModel {
   const busyRef = useRef(false);
   const loadedStamp = useRef("");
   const adminRef = useRef(false);
+  const adminRestored = useRef(false);
   useEffect(() => {
-    if (phase !== "ready") return;
+    if (phase !== "ready" || adminRestored.current) return;
+    adminRestored.current = true;
     let raw: string | null = null;
     try {
       raw = sessionStorage.getItem(ADMIN_UNTIL);
@@ -291,9 +297,7 @@ function useSchoolApp(): AppModel {
       setAdminMode(true);
       return;
     }
-    if (raw) {
-      try { sessionStorage.removeItem(ADMIN_UNTIL); } catch { /* 지난 표시만 지웁니다. */ }
-    }
+    if (raw) clearAdminUntil();
   }, [phase]);
   const waitingWorker = useRef<ServiceWorker | null>(null);
   const reloadOnControl = useRef(false);
@@ -608,6 +612,7 @@ function useSchoolApp(): AppModel {
   const leaveDemo = useCallback(() => {
     bag.current.demo = false;
     setDemo(false);
+    clearAdminUntil();
     setPhase("welcome");
     setAdminMode(false);
     setTab("home");
@@ -694,6 +699,7 @@ function useSchoolApp(): AppModel {
       bag.current.people = peopleNext;
       setPeople(peopleNext);
       adminRef.current = false;
+      clearAdminUntil();
       setAdminMode(false);
       setTab("home");
       setPhase("ready");
@@ -938,6 +944,7 @@ function useSchoolApp(): AppModel {
       clearToken();
       bag.current.user = null;
       setUser(null);
+      clearAdminUntil();
       setAdminMode(false);
       setPhase("welcome");
     },
@@ -950,6 +957,7 @@ function useSchoolApp(): AppModel {
       writeConnection(null);
       bag.current.connection = null;
       setConnection(null);
+      clearAdminUntil();
       setAdminMode(false);
       setPhase(bag.current.user ? "choose" : "welcome");
     },
@@ -984,7 +992,7 @@ function useSchoolApp(): AppModel {
     },
     leaveAdmin: () => {
       adminRef.current = false;
-      sessionStorage.removeItem(ADMIN_UNTIL);
+      clearAdminUntil();
       setAdminMode(false);
       setTab("home");
     },
