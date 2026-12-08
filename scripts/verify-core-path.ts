@@ -19,7 +19,7 @@ import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, officerLabel, openBreakdown, photoHeading, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml, termLabel } from "../src/lib/result-report";
 import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
 import { mergeLocations } from "../src/lib/place-edit";
-import { commitStack, type AppScreen } from "../src/lib/screen-history";
+import { commitStack, historyRecord, type AppScreen } from "../src/lib/screen-history";
 import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -2389,6 +2389,10 @@ test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 �
   assert.equal(finished.op, "replace");
   assert.equal(finished.stack.length, 2);
   assert.equal(finished.stack[1]?.done, true);
+  const recorded = historyRecord([home], { __NA: true, __PRIVATE_NEXTJS_INTERNALS_TREE: { tree: "page" }, safety: [] });
+  assert.equal(recorded.__NA, true);
+  assert.deepEqual(recorded.__PRIVATE_NEXTJS_INTERNALS_TREE, { tree: "page" });
+  assert.equal(recorded.safety[0]?.tab, "home");
 });
 
 test("데모 점검은 세션에 남았다가 다시 읽힌다", () => {

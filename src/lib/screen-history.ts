@@ -49,12 +49,24 @@ export function historyTop() {
   return stack[stack.length - 1] || null;
 }
 
+export function historyRecord(safety: AppScreen[], current: unknown = typeof history === "undefined" ? null : history.state) {
+  const base = current && typeof current === "object" ? { ...(current as Record<string, unknown>) } : {};
+  return { ...base, safety };
+}
+
+function writeHistory(op: "push" | "replace") {
+  if (typeof history === "undefined") return;
+  const data = historyRecord(stack);
+  if (op === "replace") history.replaceState(data, "");
+  else history.pushState(data, "");
+}
+
 export function bootScreenHistory(home: AppScreen) {
   if (booted) return;
   booted = true;
   draft = home;
   stack = [home];
-  if (typeof history !== "undefined") history.replaceState({ safety: stack }, "");
+  writeHistory("replace");
 }
 
 export function subscribeScreen(listener: Listener) {
@@ -68,9 +80,16 @@ function flushScreen() {
   const result = commitStack(stack, draft);
   if (result.op === "same") return;
   stack = result.stack;
-  if (typeof history === "undefined") return;
-  if (result.op === "replace") history.replaceState({ safety: stack }, "");
-  else history.pushState({ safety: stack }, "");
+  writeHistory(result.op === "replace" ? "replace" : "push");
+}
+
+export function alignHistory(partial: Partial<AppScreen>) {
+  if (!draft || !stack.length) return;
+  const next = { ...draft, ...partial };
+  draft = next;
+  if (sameScreen(stack[stack.length - 1], next)) return;
+  stack = [...stack.slice(0, -1), next];
+  writeHistory("replace");
 }
 
 export function commitScreen(partial: Partial<AppScreen>) {

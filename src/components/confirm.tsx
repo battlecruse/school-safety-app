@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { commitScreen, goBack, subscribeScreen } from "@/lib/screen-history";
+import { alignHistory, commitScreen, goBack, subscribeScreen } from "@/lib/screen-history";
 
 type Ask = {
   title: string;
@@ -28,7 +28,13 @@ export function ConfirmHost() {
     };
   }, []);
   useEffect(() => subscribeScreen((screen) => {
-    if (screen.confirm) return;
+    if (screen.confirm) {
+      setAsk((current) => {
+        if (!current) alignHistory({ confirm: false });
+        return current;
+      });
+      return;
+    }
     setAsk((current) => {
       current?.resolve(false);
       return null;

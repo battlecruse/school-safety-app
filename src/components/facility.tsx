@@ -30,7 +30,7 @@ import { ChecklistBoard } from "./checklist-board";
 import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
-import { bindScreenHistory, bootScreenHistory, commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen, type AppScreen } from "@/lib/screen-history";
+import { alignHistory, bindScreenHistory, bootScreenHistory, commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen, type AppScreen } from "@/lib/screen-history";
 import { Button, Field, Input, Modal, TextArea } from "./ui";
 
 type OpenFilter = "all" | "mine" | "over" | "new" | "rep" | "urg";
@@ -73,6 +73,10 @@ export function Facility() {
   const [statMonth, setStatMonth] = useState(monthKey(new Date()));
   const openScroll = useRef(false);
   const historyReady = useRef(false);
+  const locHold = useRef<{ loc: Location; adding: boolean } | null>(null);
+  const askHold = useRef(ask);
+  if (locEdit) locHold.current = { loc: locEdit, adding: locAdding };
+  if (ask) askHold.current = ask;
   const screenNow = (): AppScreen => ({
     tab: app.tab,
     adm,
@@ -105,8 +109,17 @@ export function Facility() {
     if (screen.name !== nameOpen) setNameOpen(screen.name);
     if (screen.pin !== pinOpen) setPinOpen(screen.pin);
     if (screen.qr !== qrOpen) setQrOpen(screen.qr);
-    if (screen.ask !== Boolean(ask)) setAsk(screen.ask ? ask : null);
-    if (!screen.loc) {
+    if (screen.ask) {
+      if (askHold.current) setAsk(askHold.current);
+      else alignHistory({ ask: false });
+    } else if (ask) setAsk(null);
+    if (screen.loc) {
+      const held = locHold.current;
+      if (held) {
+        setLocEdit(held.loc);
+        setLocAdding(held.adding);
+      } else alignHistory({ loc: false });
+    } else if (locEdit) {
       setLocEdit(null);
       setLocAdding(false);
     }
