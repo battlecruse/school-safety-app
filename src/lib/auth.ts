@@ -235,14 +235,34 @@ export function getToken(interactive: boolean) {
   });
 }
 
+export function profileFromUserInfo(data: { email?: string; name?: string; picture?: string; hd?: string }): User {
+  if (!data.email) throw new Error("구글 계정을 받지 못했습니다.");
+  return { email: data.email.toLowerCase(), name: data.name || data.email, picture: data.picture, hd: data.hd?.trim() || "" };
+}
+
+/** 워크스페이스 도메인(hd)이 있는 계정입니다. hd가 없거나 gmail.com·googlemail.com이면 개인 계정입니다. */
+export function isSchoolGoogleAccount(user: { hd?: string } | null | undefined) {
+  const hd = user?.hd?.trim().toLowerCase() || "";
+  return hd !== "" && hd !== "gmail.com" && hd !== "googlemail.com";
+}
+
+/** 학교 계정이고 자동 등록이 켜져 있을 때만 캘린더에 반영합니다. */
+export function calendarSyncActive(calendarSync: boolean, user: { hd?: string } | null | undefined) {
+  return calendarSync && isSchoolGoogleAccount(user);
+}
+
+/** 체험의 기본 관리자는 학교 계정입니다. demoAccount=personal 이면 개인 계정으로 봅니다. */
+export function demoUserForQuery<T extends { hd?: string }>(user: T, params: { get(name: string): string | null }): T {
+  if (params.get("demoAccount") === "personal") return { ...user, hd: "" };
+  return { ...user, hd: user.hd?.trim() || "demo-school.kr" };
+}
+
 export async function fetchProfile(token: string): Promise<User> {
   const res = await fetch("https://www.googleapis.com/oauth2/v3/userinfo", {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) throw new GoogleApiError(res.status, "사용자 정보를 가져오지 못했습니다.");
-  const data = (await res.json()) as { email?: string; name?: string; picture?: string };
-  if (!data.email) throw new Error("구글 계정을 받지 못했습니다.");
-  return { email: data.email.toLowerCase(), name: data.name || data.email, picture: data.picture };
+  return profileFromUserInfo((await res.json()) as { email?: string; name?: string; picture?: string; hd?: string });
 }
 
 export async function pickDriveFile(token: string, kind: "sheet" | "folder", title?: string) {

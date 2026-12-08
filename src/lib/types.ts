@@ -9,6 +9,8 @@ export type User = {
   email: string;
   name: string;
   picture?: string;
+  /** 구글 워크스페이스 도메인. 개인 계정은 비어 있습니다. */
+  hd?: string;
 };
 
 export type Settings = {

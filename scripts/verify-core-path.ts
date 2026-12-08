@@ -17,10 +17,14 @@ import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
+  calendarSyncActive,
+  demoUserForQuery,
   DRIVE_FILE_SCOPE,
   EMAIL_SCOPE,
+  isSchoolGoogleAccount,
   listingFailureAction,
   LOGIN_SCOPES,
+  profileFromUserInfo,
   nextLoginScreen,
   PROFILE_SCOPE,
   requiredScopeStatus,
@@ -2037,6 +2041,31 @@ test("일정 삭제가 실패하면 일정 번호를 남긴다", async () => {
   }], { "소방시설 작동점검": "evt-1" });
   assert.equal(result.ids["소방시설 작동점검"], "evt-1");
   assert.equal(result.error, CALENDAR_FAIL);
+});
+
+test("캘린더는 워크스페이스 도메인이 있는 학교 계정에서만 켠다", () => {
+  const school = profileFromUserInfo({ email: "Kim@Happy.School.kr", name: "김민지", hd: "happy.school.kr" });
+  assert.equal(school.email, "kim@happy.school.kr");
+  assert.equal(school.hd, "happy.school.kr");
+  assert.equal(isSchoolGoogleAccount(school), true);
+  assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@hyunduk-e.goept.kr", hd: "hyunduk-e.goept.kr" })), true);
+  assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@other.school.kr", hd: " other.school.kr " })), true);
+  const personal = profileFromUserInfo({ email: "safety.admin@gmail.com", name: "김민지" });
+  assert.equal(personal.hd, "");
+  assert.equal(isSchoolGoogleAccount(personal), false);
+  assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@googlemail.com", hd: "" })), false);
+  assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@gmail.com", hd: "gmail.com" })), false);
+  assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@googlemail.com", hd: "googlemail.com" })), false);
+  assert.equal(isSchoolGoogleAccount(null), false);
+  assert.equal(calendarSyncActive(true, school), true);
+  assert.equal(calendarSyncActive(true, personal), false);
+  assert.equal(calendarSyncActive(false, school), false);
+  const demoSchool = demoUserForQuery({ email: "safety.admin@gmail.com", hd: "demo-school.kr" }, new URLSearchParams("demo=1"));
+  const demoPersonal = demoUserForQuery({ email: "safety.admin@gmail.com", hd: "demo-school.kr" }, new URLSearchParams("demo=1&demoAccount=personal"));
+  assert.equal(demoSchool.hd, "demo-school.kr");
+  assert.equal(isSchoolGoogleAccount(demoSchool), true);
+  assert.equal(demoPersonal.hd, "");
+  assert.equal(calendarSyncActive(true, demoPersonal), false);
 });
 
 test("조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈다", () => {

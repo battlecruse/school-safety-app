@@ -10,8 +10,8 @@ export const DEMO_CONNECTION = {
   photoFolderId: "demo-photos",
 };
 
-const GMAIL: User = { email: "safety.admin@gmail.com", name: "김민지" };
-const WORKSPACE: User = { email: "kim@happy.school.kr", name: "김민지" };
+const GMAIL: User = { email: "safety.admin@gmail.com", name: "김민지", hd: "demo-school.kr" };
+const WORKSPACE: User = { email: "kim@happy.school.kr", name: "김민지", hd: "happy.school.kr" };
 
 function daysAgo(n: number) {
   const d = new Date();

@@ -6,7 +6,10 @@ import {
   calendarAccessToken,
   clearToken,
   CONNECTION_KEY,
+  calendarSyncActive,
+  demoUserForQuery,
   fetchProfile,
+  isSchoolGoogleAccount,
   getToken,
   hasDriveScopeGrant,
   refreshTokenSilently,
@@ -435,11 +438,12 @@ function useSchoolApp(): AppModel {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
         const staffPreview = params.get("as") === "staff";
         const emptyPreview = params.get("as") === "empty";
+        const demoAdmin = demoUserForQuery(built.user, params);
         const demoUser = emptyPreview
           ? { email: "gwangyoung@example.com", name: "이광영" }
           : staffPreview
             ? { email: "lee@happy.school.kr", name: "이하은" }
-            : built.user;
+            : demoAdmin;
         apply(built.snapshot, demoUser, DEMO_CONNECTION, true);
         const view = staffPreview ? null : params.get("view");
         if (view === "setup") setPhase("setup");
@@ -558,7 +562,8 @@ function useSchoolApp(): AppModel {
   const enterDemo = useCallback(
     async (kind: "gmail" | "workspace") => {
       const built = await buildDemo(kind);
-      apply(built.snapshot, built.user, DEMO_CONNECTION, true);
+      const params = new URLSearchParams(window.location.search);
+      apply(built.snapshot, demoUserForQuery(built.user, params), DEMO_CONNECTION, true);
       setPhase("ready");
       setTab("home");
       setNotice(null);
@@ -764,7 +769,7 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const reflectCalendar = useCallback(async (settings: Settings, legal: LegalItem[]) => {
-    if (!settings.calendarSync) {
+    if (!calendarSyncActive(settings.calendarSync, bag.current.user)) {
       setCalendarNote(null);
       return;
     }
@@ -970,6 +975,7 @@ function useSchoolApp(): AppModel {
         await saveSchoolSettings({ calendarSync: false });
         return;
       }
+      if (!isSchoolGoogleAccount(bag.current.user)) return;
       if (!bag.current.demo) {
         const ok = await requestCalendarEventsScope(true);
         if (!ok) {

@@ -5,6 +5,7 @@ import { APP_NAME, DEVELOPER_NAME, shortVersion } from "@/lib/appInfo";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath, withBase } from "@/lib/base-path";
+import { isSchoolGoogleAccount } from "@/lib/auth";
 import { calendarTemplateUrl, nextCheckDate } from "@/lib/calendar";
 import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
@@ -1753,6 +1754,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const [qrQuery, setQrQuery] = useState("");
   const link = app.connection ? inviteUrl(app.connection) : "";
   const hand = app.connection ? handoverUrl(app.connection) : "";
+  const schoolAccount = isSchoolGoogleAccount(app.user);
   return (
     <div className="folds">
       <details className="fold" open>
@@ -1778,16 +1780,16 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <div className="row2">
             <div className="calrow">
               <div className="grow"><Field label="안전점검의 날"><Input inputMode="numeric" aria-label="안전점검의 날" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field></div>
-              <CalendarAdd school={school.trim() || settings.schoolName} itemName="안전점검의 날" date={checkDay.trim() ? nextCheckDate(clamp(checkDay, 1, 28, 4), localDay(new Date().toISOString())) : ""} authuser={app.user?.email || settings.adminEmail} />
+              {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName="안전점검의 날" date={checkDay.trim() ? nextCheckDate(clamp(checkDay, 1, 28, 4), localDay(new Date().toISOString())) : ""} authuser={app.user?.email || settings.adminEmail} /> : null}
             </div>
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" aria-label="기본 조치기한" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" aria-label="재알림" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           <label className="chkrow mt-3">
-            <input type="checkbox" checked={settings.calendarSync} disabled={Boolean(app.busy)} onChange={(event) => void app.setCalendarSync(event.target.checked)} />
+            <input type="checkbox" checked={schoolAccount && settings.calendarSync} disabled={!schoolAccount || Boolean(app.busy)} onChange={(event) => void app.setCalendarSync(event.target.checked)} />
             구글 캘린더 자동 등록
           </label>
-          <p className="note">저장하면 일정이 내 구글 캘린더에 자동으로 들어가요.</p>
+          <p className="note">{schoolAccount ? "저장하면 일정이 내 구글 캘린더에 자동으로 들어가요." : "학교 구글 계정으로 로그인하면 캘린더에 일정을 넣을 수 있어요."}</p>
           <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>저장</button>
           {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
           {app.legal.map((item) => (
@@ -1796,7 +1798,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
                 {item.name}
                 <Input type="date" className="mt-1" aria-label={`${item.name} 다음 예정일`} value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />
               </label>
-              <CalendarAdd school={school.trim() || settings.schoolName} itemName={item.name} date={item.next} authuser={app.user?.email || settings.adminEmail} />
+              {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName={item.name} date={item.next} authuser={app.user?.email || settings.adminEmail} /> : null}
             </div>
           ))}
         </section>
