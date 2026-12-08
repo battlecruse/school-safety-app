@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { Star } from "lucide-react";
 import { FieldMark } from "./field-mark";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
@@ -182,7 +183,7 @@ export function Report({
           <>
             <div className="srch"><input type="search" placeholder="장소 검색 (예: 과학실, 2층)" value={wizard.q} aria-label="장소 검색" onChange={(event) => setWizard({ ...wizard, q: event.target.value })} /></div>
             {frequent.length && !q ? (
-              <div className="grp"><div className="grp-t">⭐ 자주 쓰는 장소</div><div className="chips">{frequent.map((loc) => chip(loc, true))}</div></div>
+              <div className="grp"><div className="grp-t"><Star size={16} strokeWidth={2} aria-hidden /> 자주 쓰는 장소</div><div className="chips">{frequent.map((loc) => chip(loc, true))}</div></div>
             ) : null}
             {buildings.map((building) => {
               const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || ""))];

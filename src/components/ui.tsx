@@ -71,7 +71,7 @@ export function TextArea(props: ComponentProps<"textarea">) {
 export function Field({ label, children }: { label: string; children: ReactNode }) {
   return (
     <label className="block space-y-1.5">
-      <span className="text-sm font-medium">{label}</span>
+      <span className="text-sm font-semibold">{label}</span>
       {children}
     </label>
   );

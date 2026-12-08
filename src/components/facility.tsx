@@ -11,11 +11,11 @@ import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
-import { FIELDS, METHODS, type Fault, type Location, type Person } from "@/lib/types";
+import { FIELDS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { askConfirm } from "./confirm";
 import { DocPreview } from "./doc-preview";
-import { AlertTriangle, BarChart3, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, FolderOpen, Home as HomeIcon, Inbox, Lock, LogOut, MapPin, MessageSquare, RefreshCw, Settings, Shield, Trees, User, Wrench } from "lucide-react";
+import { AlertTriangle, BarChart3, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, FolderOpen, Home as HomeIcon, Inbox, Lock, LogOut, MapPin, MessageSquare, RefreshCw, Settings, Shield, Star, Trees, User, Wrench } from "lucide-react";
 import { FieldMark } from "./field-mark";
 import { methodOpen, methodView, methodWrite, personName } from "@/lib/format";
 import { AdminReports } from "./reports";
@@ -142,12 +142,12 @@ export function Facility() {
                   <b>{head.title}</b>
                 </div>
                 {app.tab === "admin" && app.adminMode ? (
-                  <>
+                  <div className="hd-tools">
                     <span className="modebadge">관리자 모드</span>
                     <button className="hd-act icon" type="button" aria-label="사용설명서" onClick={() => setManualOpen(true)}><BookOpen size={20} strokeWidth={2} aria-hidden /></button>
                     <button className="hd-act icon" type="button" aria-label="점검 안내" onClick={() => setGuideBrowse(true)}><ClipboardList size={20} strokeWidth={2} aria-hidden /></button>
-                    <button className="hd-act word" type="button" onClick={() => app.leaveAdmin()}><LogOut size={18} aria-hidden /> 나가기</button>
-                  </>
+                    <button className="hd-act word" type="button" aria-label="나가기" onClick={() => app.leaveAdmin()}><LogOut size={18} aria-hidden /> 나가기</button>
+                  </div>
                 ) : null}
               </div>
               {app.tab === "report" && !wizard.done ? (
@@ -555,7 +555,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
   const banned = isBanned(app.records, loc);
   return (
     <div className={`row prow st-${st.state}`}>
-      <div className="nm">{banned ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{loc.type === "교외" ? <Trees size={16} strokeWidth={2} aria-hidden /> : <MapPin size={16} strokeWidth={2} aria-hidden />} {locText(loc)}
+      <div className="nm"><span className="inl">{banned ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{loc.type === "교외" ? <Trees size={16} strokeWidth={2} aria-hidden /> : <MapPin size={16} strokeWidth={2} aria-hidden />} {locText(loc)}</span>
         <small>{[st.period, done ? `${localDay(st.last).slice(5).replace("-", "/")} ${st.lastBy}` : "아직 기록 없음"].filter(Boolean).join(" · ")}</small>
         <div className="pills">
           {done ? <span className="pill ok">{st.lastBad ? "점검·이상있음" : "완료"}</span> : st.state === "over" ? <span className="pill red">점검 지연 {-st.dday}일</span> : st.state === "soon" ? <span className="pill bad">{st.dday === 0 ? "오늘까지" : `D-${st.dday}`}</span> : <span className="pill gray">D-{st.dday}</span>}
@@ -565,7 +565,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
       </div>
       <div className="acts2 v">
         {done ? null : <button className="mini ok" type="button" data-ok={loc.id} disabled={Boolean(app.busy)} onClick={() => onOk(loc.id)}>점검</button>}
-        <button className="mini bad" type="button" onClick={() => onBad(loc.id)}><AlertTriangle size={16} strokeWidth={2} aria-hidden /> 이상있음</button>
+        <button className="mini bad" type="button" onClick={() => onBad(loc.id)}><span className="inl"><AlertTriangle size={16} strokeWidth={2} aria-hidden /> 이상있음</span></button>
       </div>
     </div>
   );
@@ -681,6 +681,26 @@ function statusBadge(status: string, urgent = false) {
   return status;
 }
 
+const METHOD_FILTERS = [
+  ["", "전체"],
+  ["self", "자체 수리"],
+  ["office", "교육청 요청"],
+  ["open", "미정"],
+] as const;
+
+function methodMatches(stored: string, pick: string) {
+  if (pick === "self") return methodView(stored) === "self";
+  if (pick === "office") return methodView(stored) === "office";
+  if (pick === "open") return methodOpen(stored);
+  return true;
+}
+
+function methodLabel(stored: string) {
+  if (methodView(stored) === "self") return "자체 수리";
+  if (methodView(stored) === "office") return "교육청 요청";
+  return "미정";
+}
+
 function OpenList({
   filter,
   setFilter,
@@ -702,7 +722,7 @@ function OpenList({
   const today = localDay(new Date().toISOString());
   const list = rows.filter((r) => {
     if (r.test) return false;
-    if (method && r.method !== method) return false;
+    if (method && !methodMatches(r.method, method)) return false;
     if (filter === "mine") return r.owner === app.checkerName || r.ownerEmail === app.user?.email;
     if (filter === "over") return Boolean(r.due && r.due < today);
     if (filter === "new") return r.status === "접수";
@@ -737,9 +757,8 @@ function OpenList({
         ))}
       </div>
       <div className="tabs sm">
-        <button type="button" className={method === "" ? "on" : ""} onClick={() => setMethod("")}>조치방법 전체</button>
-        {[...METHODS, "교육청 요청"].map((item) => (
-          <button key={item} type="button" className={method === item ? "on" : ""} onClick={() => setMethod(item)}>{item === "자체 조치" || item === "업체 수리" ? item : item}</button>
+        {METHOD_FILTERS.map(([id, label]) => (
+          <button key={id || "all"} type="button" className={method === id ? "on" : ""} onClick={() => setMethod(id)}>{label}</button>
         ))}
       </div>
       <div className="olist">
@@ -755,13 +774,23 @@ function OpenList({
                   {r.urgent ? <span className="pill urg">긴급</span> : null}
                   <span className={`pill ${r.status === "수리중" ? "rep" : "new"}`}>{statusBadge(r.status, false)}</span>
                   {days === null ? <span className="pill gray">기한 없음</span> : days < 0 ? <span className="pill red">조치 기한 지남</span> : days === 0 ? <span className="pill red">오늘 마감</span> : days <= 7 ? <span className="pill bad">D-{days}</span> : <span className="pill gray">D-{days}</span>}
-                  {r.method ? <span className="pill m">{r.method}</span> : null}
+                  {r.method ? <span className="pill m">{methodLabel(r.method)}</span> : null}
                 </span>
               </span>
             </button>
           );
         })}
-        {!list.length ? <div className="empty"><div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>처리할 고장이 없어요.<br />모든 시설이 안전하게 관리되고 있어요.</div> : null}
+        {!list.length ? (
+          filter === "mine" && counts.mine === 0 ? (
+            <div className="empty">
+              <div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>
+              내가 맡은 고장이 없어요.
+              <button className="mini" type="button" onClick={() => { setFilter("all"); setMethod(""); }}>전체 {counts.all}건 보기</button>
+            </div>
+          ) : (
+            <div className="empty"><div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>이 조건에 맞는 고장이 없어요.</div>
+          )
+        ) : null}
       </div>
       {current ? (
         <div className="sheet-bg" onClick={() => setOpenId(null)}>
@@ -1213,8 +1242,8 @@ function OpsDash() {
       <div className="card" id="ops-check">
         <h4>점검 현황 <small>{doneN}/{active.length}곳 완료</small></h4>
         <div className="seg">
-          <button type="button" className={view === "place" ? "on" : ""} onClick={() => setView("place")}><MapPin size={18} strokeWidth={2} aria-hidden /> 장소별</button>
-          <button type="button" className={view === "person" ? "on" : ""} onClick={() => setView("person")}><User size={18} strokeWidth={2} aria-hidden /> 담당자별</button>
+          <button type="button" className={view === "place" ? "on" : ""} onClick={() => setView("place")}><span className="inl"><MapPin size={18} strokeWidth={2} aria-hidden /> 장소별</span></button>
+          <button type="button" className={view === "person" ? "on" : ""} onClick={() => setView("person")}><span className="inl"><User size={18} strokeWidth={2} aria-hidden /> 담당자별</span></button>
         </div>
         {view === "place" ? (
           <>
@@ -1231,7 +1260,7 @@ function OpsDash() {
               const recent = last ? ` · 최근 ${last.at.slice(5, 7)}/${last.at.slice(8, 10)} ${last.checker}` : "";
               return (
                 <div key={loc.id} className="row">
-                  <div className="nm">{isBanned(app.records, loc) ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{loc.type === "교외" ? <Trees size={16} strokeWidth={2} aria-hidden /> : <MapPin size={16} strokeWidth={2} aria-hidden />} {locText(loc)}<small>{loc.owner || "담당 미지정"} · {st.period}{recent}</small>
+                  <div className="nm"><span className="inl">{isBanned(app.records, loc) ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{loc.type === "교외" ? <Trees size={16} strokeWidth={2} aria-hidden /> : <MapPin size={16} strokeWidth={2} aria-hidden />} {locText(loc)}</span><small>{loc.owner || "담당 미지정"} · {st.period}{recent}</small>
                     <div className="pills">
                       <StatusPill st={st} />
                       <span className="pill m">{cycleIcon(st.cycle)} {st.cycle}</span>
@@ -1265,9 +1294,9 @@ function OpsDash() {
       <div className="card" id="ops-open">
         <h4>조치 현황 <small>접수 → 처리 중 → 완료</small></h4>
         <div className="flow">
-          <div><b>{newN}</b><Inbox size={18} strokeWidth={2} aria-hidden /> 접수</div><i>›</i>
-          <div><b>{repairN}</b><Wrench size={18} strokeWidth={2} aria-hidden /> 처리 중</div><i>›</i>
-          <div className="ok"><b>{doneRepairs}</b><Check size={18} strokeWidth={2} aria-hidden /> 완료<small>{yearLabel(settings.yearMode)}</small></div>
+          <div><b>{newN}</b><span className="inl"><Inbox size={18} strokeWidth={2} aria-hidden /> 접수</span></div><i>›</i>
+          <div><b>{repairN}</b><span className="inl"><Wrench size={18} strokeWidth={2} aria-hidden /> 처리 중</span></div><i>›</i>
+          <div className="ok"><b>{doneRepairs}</b><span className="inl"><Check size={18} strokeWidth={2} aria-hidden /> 완료</span><small>{yearLabel(settings.yearMode)}</small></div>
         </div>
         <p className="note">자체 수리 {open.filter((row) => methodView(row.method) === "self").length} · 교육청 요청 {open.filter((row) => methodView(row.method) === "office").length} · 미정 {open.filter((row) => methodOpen(row.method)).length}</p>
         {open.length ? open.map((row) => (
@@ -1642,7 +1671,7 @@ function LocForm({ initial, onClose }: { initial: Location; onClose: () => void 
         <Field label="대리 시작"><Input type="date" value={loc.deputyStart} onChange={(e) => setLoc({ ...loc, deputyStart: e.target.value })} /></Field>
         <Field label="대리 종료"><Input type="date" value={loc.deputyEnd} onChange={(e) => setLoc({ ...loc, deputyEnd: e.target.value })} /></Field>
       </div>
-      <label className="flex items-center gap-2 text-sm"><input type="checkbox" checked={loc.fav} onChange={(e) => setLoc({ ...loc, fav: e.target.checked })} /> 자주 쓰는 장소 (고장 알리기 화면 위쪽)</label>
+      <label className="chkrow flex items-center gap-2 text-sm"><input type="checkbox" checked={loc.fav} onChange={(e) => setLoc({ ...loc, fav: e.target.checked })} /> <Star size={16} strokeWidth={2} aria-hidden /> 자주 쓰는 장소 (고장 알리기 화면 위쪽)</label>
       <Button className="w-full" disabled={!loc.place.trim() && !loc.building.trim()} onClick={() => void app.saveLocation({ ...loc, place: loc.place.trim(), id: loc.id || "" }).then(onClose)}>저장</Button>
       {loc.id ? (
         <Button variant={loc.active ? "destructive" : "outline"} className="w-full" onClick={() => void app.saveLocation({ ...loc, active: !loc.active }).then(onClose)}>
@@ -1831,7 +1860,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button type="button" className={quality === "기본" ? "on" : ""} onClick={() => setQuality("기본")}>기본</button>
           <button type="button" className={quality === "선명하게" ? "on" : ""} onClick={() => setQuality("선명하게")}>선명하게</button>
         </div>
-        <label className="mt-3 flex items-center gap-2 text-sm">
+        <label className="chkrow mt-3 flex items-center gap-2 text-sm">
           <input type="checkbox" checked={cleanupOn} onChange={(e) => setCleanupOn(e.target.checked)} />
           몇 년 지난 사진을 휴지통으로
         </label>
