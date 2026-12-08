@@ -33,6 +33,16 @@ export function isStaffPin(pin: string) {
   return /^\d{4,8}$/.test(pin);
 }
 
+export function clampCount(value: string, min: number, max: number, fallback: number) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+export function placeDialogTitle(adding: boolean) {
+  return adding ? "장소 추가" : "장소 수정";
+}
+
 export async function hashPin(pin: string, salt: string) {
   const data = new TextEncoder().encode(`학교안전점검:${salt}:${pin}`);
   const buf = await crypto.subtle.digest("SHA-256", data);

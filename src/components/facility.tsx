@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { APP_NAME, DEVELOPER_NAME, shortVersion } from "@/lib/appInfo";
-import { addDays, CYCLES, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
+import { addDays, clampCount, CYCLES, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeDialogTitle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath, withBase } from "@/lib/base-path";
 import { isSchoolGoogleAccount } from "@/lib/auth";
@@ -58,6 +58,7 @@ export function Facility() {
   const [pinOpen, setPinOpen] = useState(false);
   const [nameOpen, setNameOpen] = useState(false);
   const [locEdit, setLocEdit] = useState<Location | null>(null);
+  const [locAdding, setLocAdding] = useState(false);
   const [adm, setAdm] = useState<"dash" | "places" | "set">("dash");
   const [filter, setFilter] = useState<OpenFilter>(app.adminMode ? "all" : "mine");
   const [method, setMethod] = useState("");
@@ -253,8 +254,8 @@ export function Facility() {
           <Admin
             adm={adm}
             setAdm={setAdm}
-            onEdit={setLocEdit}
-            onAdd={() => setLocEdit(blankLocation({ place: "" }))}
+            onEdit={(loc) => { setLocAdding(false); setLocEdit(loc); }}
+            onAdd={() => { setLocAdding(true); setLocEdit(blankLocation({ place: "" })); }}
             onOpenUndecided={() => {
               setFilter("all");
               setMethod("open");
@@ -341,8 +342,8 @@ export function Facility() {
       <Modal open={nameOpen} title="이름 고르기" onClose={() => setNameOpen(false)}>
         <NamePick onDone={() => setNameOpen(false)} />
       </Modal>
-      <Modal open={Boolean(locEdit)} title={locEdit?.id ? "장소 수정" : "장소 추가"} onClose={() => setLocEdit(null)}>
-        {locEdit ? <LocForm initial={locEdit} onClose={() => setLocEdit(null)} /> : null}
+      <Modal open={Boolean(locEdit)} title={placeDialogTitle(locAdding)} onClose={() => { setLocEdit(null); setLocAdding(false); }}>
+        {locEdit ? <LocForm initial={locEdit} onClose={() => { setLocEdit(null); setLocAdding(false); }} /> : null}
       </Modal>
     </div>
   );
@@ -1793,6 +1794,20 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const link = app.connection ? inviteUrl(app.connection) : "";
   const hand = app.connection ? handoverUrl(app.connection) : "";
   const schoolAccount = isSchoolGoogleAccount(app.user);
+  function saveSchoolForm() {
+    const nextDay = clampCount(checkDay, 1, 28, 4);
+    setCheckDay(String(nextDay));
+    void app.saveSchoolSettings({
+      schoolName: school.trim(),
+      office: office.trim(),
+      officerName: officerName.trim(),
+      officerTitle: officerTitle.trim(),
+      yearMode,
+      checkDay: nextDay,
+      defaultDueDays: clampCount(due, 1, 60, 7),
+      followDays: clampCount(follow, 0, 30, 2),
+    });
+  }
   return (
     <div className="folds">
       <details className="fold" open>
@@ -1809,7 +1824,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <button type="button" className={yearMode === "cal" ? "on" : ""} onClick={() => setYearMode("cal")}>연도 (1월 시작)</button>
         </div>
         <p className="note">화면 위쪽, 보고서 제목, PDF 파일 이름에 “{yearLabel(yearMode)}”처럼 들어가요. 바꾸기 전까지 그대로 유지돼요.</p>
-        <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>저장</button>
+        <button className="btn" type="button" onClick={saveSchoolForm}>저장</button>
       </section>
       </details>
       <details className="fold">
@@ -1817,8 +1832,11 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <section className="card">
           <div className="row2">
             <div className="calrow">
-              <div className="grow"><Field label="안전점검의 날"><Input inputMode="numeric" aria-label="안전점검의 날" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field></div>
-              {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName="안전점검의 날" date={checkDay.trim() ? nextCheckDate(clamp(checkDay, 1, 28, 4), localDay(new Date().toISOString())) : ""} authuser={app.user?.email || settings.adminEmail} /> : null}
+              <div className="grow">
+                <Field label="안전점검의 날"><Input inputMode="numeric" aria-label="안전점검의 날" aria-describedby="check-day-hint" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+                <p id="check-day-hint" className="note">1~28일</p>
+              </div>
+              {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName="안전점검의 날" date={checkDay.trim() ? nextCheckDate(clampCount(checkDay, 1, 28, 4), localDay(new Date().toISOString())) : ""} authuser={app.user?.email || settings.adminEmail} /> : null}
             </div>
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" aria-label="기본 조치기한" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
@@ -1828,7 +1846,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             구글 캘린더 자동 등록
           </label>
           <p className="note">{schoolAccount ? "저장하면 일정이 내 구글 캘린더에 자동으로 들어가요." : "학교 구글 계정으로 로그인하면 캘린더에 일정을 넣을 수 있어요."}</p>
-          <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>저장</button>
+          <button className="btn" type="button" onClick={saveSchoolForm}>저장</button>
           {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
           {app.legal.map((item) => (
             <div className="calrow caldate" key={item.name}>
@@ -1906,7 +1924,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       <section className="card">
         <h4>장소별 QR</h4>
         <div className="srch"><input type="search" value={qrQuery} placeholder="장소 검색" aria-label="QR 장소 검색" onChange={(event) => setQrQuery(event.target.value)} /></div>
-        <button className="mini" type="button" onClick={() => { document.querySelectorAll("details.qr-list").forEach((el) => el.setAttribute("open", "")); document.body.classList.add("printing-qr"); window.addEventListener("afterprint", () => document.body.classList.remove("printing-qr"), { once: true }); window.print(); }}>QR 전체 인쇄</button>
+        <button className="mini" type="button" onClick={printPlaceQr}>QR 전체 인쇄</button>
         {app.connection ? (
           <details className="qr-list">
           <summary>QR 목록 <ChevronDown size={18} /></summary>
@@ -1934,7 +1952,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           몇 년 지난 사진을 휴지통으로
         </label>
         <Field label="몇 년"><Input inputMode="numeric" value={years} onChange={(e) => setYears(e.target.value.replace(/\D/g, "").slice(0, 2))} aria-label="몇 년" /></Field>
-        <Button className="mt-3" variant="outline" onClick={() => void app.saveSchoolSettings({ photoQuality: quality, cleanupYears: cleanupOn ? clamp(years, 1, 30, 3) : 0, previewMode: "링크" })}>사진 설정 저장</Button>
+        <Button className="mt-3" variant="outline" onClick={() => void app.saveSchoolSettings({ photoQuality: quality, cleanupYears: cleanupOn ? clampCount(years, 1, 30, 3) : 0, previewMode: "링크" })}>사진 설정 저장</Button>
         <Button className="mt-2" variant="destructive" disabled={!cleanupOn} onClick={() => setConfirmClean(true)}>오래된 사진 휴지통으로</Button>
       </section>
       <section className="card">
@@ -1974,7 +1992,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             onClick={() => {
               setConfirmClean(false);
               void (async () => {
-                await app.saveSchoolSettings({ photoQuality: quality, cleanupYears: clamp(years, 1, 30, 3), previewMode: "링크" });
+                await app.saveSchoolSettings({ photoQuality: quality, cleanupYears: clampCount(years, 1, 30, 3), previewMode: "링크" });
                 await app.trashOld();
               })();
             }}
@@ -2021,8 +2039,36 @@ function PinBox({ owner, onClose }: { owner: boolean; onClose: () => void }) {
   );
 }
 
-function clamp(value: string, min: number, max: number, fallback: number) {
-  const n = Number(value);
-  if (!Number.isFinite(n)) return fallback;
-  return Math.min(max, Math.max(min, Math.round(n)));
+function printPlaceQr() {
+  document.querySelectorAll("details.qr-list").forEach((el) => el.setAttribute("open", ""));
+  const sheet = document.querySelector(".qr-print");
+  document.getElementById("qrView")?.remove();
+  if (!sheet) return;
+  const view = document.createElement("div");
+  view.id = "qrView";
+  const grid = document.createElement("div");
+  grid.className = "qr-grid";
+  sheet.querySelectorAll(".qr-cell").forEach((cell) => {
+    const card = document.createElement("div");
+    card.className = "qr-card";
+    const img = cell.querySelector("img");
+    if (img?.src) {
+      const copy = document.createElement("img");
+      copy.src = img.src;
+      copy.alt = img.alt;
+      card.appendChild(copy);
+    }
+    const name = document.createElement("b");
+    name.textContent = cell.querySelector("p")?.textContent || "";
+    card.appendChild(name);
+    grid.appendChild(card);
+  });
+  view.appendChild(grid);
+  document.body.appendChild(view);
+  document.body.classList.add("printing-qr");
+  window.addEventListener("afterprint", () => {
+    document.body.classList.remove("printing-qr");
+    view.remove();
+  }, { once: true });
+  window.print();
 }

@@ -6,7 +6,7 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
-import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
+import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
@@ -2324,4 +2324,24 @@ test("점검자 이름, 사용 금지, 처리 순서, 분야, 담당 장소, 처
   assert.equal(allChips[""], 3);
   assert.equal(allChips.open, 2);
   assert.equal(allChips[""], openChips[""] + doneChips[""]);
+});
+
+test("안전점검의 날은 1~28로 맞추고 QR 인쇄는 시트만 보여 준다", () => {
+  assert.equal(clampCount("31", 1, 28, 4), 28);
+  assert.equal(clampCount("0", 1, 28, 4), 1);
+  assert.equal(clampCount("", 1, 28, 4), 1);
+  assert.equal(clampCount("abc", 1, 28, 4), 4);
+  assert.equal(clampCount("15", 1, 28, 4), 15);
+  assert.equal(clampCount("28.4", 1, 28, 4), 28);
+  assert.equal(placeDialogTitle(true), "장소 추가");
+  assert.equal(placeDialogTitle(false), "장소 수정");
+  assert.ok(blankLocation({ place: "" }).id);
+  const css = readFileSync(new URL("../src/app/globals.css", import.meta.url), "utf8");
+  const print = css.slice(css.indexOf("@media print"));
+  assert.match(print, /#qrView\s*\{[^}]*display:\s*block/);
+  assert.match(print, /break-inside:\s*avoid/);
+  assert.match(print, /page-break-inside:\s*avoid/);
+  assert.doesNotMatch(print, /visibility:\s*hidden/);
+  assert.match(css, /\.qr-cell p\s*\{[^}]*overflow-wrap:\s*anywhere/);
+  assert.match(css, /\.qr-cell img[^}]*width:\s*100%/);
 });

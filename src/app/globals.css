@@ -268,7 +268,11 @@ button.chip { min-width: 44px; box-sizing: border-box; justify-content: center; 
 .rowlink { display: flex; width: 100%; min-height: 44px; align-items: center; border: 0; background: transparent; text-align: left; font-weight: 600; }
 .hint { display: flex; align-items: center; gap: 8px; }
 .hint p { flex: 1; margin: 0; font-weight: 600; }
-.qr-print { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; }
+.qr-print { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 12px; align-items: start; }
+.qr-cell { min-width: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.qr-cell img, .qr-cell > div { width: 100%; max-width: 100%; min-width: 0; height: auto; aspect-ratio: 1; object-fit: contain; }
+.qr-cell p { width: 100%; margin: 0; text-align: center; font-size: 13px; line-height: 1.35; overflow-wrap: anywhere; }
+#qrView { display: none; }
 .late { color: var(--red-tx); }
 .acts2.v .mini, .mini, .linkb, .manb, .fixnote, .ck-card-h, nav[aria-label="안내"] a, button.rounded-full {
   min-height: 44px;
@@ -352,7 +356,10 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
 }
 
 @media print {
-  body.printing-qr * { visibility: hidden; }
-  body.printing-qr .qr-print, body.printing-qr .qr-print * { visibility: visible; }
-  body.printing-qr .qr-print { display: grid; position: absolute; left: 0; top: 0; grid-template-columns: repeat(3, 1fr); gap: 12px; }
+  #qrView { display: block; position: static; inset: auto; width: auto; height: auto; overflow: visible; background: #fff; padding: 0; color: #111; }
+  #qrView .qr-grid { display: block; }
+  #qrView .qr-card { display: inline-block; vertical-align: top; box-sizing: border-box; width: calc(100% / 3); margin: 0 0 8mm; padding: 3mm 3mm 4mm; break-inside: avoid; page-break-inside: avoid; text-align: center; }
+  #qrView .qr-card img { display: block; width: 100%; height: auto; aspect-ratio: 1; margin: 0 auto; background: #fff; }
+  #qrView .qr-card b { display: block; width: 100%; margin-top: 2mm; color: #111; font-size: 11pt; font-weight: 600; line-height: 1.35; overflow-wrap: anywhere; white-space: normal; }
 }
+@page { size: A4; margin: 12mm; }
