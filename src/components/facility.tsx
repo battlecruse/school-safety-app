@@ -1785,7 +1785,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" aria-label="기본 조치기한" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" aria-label="재알림" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
-          <label className="chkrow mt-3">
+          <label className={schoolAccount ? "chkrow mt-3" : "chkrow mt-3 caloff"}>
             <input type="checkbox" checked={schoolAccount && settings.calendarSync} disabled={!schoolAccount || Boolean(app.busy)} onChange={(event) => void app.setCalendarSync(event.target.checked)} />
             구글 캘린더 자동 등록
           </label>
