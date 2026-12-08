@@ -76,6 +76,8 @@ textarea {
   --danger: #d92d20;
   --red-bg: #fdecec;
   --red-tx: #d92d20;
+  --mark-x: #b42318;
+  --mark-t: #7a3e00;
   --orange: #b25e00;
   --orange-bg: #fff4e5;
   --orange-tx: #b25e00;
@@ -113,6 +115,8 @@ textarea {
     --green-tx: #8ee0b2;
     --red-bg: #3a1c1c;
     --red-tx: #ffb4ae;
+    --mark-x: #ffb4ae;
+    --mark-t: #ffc677;
     --orange-bg: #3a2a12;
     --orange-tx: #ffc677;
     --blue-bg: #222836;
@@ -200,9 +204,9 @@ body :where(:not(.report-pdf-sheet, .report-pdf-sheet *)):is(h1, h2, h3, h4, .hd
 .hd-tt small, .hello small, .sumchip { color: var(--gray-700); }
 .hd.home .sumchip { background: #fff; border-color: var(--gray-200); color: var(--text); }
 .hd-back, .hd-act { min-width: 44px; min-height: 44px; background: var(--gray-100); color: var(--text); }
-.act.primary { background: var(--card); color: #b42318; border: 1px solid var(--gray-200); }
+.act.primary { background: var(--card); color: var(--mark-x); border: 1px solid var(--gray-200); }
 .act.primary .tx small { color: var(--gray-700); }
-.act.primary .ic { background: var(--red-bg); color: #b42318; }
+.act.primary .ic { background: var(--red-bg); color: var(--mark-x); }
 
 .nav button, .tabs button, .seg button, .manq summary, .manl a, summary { min-height: 44px; }
 .nav .cnt { font-size: 12px; font-weight: 700; background: #d92d20; }
@@ -232,7 +236,7 @@ body :where(:not(.report-pdf-sheet, .report-pdf-sheet *)):is(h1, h2, h3, h4, .hd
 .rowlink { display: flex; width: 100%; min-height: 44px; align-items: center; gap: 8px; border: 0; background: transparent; text-align: left; font-weight: 600; }
 .rowlink .num { margin-left: auto; font-weight: 700; }
 .rowlink.quiet { color: var(--gray-700); }
-.rowlink.hot { color: #b42318; }
+.rowlink.hot { color: var(--mark-x); }
 .methodseg { display: flex; gap: 4px; background: var(--gray-100); border-radius: 8px; padding: 4px; }
 .methodseg button { min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--gray-700); font-weight: 600; font-size: 12px; padding: 0 8px; }
 .methodseg button.on { background: var(--card); color: var(--accent); }
@@ -241,8 +245,8 @@ body :where(:not(.report-pdf-sheet, .report-pdf-sheet *)):is(h1, h2, h3, h4, .hd
 .switch { width: 100%; box-sizing: border-box; }
 .foldsum { font-weight: 700; cursor: pointer; }
 .late { color: var(--red-tx); }
-.modebadge { display: inline-flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 999px; background: #fff; color: var(--gray-700); font-size: 12px; font-weight: 700; }
-.hd:not(.home) .modebadge { background: rgba(255,255,255,.18); color: #fff; }
+.modebadge { display: inline-flex; align-items: center; min-height: 28px; padding: 0 8px; border-radius: 999px; background: var(--accent-50); color: var(--gray-900); font-size: 12px; font-weight: 700; }
+.hd.home .modebadge { background: #fff; color: var(--gray-700); }
 .hd-act.icon { width: 44px; padding: 0; justify-content: center; }
 .monthbar, .docprev-bar, .docprev-tools, .docprev-foot { display: flex; align-items: center; gap: 8px; }
 .monthbar { justify-content: space-between; min-height: 44px; margin-bottom: 12px; }

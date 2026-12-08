@@ -1324,8 +1324,8 @@ function MethodPick({ row }: { row: Fault }) {
   const shown = methodView(row.method);
   return (
     <span className="methodseg" role="group" aria-label="처리 방법">
-      <button type="button" className={shown === "self" ? "on" : ""} onClick={() => void app.setFaultMethod(row.id, methodWrite(row.method, "self"))}>자체 수리</button>
-      <button type="button" className={shown === "office" ? "on" : ""} onClick={() => void app.setFaultMethod(row.id, methodWrite(row.method, "office"))}>교육청 요청</button>
+      <button type="button" className={shown === "self" ? "on" : ""} disabled={Boolean(app.busy)} onClick={() => void app.setFaultMethod(row.id, methodWrite(row.method, "self"))}>자체 수리</button>
+      <button type="button" className={shown === "office" ? "on" : ""} disabled={Boolean(app.busy)} onClick={() => void app.setFaultMethod(row.id, methodWrite(row.method, "office"))}>교육청 요청</button>
       {row.method === "예산 필요" ? <span className="budget">예산 필요</span> : null}
     </span>
   );

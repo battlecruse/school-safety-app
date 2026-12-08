@@ -1224,16 +1224,18 @@ function useSchoolApp(): AppModel {
       });
     },
     setFaultMethod: async (id, method) => {
-      const current = bag.current;
-      const next = current.records.map((row) => (row.id === id ? { ...row, method } : row));
-      await persist({ records: next });
-      if (!current.demo && current.connection) {
-        const changed = next.filter((row) => row.id === id);
-        const token = await apiToken(false);
-        if (adminMode) await ensureFresh(token);
-        await saveRecords({ token }, current.connection.spreadsheetId, changed);
-        await pullLatest(token);
-      }
+      await guard("처리 방법을 저장하는 중", async () => {
+        const current = bag.current;
+        const next = current.records.map((row) => (row.id === id ? { ...row, method } : row));
+        await persist({ records: next });
+        if (!current.demo && current.connection) {
+          const changed = next.filter((row) => row.id === id);
+          const token = await apiToken(false);
+          if (adminMode) await ensureFresh(token);
+          await saveRecords({ token }, current.connection.spreadsheetId, changed);
+          await pullLatest(token);
+        }
+      });
     },
     saveFixNote: async (id, fixNote, plan) => {
       await guard("저장 중…", async () => {
