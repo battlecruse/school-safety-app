@@ -1,4 +1,5 @@
 import { localDay, locText, pad } from "./format";
+import { placeInspected, type InspectionSheet } from "./inspection-done";
 import type { Fault, Location } from "./types";
 
 export type PlaceMonthResult = "미점검" | "이상발견" | "이상없음";
@@ -42,8 +43,8 @@ function monthEnd(ym: string) {
   return `${ym}-${pad(new Date(year, month, 0).getDate())}`;
 }
 
-function resultOf(rows: Fault[]): PlaceMonthResult {
-  if (!rows.length) return "미점검";
+function placeMonthResult(inspected: boolean, rows: Fault[]): PlaceMonthResult {
+  if (!inspected) return "미점검";
   if (rows.some((row) => row.status !== "양호")) return "이상발견";
   return "이상없음";
 }
@@ -53,6 +54,7 @@ export function monthSnapshot(input: {
   ym: string;
   locations: Location[];
   records: Fault[];
+  checklists?: InspectionSheet[];
   today?: string;
   includeTest?: boolean;
 }): MonthSnapshot {
@@ -72,8 +74,10 @@ export function monthSnapshot(input: {
     list.push(row);
     byLoc.set(row.locId, list);
   }
+  const sheets = input.checklists || [];
+  const seen = (id: string) => placeInspected(sheets, id, from, to);
   const roster = input.locations.filter((loc) => {
-    if (byLoc.has(loc.id)) return true;
+    if (seen(loc.id) || byLoc.has(loc.id)) return true;
     if (!loc.active) return false;
     return !loc.created || loc.created <= to;
   });
@@ -94,7 +98,7 @@ export function monthSnapshot(input: {
       name: locText(loc),
       owner: loc.owner || "미지정",
       ownerEmail: loc.ownerEmail || "",
-      result: resultOf(rows),
+      result: placeMonthResult(seen(loc.id), rows),
       checks: rows.length,
       bad: rows.filter((row) => row.status !== "양호").length,
       last: last || undefined,
@@ -113,8 +117,8 @@ export function monthSnapshot(input: {
     return 0;
   });
   const active = roster;
-  const activeResult = (loc: Location) => resultOf(byLoc.get(loc.id) || []);
-  const checkedPlaces = active.filter((loc) => (byLoc.get(loc.id) || []).length > 0).length;
+  const activeResult = (loc: Location) => placeMonthResult(seen(loc.id), byLoc.get(loc.id) || []);
+  const checkedPlaces = active.filter((loc) => seen(loc.id)).length;
   const faults = inMonth
     .filter((row) => row.status !== "양호")
     .sort((a, b) => {

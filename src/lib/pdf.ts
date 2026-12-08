@@ -25,7 +25,7 @@ export async function embedReportFonts(html: string) {
   return html.replace(FONT_MARK, cachedFace);
 }
 
-export type PdfBlock = { top: number; bottom: number; head?: boolean; table?: string };
+export type PdfBlock = { top: number; bottom: number; head?: boolean; table?: string; keep?: boolean };
 
 export function repeatedHeader(start: number, blocks: PdfBlock[]) {
   if (start <= 0) return undefined;
@@ -48,6 +48,11 @@ export function pageBreaks(total: number, page: number, blocks: PdfBlock[]) {
     if (crossing && crossing.bottom - crossing.top <= page && crossing.top > start + 24) cut = crossing.top;
     const head = [...blocks].reverse().find((block) => block.head && block.top > start + 24 && block.top < cut && cut - block.top < 56);
     if (head) cut = head.top;
+    const kept = [...blocks].reverse().find((block) => block.keep && block.top > start + 80 && block.top < cut);
+    if (kept) {
+      const next = blocks.find((block) => block.top >= kept.bottom - 1);
+      if (next && next.top >= cut - 2) cut = kept.top;
+    }
     if (total - cut < 64) {
       const prev = blocks.map((block) => block.top).filter((top) => top > start + 80 && top < cut - 8).sort((a, b) => a - b).pop();
       if (prev !== undefined && total - prev <= page) cut = prev;
@@ -100,7 +105,7 @@ function blockBoxes(node: HTMLElement): PdfBlock[] {
   const host = node.getBoundingClientRect();
   return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
     const rect = el.getBoundingClientRect();
-    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head", table: el.dataset.pdfTable || undefined };
+    return { top: rect.top - host.top, bottom: rect.bottom - host.top, head: el.dataset.pdfBlock === "head", table: el.dataset.pdfTable || undefined, keep: el.dataset.pdfKeep === "1" };
   }).filter((block) => block.bottom > block.top + 1);
 }
 

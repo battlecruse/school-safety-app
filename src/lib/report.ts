@@ -1,4 +1,5 @@
 import { addMonthsYmd, localDay, locText, pad, yearLabel } from "./format";
+import { checklistCovers, placeInspected, type InspectionSheet } from "./inspection-done";
 import type { Fault, Location, YearMode } from "./types";
 
 export type ReportKind = "month" | "year";
@@ -67,6 +68,7 @@ export function buildReport(input: {
   today?: string;
   author?: string;
   fontBase?: string;
+  checklists?: InspectionSheet[];
 }): BuiltReport {
   const today = input.today || localDay(new Date().toISOString());
   const now = new Date(`${today}T12:00:00`);
@@ -91,16 +93,19 @@ export function buildReport(input: {
     }
     per.set(row.locId, group);
   }
-  const active = input.locations.filter((loc) => loc.active || per.has(loc.id));
+  const sheets = input.checklists || [];
+  const seen = (locId: string) => placeInspected(sheets, locId, period.from, period.to);
+  const active = input.locations.filter((loc) => loc.active || per.has(loc.id) || seen(loc.id));
   const okN = inPeriod.filter((row) => row.status === "양호").length;
   const faults = inPeriod.filter((row) => row.status && row.status !== "양호");
   const doneN = faults.filter((row) => row.status === "완료").length;
-  const checkedPlaces = active.filter((loc) => per.has(loc.id)).length;
+  const checkedPlaces = active.filter((loc) => seen(loc.id)).length;
   const stillOpen = input.records.filter((row) => !row.test && (row.status === "접수" || row.status === "수리중")).length;
   const placeRows = active
     .map((loc, index) => {
       const group = per.get(loc.id);
-      const result = !group ? '<span class="no">기록 없음</span>' : group.bad ? `<span class="bad">이상발견 ${group.bad}</span>` : '<span class="ok">이상없음</span>';
+      const inspected = seen(loc.id);
+      const result = !inspected ? '<span class="no">기록 없음</span>' : group?.bad ? `<span class="bad">이상발견 ${group.bad}</span>` : '<span class="ok">이상없음</span>';
       return `<tr data-pdf-block data-pdf-table="places"><td>${index + 1}</td><td>${esc(locText(loc))}</td><td>${esc(loc.fields || "-")}</td><td>${esc(loc.cycle || "월간")}</td><td>${esc(loc.owner || "-")}</td><td>${group ? group.n : 0}</td><td>${esc(group?.last || "-")}</td><td>${esc(group?.by || "")}</td><td>${result}</td></tr>`;
     })
     .join("");
@@ -120,8 +125,13 @@ export function buildReport(input: {
       const group = byMonth.get(key) || { ok: 0, bad: 0, places: new Set<string>() };
       if (row.status === "양호") group.ok += 1;
       else group.bad += 1;
-      if (row.locId) group.places.add(row.locId);
       byMonth.set(key, group);
+    }
+    for (const sheet of sheets) {
+      if (!checklistCovers(sheet, period.from, period.to)) continue;
+      const group = byMonth.get(sheet.ym) || { ok: 0, bad: 0, places: new Set<string>() };
+      group.places.add(sheet.locId);
+      byMonth.set(sheet.ym, group);
     }
     const lines = [...byMonth.keys()]
       .sort()
@@ -130,14 +140,14 @@ export function buildReport(input: {
         return `<tr data-pdf-block data-pdf-table="months"><td>${key}</td><td>${group.places.size}</td><td>${group.ok}</td><td>${group.bad}</td></tr>`;
       })
       .join("");
-    monthTable = `<h2 data-pdf-block>월별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="months"><th>월</th><th>기록 있는 곳</th><th>양호 기록</th><th>고장 기록</th></tr>${lines || '<tr data-pdf-block data-pdf-table="months"><td colspan="4">기록이 없습니다.</td></tr>'}</table>`;
+    monthTable = `<h2 data-pdf-block data-pdf-keep="1">월별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="months"><th>월</th><th>기록 있는 곳</th><th>양호 기록</th><th>고장 기록</th></tr>${lines || '<tr data-pdf-block data-pdf-table="months"><td colspan="4">기록이 없습니다.</td></tr>'}</table>`;
   }
   const people = new Map<string, { n: number; c: number }>();
   for (const loc of active.filter((item) => item.active)) {
     const key = loc.owner || "(미지정)";
     const group = people.get(key) || { n: 0, c: 0 };
     group.n += 1;
-    if (per.has(loc.id)) group.c += 1;
+    if (seen(loc.id)) group.c += 1;
     people.set(key, group);
   }
   const personRows = [...people.entries()]
@@ -149,7 +159,7 @@ export function buildReport(input: {
     `@font-face{font-family:"Noto Sans KR";src:url("${base}/fonts/noto-sans-kr-700.woff2") format("woff2");font-weight:700;font-style:normal}`,
     '@page{size:A4;margin:14mm}body{margin:0;background:#fff}',
     '.month-report{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:9.5pt;color:#1f2937;margin:0;background:#fff;width:794px;box-sizing:border-box;padding:28px 40px 28px}',
-    "h1{font-size:17pt;margin:0 0 2px;color:#1e3a8a}.sub{color:#475569;margin:0 0 12px}h2{font-size:11.5pt;color:#1e3a8a;border-left:4px solid #3b82f6;padding-left:8px;margin:16px 0 6px}",
+    "h1{font-size:17pt;margin:0 0 2px;color:#1e3a8a}.sub{color:#475569;margin:0 0 12px}h2{font-size:11.5pt;color:#1e3a8a;border-left:4px solid #3b82f6;padding-left:8px;margin:16px 0 6px;break-after:avoid;page-break-after:avoid}",
     "table{border-collapse:collapse;width:100%}th,td{border:1px solid #cbd5e1;padding:4px 5px 6px;font-size:8.5pt;text-align:left;vertical-align:top;line-height:1.45}th{background:#e8efff;color:#1e3a8a;white-space:nowrap}.nw{white-space:nowrap}",
     ".kp td{border:none;padding:0 6px 0 0;width:16.6%}.box{border:1px solid #cbd5e1;border-radius:6px;padding:8px 4px;text-align:center}.box b{display:block;font-size:15pt;color:#1e3a8a}.box span{display:block;font-size:8pt;line-height:1.35}",
     ".basis{margin:8px 0 0;color:#475569;font-size:8.5pt;line-height:1.5}",
@@ -161,11 +171,11 @@ export function buildReport(input: {
   const html = `<!DOCTYPE html><html lang="ko"><head><meta charset="utf-8"><style>${css}</style></head><body><div class="month-report">
 <h1>${esc(title)}</h1><p class="sub">${esc(period.label)} (${period.from} ~ ${period.to}) · 작성일 ${esc(today)}${input.author ? ` · ${esc(input.author)}` : ""}</p>
 <table class="kp"><tr data-pdf-block>${box(active.length, "등록 장소")}${box(checkedPlaces, "기록 있는 곳")}${box(okN, "양호 기록")}${box(faults.length, "고장 기록")}${box(doneN, "완료 고장")}${box(stillOpen, "미처리 고장")}</tr></table>
-<p class="basis" data-pdf-block>숫자는 점검 기록·신고 기준입니다. 체크리스트 제출 수는 점검 총괄표에 있습니다.</p>
+<p class="basis" data-pdf-block>기록 있는 곳은 그 기간에 체크리스트를 제출한 장소입니다. 고장 신고만으로는 완료가 되지 않습니다. 양호·고장 건수는 점검 기록 기준입니다.</p>
 ${monthTable}
-<h2 data-pdf-block>장소별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="places"><th>No</th><th>장소</th><th>점검분야</th><th>주기</th><th>담당자</th><th>횟수</th><th>최근 점검</th><th>점검자</th><th>결과</th></tr>${placeRows || '<tr data-pdf-block data-pdf-table="places"><td colspan="9">등록된 장소가 없습니다.</td></tr>'}</table>
-<h2 data-pdf-block>담당자별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="people"><th>담당자</th><th>담당 장소</th><th>기록 있는 곳</th><th>점검률</th></tr>${personRows || '<tr data-pdf-block data-pdf-table="people"><td colspan="4">-</td></tr>'}</table>
-<h2 data-pdf-block>이상 발견 · 조치 내역</h2><table><tr data-pdf-block="head" data-pdf-table="faults"><th>No</th><th>발견일</th><th>장소</th><th>분야</th><th>내용</th><th>상태</th><th>조치 담당</th><th>완료일</th></tr>${faultRows || '<tr data-pdf-block data-pdf-table="faults"><td colspan="8">이상 발견 기록이 없습니다.</td></tr>'}</table>
+<h2 data-pdf-block data-pdf-keep="1">장소별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="places"><th>No</th><th>장소</th><th>점검분야</th><th>주기</th><th>담당자</th><th>횟수</th><th>최근 점검</th><th>점검자</th><th>결과</th></tr>${placeRows || '<tr data-pdf-block data-pdf-table="places"><td colspan="9">등록된 장소가 없습니다.</td></tr>'}</table>
+<h2 data-pdf-block data-pdf-keep="1">담당자별 점검 현황</h2><table><tr data-pdf-block="head" data-pdf-table="people"><th>담당자</th><th>담당 장소</th><th>기록 있는 곳</th><th>점검률</th></tr>${personRows || '<tr data-pdf-block data-pdf-table="people"><td colspan="4">-</td></tr>'}</table>
+<h2 data-pdf-block data-pdf-keep="1">이상 발견 · 조치 내역</h2><table><tr data-pdf-block="head" data-pdf-table="faults"><th>No</th><th>발견일</th><th>장소</th><th>분야</th><th>내용</th><th>상태</th><th>조치 담당</th><th>완료일</th></tr>${faultRows || '<tr data-pdf-block data-pdf-table="faults"><td colspan="8">이상 발견 기록이 없습니다.</td></tr>'}</table>
 <p class="sign" data-pdf-block>점검 책임자 __________ (인)&nbsp;&nbsp;&nbsp;확인 __________ (인)</p>
 </div></body></html>`;
   const filename = `${yl}_${fileSafe(school)}_안전점검보고서_${input.kind === "year" ? "연간" : input.ym}.pdf`;

@@ -1,4 +1,5 @@
 import { withBase } from "./base-path";
+import { placeInspected, type InspectionSheet } from "./inspection-done";
 import type { AccountKind, Connection, Fault, Location, User, YearMode } from "./types";
 
 export function nid(prefix: string) {
@@ -235,13 +236,14 @@ export function seoulStamp(now = new Date()) {
   return `${parts.year}-${parts.month}-${parts.day} ${parts.hour}:${parts.minute}:${parts.second}`;
 }
 
-export function placeCycle(loc: Location, records: Fault[], checkDay: number, now = new Date()) {
+export function placeCycle(loc: Location, records: Fault[], checkDay: number, now = new Date(), checklists: InspectionSheet[] = []) {
   const today = calendarDay(now);
   const period = periodOf(loc.cycle, today, checkDay);
   const mine = records.filter((row) => row.locId === loc.id && !row.test);
   const last = mine.slice().sort((a, b) => a.at.localeCompare(b.at)).at(-1);
   const lastDay = last ? localDay(last.at) : "";
-  const done = Boolean(lastDay && lastDay >= period.start);
+  const windowEnd = today > period.due ? today : period.due;
+  const done = placeInspected(checklists, loc.id, period.start, windowEnd);
   let due = period.due;
   const created = /^\d{4}-\d{2}-\d{2}/.test(loc.created || "") ? loc.created.slice(0, 10) : "";
   if (!done && created && created > period.due) {
@@ -253,7 +255,7 @@ export function placeCycle(loc: Location, records: Fault[], checkDay: number, no
   return {
     state,
     dday,
-    lastBad: Boolean(done && last && last.status !== "양호"),
+    lastBad: Boolean(done && last && lastDay >= period.start && last.status !== "양호"),
     last: last?.at ?? "",
     lastBy: last?.checker ?? "",
     period: period.label,

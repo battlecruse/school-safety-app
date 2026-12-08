@@ -149,3 +149,12 @@ export function methodChipCounts(rows: { method: string }[]) {
     open: rows.filter((row) => methodOpen(row.method)).length,
   };
 }
+
+export type FaultStatusView = "open" | "done" | "all";
+
+/** 미조치 화면은 접수·수리중만, 완료·전체 화면은 완료 건을 포함합니다. */
+export function faultsForStatusView<T extends { status: string }>(rows: T[], view: FaultStatusView) {
+  if (view === "done") return rows.filter((row) => row.status === "완료");
+  if (view === "all") return rows;
+  return rows.filter((row) => row.status === "접수" || row.status === "수리중");
+}

@@ -11,7 +11,8 @@ import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
-import { assignedPlaceIds, bannedPlaceNames, CHECKER_MEMORY_MS, checklistMark, dutyGroups, dutyOwner, methodChipCounts, savedCheckerName, sortFaultQueue } from "../src/lib/duty";
+import { assignedPlaceIds, bannedPlaceNames, CHECKER_MEMORY_MS, checklistMark, dutyGroups, dutyOwner, faultsForStatusView, methodChipCounts, savedCheckerName, sortFaultQueue } from "../src/lib/duty";
+import { checklistCovers, monthBounds, placeInspected } from "../src/lib/inspection-done";
 import { chartField, faultFieldName, fieldChartCounts } from "../src/lib/fault-field";
 import { FIELDS } from "../src/lib/types";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
@@ -874,6 +875,7 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
     yearMode: "school",
     locations: [loc],
     records: [ok, bad, hidden],
+    checklists: [{ locId: "L1", ym: "2026-12", status: "제출" }],
     kind: "month",
     ym: "2026-12",
     today: "2026-12-04",
@@ -886,7 +888,13 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.match(built.html, /고장 기록/);
   assert.match(built.html, /완료 고장/);
   assert.match(built.html, /미처리 고장/);
-  assert.match(built.html, /점검 기록·신고 기준입니다/);
+  assert.match(built.html, /체크리스트를 제출한 장소입니다/);
+  assert.match(built.html, /고장 신고만으로는 완료가 되지 않습니다/);
+  assert.match(built.html, /양호·고장 건수는 점검 기록 기준입니다/);
+  assert.match(built.html, /data-pdf-keep="1">이상 발견 · 조치 내역/);
+  assert.match(built.html, /break-after:avoid/);
+  assert.match(built.html, /page-break-after:avoid/);
+  assert.match(built.html, /<b>1<\/b><span>기록 있는 곳<\/span>/);
   assert.match(built.html, /class="sign" data-pdf-block/);
   assert.match(built.html, /data-pdf-block="head" data-pdf-table="faults"/);
   assert.match(built.html, /data-pdf-block data-pdf-table="places"/);
@@ -899,6 +907,18 @@ test("월간 보고서 문구와 증빙 다음 예정일을 계산한다", () =>
   assert.match(built.html, /콘센트 파손 \(긴급\)/);
   assert.equal(built.html.includes(">접수<"), false);
   assert.equal(built.filename, "2026학년도_현덕초등학교_안전점검보고서_2026-12.pdf");
+  const bare = buildReport({
+    school: "현덕초등학교",
+    yearMode: "school",
+    locations: [loc],
+    records: [ok, bad, hidden],
+    kind: "month",
+    ym: "2026-12",
+    today: "2026-12-04",
+  });
+  assert.match(bare.html, /<b>0<\/b><span>기록 있는 곳<\/span>/);
+  assert.match(bare.html, /기록 없음/);
+  assert.match(bare.html, /콘센트 파손 \(긴급\)/);
   const year = buildReport({
     school: "현덕초등학교",
     yearMode: "school",
@@ -982,13 +1002,14 @@ test("place cycle follows each place period", () => {
   assert.equal(periodOf("분기", "2026-12-04", 4).start, "2026-10-01");
   assert.equal(periodOf("연간", "2026-12-04", 4).start, "2026-03-01");
   assert.equal(placeCycle({ ...loc, cycle: "매일" }, [], 4, friday).state, "soon");
-  const checked = placeCycle(
-    { ...loc, cycle: "매일" },
-    [{ id: "r", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: false }],
-    4,
-    friday,
-  );
+  const dailyRecord = [{ id: "r", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내" as const, location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호" as const, due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: false }];
+  const recordOnly = placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday);
+  assert.equal(recordOnly.state, "soon");
+  const checked = placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-12", status: "제출" }]);
   assert.equal(checked.state, "done");
+  assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-11", status: "제출" }]).state, "soon");
+  assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-12", status: "임시" }]).state, "soon");
+  assert.equal(placeCycle({ ...loc, cycle: "매일" }, dailyRecord, 4, friday, [{ locId: "L1", ym: "2026-12", status: "제출", test: true }]).state, "soon");
   const hidden = placeCycle(
     { ...loc, cycle: "매일" },
     [{ id: "t", at: "2026-12-04T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: true }],
@@ -1011,6 +1032,7 @@ test("place cycle follows each place period", () => {
     [{ id: "ok", at: "2026-12-11T01:00:00.000Z", checker: "김", locType: "교내", location: "교무실", field: "전체", item: "이상 없음", etc: "", memo: "", status: "양호", due: "", owner: "", ownerEmail: "", beforeId: "", beforeUrl: "", afterId: "", afterUrl: "", doneAt: "", doneNote: "", fixNote: "", locId: "L1", urgent: false, method: "", test: false }],
     4,
     later,
+    [{ locId: "L1", ym: "2026-12", status: "제출" }],
   );
   assert.equal(finished.state, "done");
   assert.equal(finished.due, "2026-12-04");
@@ -1102,7 +1124,9 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
     row({ id: "c-test", locId: "C", status: "접수", at: "2026-12-08T12:00:00.000Z", test: true }),
     row({ id: "nov", locId: "A", status: "양호", at: "2026-11-15T12:00:00.000Z" }),
   ];
-  const december = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations, records });
+  const submitted = (locId: string, ym: string) => ({ locId, ym, status: "제출" as const });
+  const decemberSheets = ["A", "B", "D", "E"].map((id) => submitted(id, "2026-12"));
+  const december = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations, records, checklists: decemberSheets });
   assert.equal(december.checkedPlaces, 4);
   assert.equal(december.missedPlaces, 1);
   assert.equal(december.badPlaces, 3);
@@ -1112,7 +1136,7 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
   assert.equal(december.completionPct, 80);
   assert.deepEqual(december.places.map((item) => item.locId), ["B", "D", "E", "C", "A"]);
   assert.equal(december.faults.some((item) => item.test), false);
-  const november = monthSnapshot({ school: "현덕초등학교", ym: "2026-11", locations, records });
+  const november = monthSnapshot({ school: "현덕초등학교", ym: "2026-11", locations, records, checklists: [submitted("A", "2026-11")] });
   assert.equal(november.checkedPlaces, 1);
   assert.equal(november.faults.some((item) => item.id === "b"), false);
   assert.match(reminderText(december), /장소C/);
@@ -1122,12 +1146,13 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
     ym: "2026-12",
     locations: [locations[0]],
     records: [records[0]],
+    checklists: [submitted("A", "2026-12")],
   });
   assert.equal(cleared.missedPlaces, 0);
   assert.equal(reminderText(cleared).includes("아직 점검하지 않은"), false);
   const later = place("G", "장소G", "오");
   later.created = "2027-01-02";
-  const withLater = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations: [...locations, later], records });
+  const withLater = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations: [...locations, later], records, checklists: decemberSheets });
   assert.equal(withLater.activePlaces, december.activePlaces);
   assert.equal(withLater.missedPlaces, december.missedPlaces);
   const withRetired = monthSnapshot({
@@ -1135,10 +1160,96 @@ test("월별 결과 현황은 고른 달의 장소와 미조치만 센다", () =
     ym: "2026-12",
     locations,
     records: [...records, row({ id: "f", locId: "F", status: "양호", at: "2026-12-10T12:00:00.000Z" })],
+    checklists: [...decemberSheets, submitted("F", "2026-12")],
   });
   assert.equal(withRetired.checkedPlaces, 5);
   assert.equal(withRetired.okPlaces, 2);
   assert.equal(withRetired.places.some((item) => item.locId === "F"), true);
+  const retiredRecordOnly = monthSnapshot({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations,
+    records: [...records, row({ id: "f", locId: "F", status: "양호", at: "2026-12-10T12:00:00.000Z" })],
+    checklists: decemberSheets,
+  });
+  assert.equal(retiredRecordOnly.checkedPlaces, 4);
+  assert.equal(retiredRecordOnly.places.find((item) => item.locId === "F")?.result, "미점검");
+  const toilet = place("H", "화장실", "한");
+  const faultOnly = monthSnapshot({
+    school: "현덕초등학교",
+    ym: "2026-12",
+    locations: [...locations, toilet],
+    records: [...records, row({ id: "toilet", locId: "H", status: "접수", at: "2026-12-05T00:00:00.000Z" })],
+    checklists: decemberSheets,
+  });
+  assert.equal(faultOnly.checkedPlaces, december.checkedPlaces);
+  assert.equal(faultOnly.missedPlaces, december.missedPlaces + 1);
+  assert.equal(faultOnly.places.find((item) => item.locId === "H")?.result, "미점검");
+  assert.equal(faultOnly.openFaults, december.openFaults + 1);
+});
+
+test("점검 완료는 체크리스트 제출만 세고 미조치 합은 맞다", () => {
+  assert.deepEqual(monthBounds("2026-12"), { from: "2026-12-01", to: "2026-12-31" });
+  assert.equal(monthBounds("2026-02").to, "2026-02-28");
+  const sheets = [
+    { locId: "A", ym: "2026-12", status: "제출" },
+    { locId: "B", ym: "2026-12", status: "임시" },
+    { locId: "C", ym: "2026-12", status: "제출", test: true },
+    { locId: "D", ym: "2026-11", status: "제출" },
+  ];
+  assert.equal(placeInspected(sheets, "A", "2026-12-01", "2026-12-31"), true);
+  assert.equal(placeInspected(sheets, "A", "2026-12-04", "2026-12-04"), true);
+  assert.equal(placeInspected(sheets, "B", "2026-12-01", "2026-12-31"), false);
+  assert.equal(placeInspected(sheets, "C", "2026-12-01", "2026-12-31"), false);
+  assert.equal(placeInspected(sheets, "D", "2026-12-01", "2026-12-31"), false);
+  assert.equal(placeInspected(sheets, "D", "2026-10-01", "2026-12-31"), true);
+  assert.equal(checklistCovers(sheets[0], "2026-12-01", "2026-12-04"), true);
+  assert.equal(placeInspected([], "A", "2026-12-01", "2026-12-31"), false);
+
+  const place = (id: string, name: string): Location => ({
+    id,
+    type: "교내",
+    building: "본관",
+    floor: "1층",
+    place: name,
+    owner: "김",
+    ownerEmail: "",
+    fav: false,
+    active: true,
+    deputy: "",
+    deputyEmail: "",
+    deputyStart: "",
+    deputyEnd: "",
+    fields: "건축",
+    cycle: "월간",
+    note: "",
+    created: "2026-03-01",
+    guideArea: "교실",
+  });
+  const locations = [place("P1", "1학년 1반"), place("P2", "화장실")];
+  const checklists: Checklist[] = [{
+    id: "s1",
+    locId: "P1",
+    ym: "2026-12",
+    checker: "김",
+    answers: [],
+    fixNote: "",
+    submittedAt: "2026-12-04T00:00:00.000Z",
+    status: "제출",
+  }];
+  const fault = { ...sampleFault("toilet"), locId: "P2", location: "본관 1층 화장실", at: "2026-12-05T00:00:00.000Z" };
+  const result = buildMonthResult({ school: "현덕초등학교", ym: "2026-12", locations, records: [fault], checklists });
+  assert.equal(result.submitted, 1);
+  assert.equal(result.total, 2);
+  assert.equal(result.missed.includes("본관 1층 화장실"), true);
+  const left = openBreakdown(result);
+  assert.equal(left.other, 1);
+  assert.equal(left.cross + left.watch + left.other, left.total);
+  assert.match(summaryHtml(result, { photos: false }), /조치 미완료 1건\(✕ 0·△ 0·그 밖 고장 1\)/);
+  const snap = monthSnapshot({ school: "현덕초등학교", ym: "2026-12", locations, records: [fault], checklists });
+  assert.equal(snap.checkedPlaces, 1);
+  assert.equal(snap.places.find((row) => row.locId === "P2")?.result, "미점검");
+  assert.equal(snap.openFaults, 1);
 });
 
 test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워진다", () => {
@@ -1276,6 +1387,9 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
   assert.match(html, /<h2[^>]*>.*범례/);
   assert.match(html, /기타·총평/);
   assert.match(html, /교육지원청 협조 필요 사항/);
+  assert.match(html, /data-pdf-keep="1"/);
+  assert.match(html, /break-after:avoid/);
+  assert.match(html, /page-break-after:avoid/);
   assert.equal(findingSpot({ entered: "창틀", building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "창틀");
   assert.equal(findingSpot({ building: "본관", floor: "2층", itemTitle: "바닥 (균열)", place: "1반" }), "본관 2층");
   assert.equal(findingSpot({ itemTitle: "바닥 (균열)", place: "1반" }), "1반");
@@ -1398,6 +1512,18 @@ test("월 결과 총괄표와 기안문은 체크리스트 판정으로 채워�
     { top: 1040, bottom: 1080 },
     { top: 1080, bottom: 1120 },
   ]), [0, 860]);
+  assert.deepEqual(pageBreaks(1400, 1000, [
+    { top: 0, bottom: 40 },
+    { top: 880, bottom: 920, head: true, keep: true },
+    { top: 1020, bottom: 1100 },
+    { top: 1100, bottom: 1400 },
+  ]), [0, 880]);
+  assert.deepEqual(pageBreaks(1400, 1000, [
+    { top: 0, bottom: 40 },
+    { top: 800, bottom: 840, head: true, keep: true },
+    { top: 860, bottom: 940 },
+    { top: 1100, bottom: 1400 },
+  ]), [0, 1000]);
 });
 
 test("점검 안내 항목은 제목과 확인할 것이 있다", () => {
@@ -2172,4 +2298,21 @@ test("점검자 이름, 사용 금지, 처리 순서, 분야, 담당 장소, 처
   assert.equal(chips.self, 2);
   assert.equal(chips.office, 1);
   assert.equal(chips.open, 2);
+
+  const queue = [
+    { status: "접수", method: "" },
+    { status: "수리중", method: "자체 조치" },
+    { status: "완료", method: "" },
+  ];
+  const openChips = methodChipCounts(faultsForStatusView(queue, "open"));
+  assert.equal(openChips[""], 2);
+  assert.equal(openChips.open, 1);
+  assert.equal(openChips.self, 1);
+  const doneChips = methodChipCounts(faultsForStatusView(queue, "done"));
+  assert.equal(doneChips[""], 1);
+  assert.equal(doneChips.open, 1);
+  const allChips = methodChipCounts(faultsForStatusView(queue, "all"));
+  assert.equal(allChips[""], 3);
+  assert.equal(allChips.open, 2);
+  assert.equal(allChips[""], openChips[""] + doneChips[""]);
 });

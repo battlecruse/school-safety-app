@@ -2,6 +2,7 @@ import { guideGroupsFor, guideItemById, type GuideItem } from "@/data/inspection
 import { dutyOwner, type DutyPerson } from "./duty";
 import { faultFieldName } from "./fault-field";
 import { locText, monthKey } from "./format";
+import { monthBounds, placeInspected } from "./inspection-done";
 import { clipFixNote, type CheckAnswer, type CheckMark, type Checklist, type CheckPhoto, type Fault, type Location } from "./types";
 
 export type { CheckAnswer, CheckMark, Checklist, CheckPhoto };
@@ -217,6 +218,7 @@ export type BoardPlace = {
 };
 
 export function checklistBoard(locations: Location[], checklists: Checklist[], records: Fault[], ym: string) {
+  const bounds = monthBounds(ym);
   const places: BoardPlace[] = [];
   for (const loc of locations) {
     if (!loc.guideArea) continue;
@@ -246,7 +248,7 @@ export function checklistBoard(locations: Location[], checklists: Checklist[], r
       name: locText(loc),
       owner: loc.owner || "미지정",
       area: loc.guideArea,
-      submitted: Boolean(sheet),
+      submitted: placeInspected(checklists, loc.id, bounds.from, bounds.to),
       counts,
       openX,
       items: rows,

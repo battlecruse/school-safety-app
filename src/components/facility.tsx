@@ -24,7 +24,7 @@ import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
 import { guideGroupsFor, PLACE_GUIDE_OPTIONS, isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { skipIds } from "@/lib/checklist";
-import { assignedPlaceIds, bannedPlaceNames, checklistMark, dutyGroups, methodChipCounts, sortFaultQueue } from "@/lib/duty";
+import { assignedPlaceIds, bannedPlaceNames, checklistMark, dutyGroups, faultsForStatusView, methodChipCounts, sortFaultQueue, type FaultStatusView } from "@/lib/duty";
 import { fieldChartCounts } from "@/lib/fault-field";
 import { ChecklistBoard } from "./checklist-board";
 import { GuideSheet } from "./guide-sheet";
@@ -70,6 +70,9 @@ export function Facility() {
   const [viewAs, setViewAs] = useState("");
   const [statMonth, setStatMonth] = useState(monthKey(new Date()));
   const openScroll = useRef(false);
+  useEffect(() => {
+    setFilter(app.adminMode ? "all" : "mine");
+  }, [app.adminMode]);
   useEffect(() => {
     if (!openScroll.current || app.tab !== "open") return;
     openScroll.current = false;
@@ -136,8 +139,8 @@ export function Facility() {
               </div>
               <div className="sumchips">
                 <span className={`sumchip${open.some((row) => row.due && row.due < localDay(new Date().toISOString())) ? " warn" : ""}`}>미조치 <b>{open.length}</b></span>
-                <span className={`sumchip${lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode) ? " warn" : ""}`}><Clock size={18} strokeWidth={2} aria-hidden /> 점검 지연 <b>{lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode)}</b></span>
-                <span className="sumchip"><Check size={18} strokeWidth={2} aria-hidden /> 이번 주기 점검률 <b>{pct(app.locations, app.records, settings.checkDay, mineIds, app.adminMode)}%</b></span>
+                <span className={`sumchip${lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode, app.checklists) ? " warn" : ""}`}><Clock size={18} strokeWidth={2} aria-hidden /> 점검 지연 <b>{lateCount(app.locations, app.records, settings.checkDay, mineIds, app.adminMode, app.checklists)}</b></span>
+                <span className="sumchip"><Check size={18} strokeWidth={2} aria-hidden /> 이번 주기 점검률 <b>{pct(app.locations, app.records, settings.checkDay, mineIds, app.adminMode, app.checklists)}%</b></span>
               </div>
             </>
           ) : (
@@ -394,15 +397,15 @@ function isBanned(records: Fault[], loc: Location) {
   });
 }
 
-function lateCount(locations: Location[], records: Fault[], checkDay: number, mine: string[], admin: boolean) {
+function lateCount(locations: Location[], records: Fault[], checkDay: number, mine: string[], admin: boolean, checklists: Parameters<typeof placeCycle>[4]) {
   const scope = locations.filter((loc) => loc.active && (admin || mine.includes(loc.id)));
-  return scope.filter((loc) => placeCycle(loc, records, checkDay).state === "over").length;
+  return scope.filter((loc) => placeCycle(loc, records, checkDay, new Date(), checklists).state === "over").length;
 }
 
-function pct(locations: Location[], records: Fault[], checkDay: number, mine: string[], admin: boolean) {
+function pct(locations: Location[], records: Fault[], checkDay: number, mine: string[], admin: boolean, checklists: Parameters<typeof placeCycle>[4]) {
   const scope = locations.filter((loc) => loc.active && (admin || mine.includes(loc.id)));
   if (!scope.length) return 0;
-  const done = scope.filter((loc) => placeCycle(loc, records, checkDay).state === "done").length;
+  const done = scope.filter((loc) => placeCycle(loc, records, checkDay, new Date(), checklists).state === "done").length;
   return Math.round((done * 100) / scope.length);
 }
 
@@ -498,7 +501,7 @@ function Home({
   const app = useApp();
   const settings = app.settings!;
   const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.people, app.checkerName).includes(loc.id));
-  const left = mine.filter((loc) => placeCycle(loc, app.records, settings.checkDay).state !== "done");
+  const left = mine.filter((loc) => placeCycle(loc, app.records, settings.checkDay, new Date(), app.checklists).state !== "done");
   const openMine = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test && (r.owner === app.checkerName || r.ownerEmail === app.user?.email)).length;
   const banned = bannedPlaceNames(app.locations, app.records);
   const link = app.connection ? inviteUrl(app.connection) : "";
@@ -559,7 +562,7 @@ function Home({
 
 function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => void; onBad: (id: string) => void }) {
   const app = useApp();
-  const st = placeCycle(loc, app.records, app.settings?.checkDay || 4);
+  const st = placeCycle(loc, app.records, app.settings?.checkDay || 4, new Date(), app.checklists);
   const done = st.state === "done";
   const banned = isBanned(app.records, loc);
   return (
@@ -583,7 +586,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
 function CheckList({ onPick, onOk, onBad }: { onPick: () => void; onOk: (id: string) => void; onBad: (id: string) => void }) {
   const app = useApp();
   const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.people, app.checkerName).includes(loc.id));
-  const left = mine.filter((loc) => placeCycle(loc, app.records, app.settings?.checkDay || 4).state !== "done");
+  const left = mine.filter((loc) => placeCycle(loc, app.records, app.settings?.checkDay || 4, new Date(), app.checklists).state !== "done");
   const done = mine.length - left.length;
   const pctMine = mine.length ? Math.round((done * 100) / mine.length) : 0;
   if (!mine.length) {
@@ -646,7 +649,7 @@ function OtherPlaces({ onOk, onBad }: { onOk: (id: string) => void; onBad: (id: 
   const [kind, setKind] = useState<"all" | "todo" | "over">("all");
   const checkDay = app.settings?.checkDay || 4;
   const rows = app.locations.filter((loc) => loc.active).filter((loc) => {
-    const status = placeCycle(loc, app.records, checkDay);
+    const status = placeCycle(loc, app.records, checkDay, new Date(), app.checklists);
     if (kind === "todo" && status.state === "done") return false;
     if (kind === "over" && status.state !== "over") return false;
     const text = `${locText(loc)} ${loc.owner}`;
@@ -727,11 +730,13 @@ function OpenList({
 }) {
   const app = useApp();
   const [openId, setOpenId] = useState<string | null>(null);
+  const [statusView, setStatusView] = useState<FaultStatusView>("open");
   const today = localDay(new Date().toISOString());
   const rows = sortFaultQueue(
     app.records.filter((row) => !row.test && (row.status === "접수" || row.status === "수리중" || row.status === "완료")),
     (row) => checklistMark(row.guideItemId || "", app.checklists),
   );
+  const queued = faultsForStatusView(rows, statusView);
   const matches = (row: Fault, pick: OpenFilter) => {
     if (pick === "mine") return row.owner === app.checkerName || row.ownerEmail === app.user?.email;
     if (pick === "over") return Boolean(row.due && row.due < today) && row.status !== "완료";
@@ -740,21 +745,37 @@ function OpenList({
     if (pick === "urg") return row.urgent && row.status !== "완료";
     return true;
   };
-  const pool = rows.filter((row) => matches(row, filter));
+  const pool = queued.filter((row) => matches(row, filter));
   const list = pool.filter((row) => !method || methodMatches(row.method, method));
   const methods = methodChipCounts(pool);
   const current = rows.find((r) => r.id === openId);
   const counts: Record<OpenFilter, number> = {
+    all: queued.length,
+    mine: queued.filter((row) => matches(row, "mine")).length,
+    over: queued.filter((row) => matches(row, "over")).length,
+    new: queued.filter((row) => matches(row, "new")).length,
+    rep: queued.filter((row) => matches(row, "rep")).length,
+    urg: queued.filter((row) => matches(row, "urg")).length,
+  };
+  const statusCounts: Record<FaultStatusView, number> = {
+    open: faultsForStatusView(rows, "open").length,
+    done: faultsForStatusView(rows, "done").length,
     all: rows.length,
-    mine: rows.filter((row) => matches(row, "mine")).length,
-    over: rows.filter((row) => matches(row, "over")).length,
-    new: rows.filter((row) => matches(row, "new")).length,
-    rep: rows.filter((row) => matches(row, "rep")).length,
-    urg: rows.filter((row) => matches(row, "urg")).length,
   };
   return (
     <div>
-      <div className="tabs fade-end" role="tablist">
+      <div className="tabs" role="tablist" aria-label="처리 상태">
+        {(
+          [
+            ["open", "미조치"],
+            ["done", "완료"],
+            ["all", "전체"],
+          ] as const
+        ).map(([id, label]) => (
+          <button key={id} type="button" role="tab" aria-selected={statusView === id} className={statusView === id ? "on" : ""} onClick={() => setStatusView(id)}>{label} <span className="n">{statusCounts[id]}</span></button>
+        ))}
+      </div>
+      <div className="tabs fade-end" role="tablist" aria-label="처리 범위">
         {(
           [
             ["all", "전체"],
@@ -1003,6 +1024,7 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
         today: localDay(new Date().toISOString()),
         author: result.author,
         fontBase: `${window.location.origin}${basePath()}`,
+        checklists: app.checklists,
       });
       downloadBlob(await htmlToPdf(await embedReportFonts(report.html)), report.filename);
       return report.filename;
@@ -1090,7 +1112,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
   const [copied, setCopied] = useState("");
   const [morePlaces, setMorePlaces] = useState(false);
   const today = localDay(new Date().toISOString());
-  const snap = monthSnapshot({ school: settings.schoolName, ym, locations: app.locations, records: app.records, today });
+  const snap = monthSnapshot({ school: settings.schoolName, ym, locations: app.locations, records: app.records, checklists: app.checklists, today });
   const overdue = snap.faults.filter((row) => row.due && row.due < today && row.status !== "완료").length;
   const fields = fieldChartCounts(snap.faults).filter((row) => row.n);
   const maxField = Math.max(1, ...fields.map((row) => row.n));
@@ -1192,7 +1214,7 @@ function OpsDash({ onOpenUndecided }: { onOpenUndecided: () => void }) {
   const settings = app.settings!;
   const today = localDay(new Date().toISOString());
   const active = app.locations.filter((loc) => loc.active);
-  const states = active.map((loc) => ({ loc, st: placeCycle(loc, app.records, settings.checkDay) }));
+  const states = active.map((loc) => ({ loc, st: placeCycle(loc, app.records, settings.checkDay, new Date(), app.checklists) }));
   const doneN = states.filter((row) => row.st.state === "done").length;
   const overN = states.filter((row) => row.st.state === "over").length;
   const soonN = states.filter((row) => row.st.state === "soon").length;
@@ -1379,9 +1401,12 @@ function MethodMonth({ ym }: { ym: string }) {
   const self = rows.filter((row) => methodView(row.method) === "self").length;
   const office = rows.filter((row) => methodView(row.method) === "office").length;
   const open = rows.filter((row) => methodOpen(row.method)).length;
+  const current = ym === monthKey(new Date());
+  const monthNo = Number(ym.slice(5, 7));
   return (
     <section className="card">
       <h4>고장 처리 방법</h4>
+      <p className="note">{current ? "이번 달" : `${monthNo}월`} 고장 전체 기준</p>
       <p>자체 수리 {self}건 · 교육청 요청 {office}건 · 미정 {open}건</p>
     </section>
   );

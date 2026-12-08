@@ -191,7 +191,7 @@ export function buildMonthResult(input: {
   officerTitle?: string;
 }): MonthResult {
   const school = input.school || "우리 학교";
-  const snap = monthSnapshot({ school, ym: input.ym, locations: input.locations, records: input.records, today: input.today });
+  const snap = monthSnapshot({ school, ym: input.ym, locations: input.locations, records: input.records, checklists: input.checklists, today: input.today });
   const board = checklistBoard(input.locations, input.checklists, input.records, input.ym);
   const byArea = new Map<string, MonthResult["areas"][number]>();
   const places = board.places.map((row) => {
@@ -395,7 +395,7 @@ const CSS = [
   `.report-pdf-sheet .school{display:block;margin:0 0 8px;padding:2px 0 8px;line-height:1.8;text-align:center;font-size:11pt;font-weight:700;color:#16324f}`,
   `.report-pdf-sheet .bar{height:3px;background:#1b6f8a;margin:0}`,
   `.report-pdf-sheet .meta{margin:8px 0 0;color:#334155;font-size:9.5pt;line-height:1.7;text-align:center}`,
-  `.report-pdf-sheet h2{font-size:11.5pt;color:#16324f;margin:11px 0 5px;padding:0;border:0}`,
+  `.report-pdf-sheet h2{font-size:11.5pt;color:#16324f;margin:11px 0 5px;padding:0;border:0;break-after:avoid;page-break-after:avoid}`,
   `.report-pdf-sheet h2 .sq{display:inline-block;width:8px;height:8px;border:1.5px solid #1b6f8a;margin:0 6px 1px 0;vertical-align:middle}`,
   `.report-pdf-sheet table{border-collapse:collapse;width:100%;margin:0 0 6px;border:1px solid #c5d2e0}`,
   `.report-pdf-sheet th,.report-pdf-sheet td{border:1px solid #d5deea;padding:5px 6px 7px;font-size:8.5pt;text-align:left;vertical-align:top;word-break:keep-all;line-height:1.45}`,
@@ -498,7 +498,7 @@ function areaResult(row: MonthResult["areas"][number]): MonthResult["places"][nu
 }
 
 function heading(title: string) {
-  return `<h2 data-pdf-block="head"><span class="sq"></span>${title}</h2>`;
+  return `<h2 data-pdf-block="head" data-pdf-keep="1"><span class="sq"></span>${title}</h2>`;
 }
 
 export function openBreakdown(result: MonthResult) {

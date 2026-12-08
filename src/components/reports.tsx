@@ -24,8 +24,8 @@ export function AdminReports({ ym }: { ym: string; onYm?: (ym: string) => void }
     <div className="space-y-3">
       <div>
         <div className="mt-2 grid grid-cols-1 gap-2">
-          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author, fontBase }))}>월간 보고서</Button>
-          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author, fontBase }))}>{yl} 전체 보고서</Button>
+          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, checklists: app.checklists, kind: "month", ym, author, fontBase }))}>월간 보고서</Button>
+          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, checklists: app.checklists, kind: "year", ym, author, fontBase }))}>{yl} 전체 보고서</Button>
         </div>
         <p className="note">‘{app.reportFolderName}’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요. 월은 위쪽 선택과 같아요.</p>
       </div>

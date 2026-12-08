@@ -151,11 +151,11 @@ export function Report({
 
   if (wizard.step === 1) {
     const picked = wizard.loc ? app.locations.find((loc) => loc.id === wizard.loc?.id) : undefined;
-    const status = picked ? placeCycle(picked, app.records, app.settings?.checkDay || 4) : null;
+    const status = picked ? placeCycle(picked, app.records, app.settings?.checkDay || 4, new Date(), app.checklists) : null;
     const buildings = [...new Set(shown.filter((loc) => loc.type !== "교외").map((loc) => loc.building || "기타"))];
     const banned = (id: string) => app.records.some((row) => row.locId === id && row.urgent && !row.test && (row.status === "접수" || row.status === "수리중"));
     const chip = (loc: Location, full = false) => {
-      const st = placeCycle(loc, app.records, app.settings?.checkDay || 4);
+      const st = placeCycle(loc, app.records, app.settings?.checkDay || 4, new Date(), app.checklists);
       const blocked = banned(loc.id);
       return (
         <button key={loc.id} type="button" className={`chip${wizard.loc?.id === loc.id ? " on" : ""}${blocked ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
