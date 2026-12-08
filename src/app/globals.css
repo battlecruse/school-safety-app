@@ -319,6 +319,9 @@ button:active, .card:active, .pill:active { transform: scale(0.98); transition: 
 .tile { min-width: 44px; box-sizing: border-box; }
 label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: flex; align-items: center; box-sizing: border-box; }
 .empty .mini { margin-top: 10px; }
+.calrow { display: flex; align-items: flex-end; gap: 8px; }
+.calrow .grow { flex: 1; min-width: 0; }
+.caladd { width: 44px; height: 44px; flex: none; display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line); border-radius: 12px; background: var(--gray-100); color: var(--text); }
 @media (max-width: 480px) {
   .hd:not(.home) { padding: 6px 10px; }
   .hd:not(.home) .hd-top { gap: 6px; }

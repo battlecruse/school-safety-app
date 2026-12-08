@@ -4,7 +4,8 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { APP_NAME, DEVELOPER_NAME, shortVersion } from "@/lib/appInfo";
 import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
-import { basePath } from "@/lib/base-path";
+import { basePath, withBase } from "@/lib/base-path";
+import { calendarTemplateUrl, nextCheckDate } from "@/lib/calendar";
 import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { buildReport, recentMonths } from "@/lib/report";
@@ -15,7 +16,7 @@ import { FIELDS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { askConfirm } from "./confirm";
 import { DocPreview } from "./doc-preview";
-import { AlertTriangle, BarChart3, BookOpen, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, FolderOpen, Home as HomeIcon, Inbox, Lock, LogOut, MapPin, MessageSquare, RefreshCw, Settings, Shield, Star, Trees, User, Wrench } from "lucide-react";
+import { AlertTriangle, BarChart3, BookOpen, CalendarPlus, Check, ChevronDown, ChevronLeft, ChevronRight, ClipboardList, Clock, FolderOpen, Home as HomeIcon, Inbox, Lock, LogOut, MapPin, MessageSquare, RefreshCw, Settings, Shield, Star, Trees, User, Wrench } from "lucide-react";
 import { FieldMark } from "./field-mark";
 import { methodOpen, methodView, methodWrite, personName } from "@/lib/format";
 import { AdminReports } from "./reports";
@@ -1713,6 +1714,29 @@ function EtcPromote() {
   );
 }
 
+function CalendarAdd({ school, itemName, date, authuser }: { school: string; itemName: string; date: string; authuser: string }) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  return (
+    <button
+      className="caladd"
+      type="button"
+      aria-label={`${itemName} 캘린더에 추가`}
+      onClick={() => {
+        const url = calendarTemplateUrl({
+          schoolName: school,
+          itemName,
+          date,
+          appUrl: `${window.location.origin}${withBase("/")}`,
+          authuser,
+        });
+        window.open(url, "_blank", "noopener,noreferrer");
+      }}
+    >
+      <CalendarPlus size={18} strokeWidth={2} aria-hidden />
+    </button>
+  );
+}
+
 function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const app = useApp();
   const settings = app.settings!;
@@ -1759,16 +1783,28 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <summary>② 점검 일정 <small>점검일, 기한, 재알림, 법정점검 예정일</small><ChevronDown size={18} /></summary>
         <section className="card">
           <div className="row2">
-            <Field label="안전점검의 날"><Input inputMode="numeric" aria-label="안전점검의 날" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+            <div className="calrow">
+              <div className="grow"><Field label="안전점검의 날"><Input inputMode="numeric" aria-label="안전점검의 날" value={checkDay} onChange={(e) => setCheckDay(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field></div>
+              <CalendarAdd school={school.trim() || settings.schoolName} itemName="안전점검의 날" date={checkDay.trim() ? nextCheckDate(clamp(checkDay, 1, 28, 4), localDay(new Date().toISOString())) : ""} authuser={app.user?.email || settings.adminEmail} />
+            </div>
             <Field label="기본 조치기한(일)"><Input inputMode="numeric" aria-label="기본 조치기한" value={due} onChange={(e) => setDue(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
           </div>
           <Field label="재알림(일 후)"><Input inputMode="numeric" aria-label="재알림" value={follow} onChange={(e) => setFollow(e.target.value.replace(/\D/g, "").slice(0, 2))} /></Field>
+          <label className="chkrow mt-3">
+            <input type="checkbox" checked={settings.calendarSync} disabled={Boolean(app.busy)} onChange={(event) => void app.setCalendarSync(event.target.checked)} />
+            구글 캘린더 자동 등록
+          </label>
+          <p className="note">저장하면 일정이 내 구글 캘린더에 자동으로 들어가요.</p>
           <button className="btn" type="button" onClick={() => void app.saveSchoolSettings({ schoolName: school.trim(), office: office.trim(), officerName: officerName.trim(), officerTitle: officerTitle.trim(), yearMode, checkDay: clamp(checkDay, 1, 28, 4), defaultDueDays: clamp(due, 1, 60, 7), followDays: clamp(follow, 0, 30, 2) })}>저장</button>
+          {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
           {app.legal.map((item) => (
-            <label key={item.name} className="mt-2 block text-sm">
-              {item.name}
-              <Input type="date" className="mt-1" aria-label={`${item.name} 다음 예정일`} value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />
-            </label>
+            <div className="calrow" key={item.name}>
+              <label className="grow">
+                {item.name}
+                <Input type="date" className="mt-1" aria-label={`${item.name} 다음 예정일`} value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />
+              </label>
+              <CalendarAdd school={school.trim() || settings.schoolName} itemName={item.name} date={item.next} authuser={app.user?.email || settings.adminEmail} />
+            </div>
           ))}
         </section>
       </details>

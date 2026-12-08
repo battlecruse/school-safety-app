@@ -33,6 +33,7 @@ export type AppModel = {
   busy: string | null;
   error: string | null;
   notice: string | null;
+  calendarNote: { text: string; error: boolean } | null;
   user: User | null;
   settings: Settings | null;
   locations: Location[];
@@ -70,6 +71,7 @@ export type AppModel = {
   leaveAdmin: () => void;
   unlockPin: (pin: string) => Promise<boolean>;
   saveSchoolSettings: (patch: Partial<Settings>) => Promise<void>;
+  setCalendarSync: (on: boolean) => Promise<void>;
   saveLocation: (loc: Location, linkText?: string) => Promise<void>;
   replaceLocations: (next: Location[], audit?: { op: "placesApply"; deactivate: boolean } | { op: "replaceOwner" }) => Promise<void>;
   savePeople: (people: Person[]) => Promise<void>;

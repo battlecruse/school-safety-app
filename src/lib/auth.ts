@@ -1,11 +1,14 @@
 import type { User } from "./types";
+import { CALENDAR_EVENTS_SCOPE } from "./calendar";
 import { GoogleApiError, MissingDriveScopeError } from "./google-rest";
 
 export const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
 export const PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile";
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
-const SCOPES = [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE].join(" ");
+/** 로그인에 항상 요청하는 범위. 캘린더 범위는 여기 넣지 않습니다. */
+export const LOGIN_SCOPES = [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE];
+const SCOPES = LOGIN_SCOPES.join(" ");
 
 const GIS = "https://accounts.google.com/gsi/client";
 const GAPI = "https://apis.google.com/js/api.js";
@@ -15,8 +18,12 @@ export const CONNECTION_KEY = "safety.connection.v1";
 let accessToken = "";
 let expiry = 0;
 let driveScopeGranted = false;
+let calendarToken = "";
+let calendarExpiry = 0;
 let client: { requestAccessToken: (options: { prompt: "" | "consent" }) => void } | null = null;
+let calendarClient: { requestAccessToken: (options: { prompt: "" | "consent" }) => void } | null = null;
 let pending: { resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
+let calendarPending: ((ok: boolean) => void) | null = null;
 
 type ScopeResponse = { scope?: string };
 
@@ -137,11 +144,66 @@ export async function ensureGoogle() {
   return client;
 }
 
+export function calendarAccessToken() {
+  if (calendarToken && Date.now() < calendarExpiry - 60_000) return calendarToken;
+  return "";
+}
+
+function rememberCalendarToken(token: string, expiresIn: number | undefined, scope: string | undefined) {
+  calendarToken = token;
+  calendarExpiry = Date.now() + (expiresIn ?? 3600) * 1000;
+  if (scope?.includes(DRIVE_FILE_SCOPE)) {
+    accessToken = token;
+    expiry = calendarExpiry;
+    driveScopeGranted = true;
+  }
+}
+
+function calendarScopeGranted(response: { access_token?: string; scope?: string }, hasGrantedAllScopes?: ScopeChecker) {
+  if (hasGrantedAllScopes?.(response, CALENDAR_EVENTS_SCOPE)) return true;
+  const granted = grantedSet(response);
+  if (granted.size === 0) return Boolean(response.access_token);
+  return granted.has(CALENDAR_EVENTS_SCOPE);
+}
+
+/** 관리자가 자동 등록을 켤 때만 캘린더 일정 범위를 추가로 받습니다. 로그인 범위는 바꾸지 않습니다. */
+export function requestCalendarEventsScope(interactive: boolean) {
+  return new Promise<boolean>((resolve) => {
+    void ensureGoogle()
+      .then(() => {
+        const oauth2 = window.google?.accounts?.oauth2;
+        const { clientId } = getClientConfig();
+        if (!oauth2 || !clientId) {
+          resolve(false);
+          return;
+        }
+        if (!calendarClient) {
+          calendarClient = oauth2.initTokenClient({
+            client_id: clientId,
+            scope: CALENDAR_EVENTS_SCOPE,
+            include_granted_scopes: true,
+            callback: (response) => {
+              const ok = !response.error && Boolean(response.access_token) && calendarScopeGranted(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
+              if (ok && response.access_token) rememberCalendarToken(response.access_token, response.expires_in, response.scope);
+              calendarPending?.(ok);
+              calendarPending = null;
+            },
+          });
+        }
+        calendarPending = resolve;
+        calendarClient.requestAccessToken({ prompt: interactive ? "consent" : "" });
+      })
+      .catch(() => resolve(false));
+  });
+}
+
 export function clearToken() {
   const current = accessToken;
   accessToken = "";
   expiry = 0;
   driveScopeGranted = false;
+  calendarToken = "";
+  calendarExpiry = 0;
   if (current && window.google?.accounts?.oauth2?.revoke) {
     window.google.accounts.oauth2.revoke(current);
   }

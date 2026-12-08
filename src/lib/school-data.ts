@@ -1,5 +1,6 @@
 import { isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { answersJson, parseAnswers, type Checklist } from "./checklist";
+import { parseEventIds } from "./calendar";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
@@ -127,6 +128,8 @@ const SETTING_HELP: Record<string, string> = {
   미리보기방식: "셀이미지는 시트 안 비공개 그림입니다. 이 앱은 링크 사진만 지원합니다.",
   연도표시: "school=학년도(3월), cal=연도(1월).",
   본인확인: "phone4=연락처 뒤 4자리, pin=담당자별 PIN.",
+  캘린더자동등록: "Y면 저장할 때 관리자 캘린더에 일정을 반영합니다. 기본은 꺼짐.",
+  캘린더일정ID: "앱이 만든 캘린더 일정 번호. 비우면 항목 표시로 다시 찾습니다.",
 };
 
 export type Api = { token: string; fetchImpl?: Fetcher };
@@ -177,6 +180,8 @@ function settingsRows(settings: Settings): string[][] {
     ["사진정리년수", String(settings.cleanupYears || 0)],
     ["공동관리자메일", yn(settings.coMail)],
     ["사용설명서", settings.manualUrl || ""],
+    ["캘린더자동등록", yn(settings.calendarSync)],
+    ["캘린더일정ID", JSON.stringify(settings.calendarEventIds || {})],
   ];
   return [["항목", "값", "설명"], ...pairs.map(([key, value]) => [key, value, SETTING_HELP[key] || ""])];
 }
@@ -217,6 +222,8 @@ function parseSettings(rows: string[][]): Settings {
     cleanupYears: Number.isFinite(years) && years > 0 ? Math.round(years) : 0,
     coMail: isYes(map.get("공동관리자메일") || ""),
     manualUrl: map.get("사용설명서") || "",
+    calendarSync: isYes(map.get("캘린더자동등록") || ""),
+    calendarEventIds: parseEventIds(map.get("캘린더일정ID") || ""),
     version: map.get("버전") || DATA_VERSION,
   });
 }
@@ -996,6 +1003,8 @@ export async function copySchool(
     adminEmail: admin.email.toLowerCase(),
     pinHash: await hashPin(pin, connection.spreadsheetId),
     photoFolderId: migrated.photoFolderId || connection.photoFolderId,
+    calendarSync: false,
+    calendarEventIds: {},
     version: DATA_VERSION,
   };
   await saveSettings(api, connection.spreadsheetId, settings);

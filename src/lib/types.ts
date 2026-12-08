@@ -37,6 +37,10 @@ export type Settings = {
   officerName: string;
   /** 담당자 직위. 이름이 있을 때만 앞에 붙습니다. */
   officerTitle: string;
+  /** 저장할 때 관리자 캘린더에 일정을 반영합니다. 예전 시트에는 없습니다. */
+  calendarSync: boolean;
+  /** 항목 이름 → 캘린더 일정 번호. 예전 시트에는 없습니다. */
+  calendarEventIds: Record<string, string>;
   version: string;
 };
 
@@ -221,6 +225,8 @@ export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "sch
     office: "",
     officerName: "",
     officerTitle: "",
+    calendarSync: false,
+    calendarEventIds: {},
     version: DATA_VERSION,
     ...partial,
   };

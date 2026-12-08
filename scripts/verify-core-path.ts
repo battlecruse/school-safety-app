@@ -5,6 +5,7 @@ import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
+import { buildCalendarItems, CALENDAR_EVENTS_SCOPE, calendarTemplateUrl, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
@@ -19,6 +20,7 @@ import {
   DRIVE_FILE_SCOPE,
   EMAIL_SCOPE,
   listingFailureAction,
+  LOGIN_SCOPES,
   nextLoginScreen,
   PROFILE_SCOPE,
   requiredScopeStatus,
@@ -1734,4 +1736,125 @@ test("체크리스트 오류·시험 제출·이름·검색은 한눈에와 어�
   if (old) old.length = 8;
   const legacy = await loadSchool(api, connection.spreadsheetId);
   assert.equal(legacy.checklists.find((row) => row.id === "live-check")?.test, false);
+});
+
+test("로그인 범위에는 캘린더가 없고 일정 주소와 반복 규칙은 정해진 형식이다", () => {
+  assert.deepEqual(LOGIN_SCOPES, [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE]);
+  assert.equal(LOGIN_SCOPES.includes(CALENDAR_EVENTS_SCOPE), false);
+  assert.equal(nextCheckDate(4, "2026-12-03"), "2026-12-04");
+  assert.equal(nextCheckDate(4, "2026-12-04"), "2026-12-04");
+  assert.equal(nextCheckDate(4, "2026-12-08"), "2027-01-04");
+  assert.equal(monthlyRule(4), "RRULE:FREQ=MONTHLY;BYMONTHDAY=4");
+  const url = new URL(calendarTemplateUrl({
+    schoolName: "현덕초등학교",
+    itemName: "소방시설 작동점검",
+    date: "2026-12-15",
+    appUrl: "https://battlecruse.github.io/school-safety-app/",
+    authuser: "admin@school.kr",
+  }));
+  assert.equal(`${url.origin}${url.pathname}`, "https://calendar.google.com/calendar/render");
+  assert.equal(url.searchParams.get("action"), "TEMPLATE");
+  assert.equal(url.searchParams.get("text"), "[현덕초등학교] 소방시설 작동점검");
+  assert.equal(url.searchParams.get("dates"), "20261215/20261216");
+  assert.match(url.searchParams.get("details") || "", /학교안전점검 앱에서 추가한 일정/);
+  assert.match(url.searchParams.get("details") || "", /school-safety-app/);
+  assert.equal(url.searchParams.get("authuser"), "admin@school.kr");
+});
+
+test("캘린더 일정은 두 번 저장해도 중복되지 않고 빈 날짜는 지우며 없는 번호는 표시로 찾는다", async () => {
+  const events = new Map<string, { id: string; key: string; body: CalendarBody }>();
+  const counts = { insert: 0, patch: 0, remove: 0 };
+  let seq = 0;
+  const api: CalendarApi = {
+    async insert(body) {
+      counts.insert += 1;
+      seq += 1;
+      const id = `evt${seq}`;
+      events.set(id, { id, key: body.extendedProperties.private.key, body });
+      return id;
+    },
+    async patch(id, body) {
+      counts.patch += 1;
+      const found = events.get(id);
+      if (!found) return null;
+      events.set(id, { id, key: body.extendedProperties.private.key, body });
+      return id;
+    },
+    async remove(id) {
+      counts.remove += 1;
+      events.delete(id);
+    },
+    async findByKey(key) {
+      for (const event of events.values()) if (event.key === key) return event.id;
+      return null;
+    },
+  };
+  const items = buildCalendarItems({
+    schoolName: "현덕초등학교",
+    checkDay: 4,
+    legal: [{ name: "소방시설 작동점검", next: "2026-12-20" }, { name: "가스시설 안전점검", next: "" }],
+    appUrl: "https://example.test/app/",
+    today: "2026-12-08",
+  });
+  const first = await reconcileCalendar(api, items, {});
+  assert.equal(counts.insert, 2);
+  assert.equal(first.updated, 2);
+  assert.equal(first.error, "");
+  assert.equal(events.get(first.ids["안전점검의 날"] || "")?.body.recurrence?.[0], "RRULE:FREQ=MONTHLY;BYMONTHDAY=4");
+  const second = await reconcileCalendar(api, items, first.ids);
+  assert.equal(counts.insert, 2);
+  assert.equal(counts.patch, 2);
+  assert.equal(second.ids["소방시설 작동점검"], first.ids["소방시설 작동점검"]);
+  const cleared = items.map((item) => item.key === "소방시설 작동점검" ? { ...item, date: "" } : item);
+  const third = await reconcileCalendar(api, cleared, second.ids);
+  assert.equal(counts.remove, 1);
+  assert.equal(third.ids["소방시설 작동점검"], undefined);
+  const fourth = await reconcileCalendar(api, cleared, third.ids);
+  assert.equal(counts.remove, 1);
+  const realId = third.ids["안전점검의 날"] || "";
+  const recovered = await reconcileCalendar(api, cleared, { ...third.ids, "안전점검의 날": "missing" });
+  assert.equal(counts.insert, 2);
+  assert.equal(recovered.ids["안전점검의 날"], realId);
+});
+
+test("캘린더 HTTP는 없는 일정 번호를 표시로 찾아 고친다", async () => {
+  const calls: string[] = [];
+  const fetchImpl = async (input: string, init?: RequestInit) => {
+    calls.push(`${init?.method || "GET"} ${input}`);
+    if (input.includes("/events/missing")) return new Response("", { status: 404 });
+    if (input.includes("privateExtendedProperty")) return new Response(JSON.stringify({ items: [{ id: "evt-real" }] }), { status: 200 });
+    if (init?.method === "PATCH") return new Response(JSON.stringify({ id: "evt-real" }), { status: 200 });
+    return new Response("{}", { status: 500 });
+  };
+  const client = googleCalendarClient("tok", fetchImpl);
+  const result = await reconcileCalendar(client, [{
+    key: "안전점검의 날",
+    summary: "[현덕초등학교] 안전점검의 날",
+    date: "2027-01-04",
+    description: "학교안전점검 앱에서 추가한 일정\nhttps://example.test/",
+    recurrence: ["RRULE:FREQ=MONTHLY;BYMONTHDAY=4"],
+  }], { "안전점검의 날": "missing" });
+  assert.equal(result.ids["안전점검의 날"], "evt-real");
+  assert.equal(result.updated, 1);
+  assert.equal(result.error, "");
+  assert.ok(calls.some((line) => line.startsWith("PATCH ")));
+});
+
+test("넘겨받으면 캘린더 자동 등록이 꺼지고 일정 번호가 비운다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "현덕초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const settings = books.get(connection.spreadsheetId)?.get("설정");
+  settings?.push(["캘린더자동등록", "Y", ""], ["캘린더일정ID", JSON.stringify({ "안전점검의 날": "evt-old" }), ""]);
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(loaded.settings.calendarSync, true);
+  assert.equal(loaded.settings.calendarEventIds["안전점검의 날"], "evt-old");
+  const handover = await copySchool(api, connection.spreadsheetId, { email: "kim@happy.school.kr", name: "김민지" }, "2468");
+  const copied = await loadSchool(api, handover.connection.spreadsheetId);
+  assert.equal(copied.settings.calendarSync, false);
+  assert.deepEqual(copied.settings.calendarEventIds, {});
+  assert.equal(copied.settings.schoolName, "현덕초등학교");
 });
