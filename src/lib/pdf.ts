@@ -144,6 +144,151 @@ function textLines(el: HTMLElement, hostTop: number): PdfLine[] {
   return lines;
 }
 
+export function takeFit(text: string, fits: (sample: string) => boolean) {
+  if (!text) return { take: "", rest: "" };
+  if (fits(text)) return { take: text, rest: "" };
+  if (!fits(text.slice(0, 1))) return { take: text.slice(0, 1), rest: text.slice(1) };
+  let low = 1;
+  let high = text.length;
+  while (low < high) {
+    const mid = Math.ceil((low + high) / 2);
+    if (fits(text.slice(0, mid))) low = mid;
+    else high = mid - 1;
+  }
+  return { take: text.slice(0, low), rest: text.slice(low) };
+}
+
+export function splitFittedText(text: string, fits: (sample: string) => boolean) {
+  const parts: string[] = [];
+  let rest = text;
+  for (let guard = 0; rest && guard < 200; guard += 1) {
+    if (fits(rest)) {
+      parts.push(rest);
+      return parts;
+    }
+    const cut = takeFit(rest, fits);
+    if (!cut.take) break;
+    parts.push(cut.take);
+    if (cut.rest === rest) break;
+    rest = cut.rest;
+  }
+  if (rest) parts.push(rest);
+  return parts;
+}
+
+function cellPlain(cell: HTMLElement) {
+  return (cell.innerText || cell.textContent || "").replace(/\u00a0/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function lineBox(cell: HTMLElement) {
+  const style = cell.ownerDocument.defaultView?.getComputedStyle(cell);
+  const parsed = Number.parseFloat(style?.lineHeight || "");
+  if (Number.isFinite(parsed) && parsed > 0) return parsed;
+  const font = Number.parseFloat(style?.fontSize || "");
+  return (Number.isFinite(font) ? font : 12) * 1.45;
+}
+
+function textHeight(cell: HTMLElement, text: string) {
+  const doc = cell.ownerDocument;
+  const view = doc.defaultView;
+  const style = view?.getComputedStyle(cell);
+  const probe = doc.createElement("div");
+  const padX = (Number.parseFloat(style?.paddingLeft || "") || 0) + (Number.parseFloat(style?.paddingRight || "") || 0);
+  const padY = (Number.parseFloat(style?.paddingTop || "") || 0) + (Number.parseFloat(style?.paddingBottom || "") || 0);
+  probe.style.cssText = "position:absolute;left:-10000px;top:0;visibility:hidden;pointer-events:none;box-sizing:content-box;overflow:visible";
+  probe.style.width = `${Math.max(8, cell.clientWidth - padX)}px`;
+  probe.style.paddingTop = `${Number.parseFloat(style?.paddingTop || "") || 0}px`;
+  probe.style.paddingBottom = `${Number.parseFloat(style?.paddingBottom || "") || 0}px`;
+  if (style) {
+    probe.style.font = style.font;
+    probe.style.lineHeight = style.lineHeight;
+    probe.style.letterSpacing = style.letterSpacing;
+    probe.style.wordBreak = style.wordBreak;
+    probe.style.overflowWrap = style.overflowWrap;
+    probe.style.whiteSpace = style.whiteSpace;
+  }
+  probe.textContent = text;
+  (doc.body || cell).appendChild(probe);
+  const height = probe.offsetHeight || padY;
+  probe.remove();
+  return height;
+}
+
+function placeColumn(row: HTMLTableRowElement) {
+  const head = row.closest("table")?.querySelector<HTMLTableRowElement>("tr[data-pdf-block='head']");
+  if (!head) return -1;
+  return [...head.cells].findIndex((cell) => (cell.textContent || "").trim() === "장소");
+}
+
+function flowingCell(cell: HTMLTableCellElement, index: number, placeAt: number) {
+  if (index === placeAt) return false;
+  if (cell.querySelector("img")) return false;
+  if (cell.classList.contains("nw") || cell.classList.contains("num") || cell.classList.contains("pics")) return false;
+  return cellPlain(cell).length >= 24;
+}
+
+function splitOneRow(row: HTMLTableRowElement, maxH: number) {
+  const cells = [...row.cells];
+  if (!cells.length) return;
+  const placeAt = placeColumn(row);
+  const flowing = cells.map((cell, index) => flowingCell(cell, index, placeAt));
+  if (!flowing.some(Boolean)) return;
+  const source = cells.map((cell, index) => (flowing[index] ? cellPlain(cell) : ""));
+  const placeName = placeAt >= 0 ? cellPlain(cells[placeAt]) : "";
+  const made: HTMLTableRowElement[] = [];
+  const build = (slack: number) => {
+    made.forEach((item) => item.remove());
+    made.length = 0;
+    const parts = source.map((text, index) => {
+      if (!flowing[index] || !text) return [] as string[];
+      const line = lineBox(cells[index]);
+      const budget = Math.max(line * 2, maxH - line - slack);
+      return splitFittedText(text, (sample) => textHeight(cells[index], sample) <= budget);
+    });
+    const count = Math.max(1, ...parts.map((part) => part.length));
+    let anchor: HTMLTableRowElement = row;
+    for (let piece = 0; piece < count; piece += 1) {
+      const target = piece === 0 ? row : row.cloneNode(true) as HTMLTableRowElement;
+      const tds = [...target.cells];
+      for (let index = 0; index < tds.length; index += 1) {
+        if (flowing[index]) {
+          tds[index].textContent = parts[index][piece] || "";
+          continue;
+        }
+        if (piece === 0) continue;
+        if (index === placeAt) tds[index].textContent = `${placeName} (계속)`.trim();
+        else if (!tds[index].classList.contains("num")) tds[index].textContent = "";
+      }
+      if (piece > 0) {
+        anchor.after(target);
+        anchor = target;
+        made.push(target);
+      }
+    }
+    return [row, ...made];
+  };
+  let slack = 0;
+  let rows = build(slack);
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    const tall = rows.find((item) => item.offsetHeight > maxH);
+    if (!tall) return;
+    slack += tall.offsetHeight - maxH + 12;
+    rows = build(slack);
+  }
+}
+
+function splitTallRows(root: HTMLElement, pageCss: number) {
+  const maxH = Math.max(180, Math.floor(pageCss - 96));
+  const seen = new Set<HTMLTableRowElement>();
+  for (let pass = 0; pass < 12; pass += 1) {
+    const tall = [...root.querySelectorAll<HTMLTableRowElement>("tr[data-pdf-block]")]
+      .find((row) => row.dataset.pdfBlock !== "head" && row.offsetHeight > maxH && !seen.has(row));
+    if (!tall) return;
+    seen.add(tall);
+    splitOneRow(tall, maxH);
+  }
+}
+
 function blockBoxes(node: HTMLElement): PdfBlock[] {
   const host = node.getBoundingClientRect();
   return [...node.querySelectorAll<HTMLElement>("[data-pdf-block]")].map((el) => {
@@ -170,6 +315,12 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
   await fonts.ready;
   const { default: html2canvas } = await import("html2canvas");
   const { jsPDF } = await import("jspdf");
+  const pageWidth = 210;
+  const pageHeight = 297;
+  const contentMm = pageHeight - 12;
+  const cssWidth = node.clientWidth || 794;
+  const pageCss = cssWidth * (contentMm / pageWidth);
+  splitTallRows(node, pageCss);
   const height = Math.max(node.scrollHeight, node.offsetHeight);
   const canvas = await html2canvas(node, {
     scale: 2,
@@ -181,11 +332,6 @@ async function paintPdf(doc: Document, node: HTMLElement = doc.body) {
     useCORS: true,
   });
   const pdf = new jsPDF({ unit: "mm", format: "a4", orientation: "portrait" });
-  const pageWidth = 210;
-  const pageHeight = 297;
-  const contentMm = pageHeight - 12;
-  const cssWidth = node.clientWidth || 794;
-  const pageCss = cssWidth * (contentMm / pageWidth);
   const totalCss = Math.max(node.scrollHeight, node.offsetHeight, 1);
   const blocks = blockBoxes(node);
   const starts = layoutPages(totalCss, pageCss, blocks);

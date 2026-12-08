@@ -7,3 +7,8 @@ export function isSchoolOwner(email: string, adminEmail: string) {
 export function canOpenAdminTab(adminMode: boolean) {
   return adminMode;
 }
+
+export function adminSessionActive(raw: string | null, now = Date.now()) {
+  const until = Number(raw || "");
+  return Number.isFinite(until) && until > now;
+}

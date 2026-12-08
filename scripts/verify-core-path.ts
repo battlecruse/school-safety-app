@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { readFileSync } from "node:fs";
-import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
+import { adminSessionActive, canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
@@ -20,7 +20,7 @@ import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, offi
 import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
 import { mergeLocations } from "../src/lib/place-edit";
 import { commitStack, historyRecord, type AppScreen } from "../src/lib/screen-history";
-import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
+import { layoutPages, pageBreaks, repeatedHeader, splitFittedText, takeFit } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
@@ -2372,6 +2372,32 @@ test("긴 표 행은 글자 줄 사이에서 페이지가 나뉜다", () => {
     for (const line of lines) assert.equal(line.top < cut - 0.5 && line.bottom > cut + 0.5, false);
   }
   assert.deepEqual(pageBreaks(800, 500, [{ top: 0, bottom: 800 }]), [0, 500]);
+});
+
+test("긴 칸 글은 높이에 맞게 나뉘고 글자가 빠지지 않는다", () => {
+  const text = "가나다라마바사아자차";
+  const parts = splitFittedText(text, (sample) => sample.length <= 4);
+  assert.deepEqual(parts, ["가나다라", "마바사아", "자차"]);
+  assert.equal(parts.join(""), text);
+  assert.deepEqual(takeFit("abc", (sample) => sample.length <= 2), { take: "ab", rest: "c" });
+  assert.deepEqual(takeFit("abc", () => true), { take: "abc", rest: "" });
+  assert.deepEqual(takeFit("abc", () => false), { take: "a", rest: "bc" });
+  assert.deepEqual(takeFit("", () => true), { take: "", rest: "" });
+});
+
+test("화면 이동은 관리자 세션을 지우지 않는다", () => {
+  const source = readFileSync(new URL("../src/lib/screen-history.ts", import.meta.url), "utf8");
+  assert.equal(source.includes("sessionStorage"), false);
+  assert.equal(source.includes("adminUntil"), false);
+  assert.equal(source.includes("leaveAdmin"), false);
+  const facility = readFileSync(new URL("../src/components/facility.tsx", import.meta.url), "utf8");
+  const pop = facility.slice(facility.indexOf("subscribeScreen((screen)"), facility.indexOf("commitScreen({"));
+  assert.equal(pop.includes("leaveAdmin"), false);
+  assert.equal(adminSessionActive(null, 1000), false);
+  assert.equal(adminSessionActive("nope", 1000), false);
+  assert.equal(adminSessionActive("999", 1000), false);
+  assert.equal(adminSessionActive("1000", 1000), false);
+  assert.equal(adminSessionActive("5000", 1000), true);
 });
 
 test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 칸을 바꾼다", () => {

@@ -18,7 +18,7 @@ import {
   nextLoginScreen,
   pickDriveFile,
 } from "@/lib/auth";
-import { isSchoolOwner } from "@/lib/access";
+import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
 import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, disableCalendarSync, googleCalendarClient, reconcileCalendar, sameEventIds } from "@/lib/calendar";
@@ -278,6 +278,23 @@ function useSchoolApp(): AppModel {
   const busyRef = useRef(false);
   const loadedStamp = useRef("");
   const adminRef = useRef(false);
+  useEffect(() => {
+    if (phase !== "ready") return;
+    let raw: string | null = null;
+    try {
+      raw = sessionStorage.getItem(ADMIN_UNTIL);
+    } catch {
+      return;
+    }
+    if (adminSessionActive(raw)) {
+      adminRef.current = true;
+      setAdminMode(true);
+      return;
+    }
+    if (raw) {
+      try { sessionStorage.removeItem(ADMIN_UNTIL); } catch { /* 지난 표시만 지웁니다. */ }
+    }
+  }, [phase]);
   const waitingWorker = useRef<ServiceWorker | null>(null);
   const reloadOnControl = useRef(false);
   const [updateReady, setUpdateReady] = useState(false);
@@ -462,10 +479,14 @@ function useSchoolApp(): AppModel {
         else if (view === "welcome") setPhase("welcome");
         else if (view === "month") {
           setTab("dash");
+          adminRef.current = true;
+          try { sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000)); } catch { /* 저장하지 못해도 이번 화면은 관리자 모드입니다. */ }
           setAdminMode(true);
           setPhase("ready");
         } else if (view === "admin") {
           setTab("admin");
+          adminRef.current = true;
+          try { sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000)); } catch { /* 저장하지 못해도 이번 화면은 관리자 모드입니다. */ }
           setAdminMode(true);
           setPhase("ready");
         } else if (view === "handover") {
