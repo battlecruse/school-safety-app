@@ -58,6 +58,8 @@ import {
   uploadPhoto,
 } from "@/lib/school-data";
 import { blankLocation } from "@/lib/school-data";
+import { CHECKER_KEY, CHECKER_MEMORY_MS, CHECKER_UNTIL_KEY, savedCheckerName } from "@/lib/duty";
+import { normalizeFaultRecord } from "@/lib/fault-field";
 import { clipFixNote, REPORT_FOLDER_NAME, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
 import { askConfirm, ConfirmHost } from "./confirm";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
@@ -65,7 +67,6 @@ import { ChooseView, DriveScopeView, HandoverView, JoinView, LoadingView, Offlin
 import { Toast } from "./bits";
 import { Facility } from "./facility";
 
-const CHECKER_KEY = "safety.checker";
 const ADMIN_UNTIL = "safety.adminUntil";
 
 type Bag = {
@@ -297,7 +298,14 @@ function useSchoolApp(): AppModel {
 
   const apply = useCallback((snapshot: SchoolSnapshot, profile: User, next: Connection, isDemo: boolean) => {
     const matched = snapshot.people.find((p) => p.email && p.email === profile.email.toLowerCase());
-    const checker = matched?.name || snapshot.people.find((p) => p.name && p.email === snapshot.settings.adminEmail)?.name || "";
+    const derived = matched?.name || snapshot.people.find((p) => p.name && p.email === snapshot.settings.adminEmail)?.name || "";
+    let remembered = "";
+    try {
+      remembered = savedCheckerName(snapshot.people, localStorage.getItem(CHECKER_KEY), localStorage.getItem(CHECKER_UNTIL_KEY));
+    } catch {
+      remembered = "";
+    }
+    const checker = remembered || derived;
     bag.current = {
       ...bag.current,
       user: profile,
@@ -312,7 +320,7 @@ function useSchoolApp(): AppModel {
       demo: isDemo,
       checkerName: checker,
     };
-    const records = isDemo ? readDemoRecords(snapshot.records) : snapshot.records;
+    const records = (isDemo ? readDemoRecords(snapshot.records) : snapshot.records).map(normalizeFaultRecord);
     bag.current.records = records;
     setUser(profile);
     setSettings(snapshot.settings);
@@ -936,7 +944,7 @@ function useSchoolApp(): AppModel {
       bag.current.checkerName = name;
       setCheckerName(name);
       localStorage.setItem(CHECKER_KEY, name);
-      localStorage.setItem("safety.checkerUntil", String(Date.now() + 30 * 24 * 60 * 60 * 1000));
+      localStorage.setItem(CHECKER_UNTIL_KEY, String(Date.now() + CHECKER_MEMORY_MS));
     },
     enterAdmin: () => {
       const email = bag.current.user?.email || "";
@@ -1394,6 +1402,7 @@ function useSchoolApp(): AppModel {
             previous: prev?.status === "제출" ? prev.answers : [],
             now: nowIso(),
             test: testing,
+            people: current.people,
           });
           const created: Fault[] = plan.create.map((row) => ({ ...row, id: nid("r") }));
           records = records.map((row) => {

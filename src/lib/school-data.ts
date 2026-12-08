@@ -1,5 +1,6 @@
 import { isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { answersJson, parseAnswers, type Checklist } from "./checklist";
+import { faultFieldName } from "./fault-field";
 import { parseEventIds } from "./calendar";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
@@ -370,7 +371,7 @@ function parseRecords(rows: string[][]): Fault[] {
       checker: cell(row, 2),
       locType: cell(row, 3),
       location: cell(row, 4),
-      field: cell(row, 5),
+      field: faultFieldName(cell(row, 5), cell(row, 24), parseStatus(cell(row, 9))),
       item: cell(row, 6),
       etc: cell(row, 7),
       memo: cell(row, 8),

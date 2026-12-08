@@ -1,4 +1,6 @@
 import { guideGroupsFor, guideItemById, type GuideItem } from "@/data/inspectionGuide";
+import { dutyOwner, type DutyPerson } from "./duty";
+import { faultFieldName } from "./fault-field";
 import { locText, monthKey } from "./format";
 import { clipFixNote, type CheckAnswer, type CheckMark, type Checklist, type CheckPhoto, type Fault, type Location } from "./types";
 
@@ -140,6 +142,8 @@ export function planChecklistFaults(input: {
   previous?: CheckAnswer[];
   now: string;
   test: boolean;
+  /** 장소 담당이 비어 있으면 분야가 맞는 사람을 담당으로 둡니다. */
+  people?: DutyPerson[];
 }) {
   const note = clipFixNote(input.fixNote);
   const create: Omit<Fault, "id">[] = [];
@@ -164,19 +168,21 @@ export function planChecklistFaults(input: {
       if (prior?.mark === "X" && linked.some((row) => row.status === "완료")) continue;
       const guide = guideItemById(answer.itemId);
       const photo = latestCheckPhoto(answer.photos);
+      const field = faultFieldName(input.loc.guideArea || "점검", answer.itemId);
+      const owner = dutyOwner(input.loc, field, input.people || []);
       create.push({
         at: input.now,
         checker: input.checker,
         locType: input.loc.type,
         location: input.locationText,
-        field: input.loc.guideArea || "점검",
+        field,
         item: (guide?.title || answer.itemId).slice(0, 80),
         etc: "",
         memo: answer.memo,
         status: "접수",
         due: "",
-        owner: input.loc.owner,
-        ownerEmail: input.loc.ownerEmail,
+        owner: owner.owner,
+        ownerEmail: owner.ownerEmail,
         beforeId: photo?.id || "",
         beforeUrl: photo?.url || "",
         afterId: "",

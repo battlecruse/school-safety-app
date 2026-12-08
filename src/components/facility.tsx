@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { APP_NAME, DEVELOPER_NAME, shortVersion } from "@/lib/appInfo";
-import { addDays, CYCLES, deputyActive, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
+import { addDays, CYCLES, formatWhen, hashPin, handoverUrl, inviteUrl, localDay, locText, monthKey, nid, periodOf, phoneTail, placeCycle, placeUrl, todayStamp, validEmail, yearBounds, yearLabel, type CycleState } from "@/lib/format";
 import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath, withBase } from "@/lib/base-path";
 import { isSchoolGoogleAccount } from "@/lib/auth";
@@ -24,6 +24,8 @@ import { AdminReports } from "./reports";
 import { qualityOf, useApp, type Tab } from "./context";
 import { guideGroupsFor, PLACE_GUIDE_OPTIONS, isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { skipIds } from "@/lib/checklist";
+import { assignedPlaceIds, bannedPlaceNames, checklistMark, dutyGroups, methodChipCounts, sortFaultQueue } from "@/lib/duty";
+import { fieldChartCounts } from "@/lib/fault-field";
 import { ChecklistBoard } from "./checklist-board";
 import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
@@ -67,10 +69,16 @@ export function Facility() {
   const [qrOpen, setQrOpen] = useState(false);
   const [viewAs, setViewAs] = useState("");
   const [statMonth, setStatMonth] = useState(monthKey(new Date()));
+  const openScroll = useRef(false);
+  useEffect(() => {
+    if (!openScroll.current || app.tab !== "open") return;
+    openScroll.current = false;
+    requestAnimationFrame(() => document.getElementById("open-methods")?.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [app.tab]);
 
   if (!app.settings || !app.user) return null;
   const settings = app.settings;
-  const mineIds = myLocationIds(app.locations, app.checkerName, app.user.email);
+  const mineIds = myLocationIds(app.locations, app.people, app.checkerName);
   const open = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test);
   const hour = new Date().getHours();
   const hi = hour < 11 ? "좋은 아침이에요" : hour < 17 ? "안녕하세요" : "오늘도 수고 많으셨어요";
@@ -244,6 +252,12 @@ export function Facility() {
             setAdm={setAdm}
             onEdit={setLocEdit}
             onAdd={() => setLocEdit(blankLocation({ place: "" }))}
+            onOpenUndecided={() => {
+              setFilter("all");
+              setMethod("open");
+              openScroll.current = true;
+              app.setTab("open");
+            }}
             onViewAs={(name) => {
               app.setChecker(name);
               setViewAs(name);
@@ -366,16 +380,9 @@ function safetyTitle(checkDay: number) {
   return `${month}월 안전점검의 날 (${month}/${day})`;
 }
 
-function myLocationIds(locations: Location[], name: string, email: string) {
-  const today = localDay(new Date().toISOString());
-  return locations
-    .filter((loc) => loc.active)
-    .filter((loc) => {
-      const deputy = deputyActive(loc, today);
-      if (deputy) return loc.deputy === name || loc.deputyEmail.toLowerCase() === email.toLowerCase();
-      return loc.owner === name || (loc.ownerEmail && loc.ownerEmail.toLowerCase() === email.toLowerCase());
-    })
-    .map((loc) => loc.id);
+function myLocationIds(locations: Location[], people: Person[], name: string) {
+  const person = people.find((item) => item.name === name) || { name, email: "", fields: "" };
+  return assignedPlaceIds(locations, person);
 }
 
 function isBanned(records: Fault[], loc: Location) {
@@ -490,10 +497,10 @@ function Home({
 }) {
   const app = useApp();
   const settings = app.settings!;
-  const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.checkerName, app.user?.email || "").includes(loc.id));
+  const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.people, app.checkerName).includes(loc.id));
   const left = mine.filter((loc) => placeCycle(loc, app.records, settings.checkDay).state !== "done");
   const openMine = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test && (r.owner === app.checkerName || r.ownerEmail === app.user?.email)).length;
-  const banned = app.locations.filter((loc) => app.records.some((row) => row.locId === loc.id && row.urgent && !row.test && (row.status === "접수" || row.status === "수리중")));
+  const banned = bannedPlaceNames(app.locations, app.records);
   const link = app.connection ? inviteUrl(app.connection) : "";
   return (
     <div>
@@ -504,7 +511,7 @@ function Home({
         </div>
       ) : null}
       {banned.length ? (
-        <div className="alert red"><AlertTriangle size={20} strokeWidth={2} aria-hidden /><div>사용 금지 장소 {banned.length}곳 · {banned.map((loc) => locText(loc)).join(", ")}<br /><small>긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</small></div></div>
+        <div className="alert red"><AlertTriangle size={20} strokeWidth={2} aria-hidden /><div>사용 금지 장소 {banned.length}곳 · {banned.join(", ")}<br /><small>긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</small></div></div>
       ) : null}
       <div className="two-col">
         <div className="col">
@@ -575,7 +582,7 @@ function PlaceRow({ loc, onOk, onBad }: { loc: Location; onOk: (id: string) => v
 
 function CheckList({ onPick, onOk, onBad }: { onPick: () => void; onOk: (id: string) => void; onBad: (id: string) => void }) {
   const app = useApp();
-  const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.checkerName, app.user?.email || "").includes(loc.id));
+  const mine = app.locations.filter((loc) => myLocationIds(app.locations, app.people, app.checkerName).includes(loc.id));
   const left = mine.filter((loc) => placeCycle(loc, app.records, app.settings?.checkDay || 4).state !== "done");
   const done = mine.length - left.length;
   const pctMine = mine.length ? Math.round((done * 100) / mine.length) : 0;
@@ -720,27 +727,30 @@ function OpenList({
 }) {
   const app = useApp();
   const [openId, setOpenId] = useState<string | null>(null);
-  const rows = app.records.filter((r) => r.status === "접수" || r.status === "수리중");
   const today = localDay(new Date().toISOString());
-  const list = rows.filter((r) => {
-    if (r.test) return false;
-    if (method && !methodMatches(r.method, method)) return false;
-    if (filter === "mine") return r.owner === app.checkerName || r.ownerEmail === app.user?.email;
-    if (filter === "over") return Boolean(r.due && r.due < today);
-    if (filter === "new") return r.status === "접수";
-    if (filter === "rep") return r.status === "수리중";
-    if (filter === "urg") return r.urgent;
+  const rows = sortFaultQueue(
+    app.records.filter((row) => !row.test && (row.status === "접수" || row.status === "수리중" || row.status === "완료")),
+    (row) => checklistMark(row.guideItemId || "", app.checklists),
+  );
+  const matches = (row: Fault, pick: OpenFilter) => {
+    if (pick === "mine") return row.owner === app.checkerName || row.ownerEmail === app.user?.email;
+    if (pick === "over") return Boolean(row.due && row.due < today) && row.status !== "완료";
+    if (pick === "new") return row.status === "접수";
+    if (pick === "rep") return row.status === "수리중";
+    if (pick === "urg") return row.urgent && row.status !== "완료";
     return true;
-  });
+  };
+  const pool = rows.filter((row) => matches(row, filter));
+  const list = pool.filter((row) => !method || methodMatches(row.method, method));
+  const methods = methodChipCounts(pool);
   const current = rows.find((r) => r.id === openId);
-  const live = rows.filter((row) => !row.test);
   const counts: Record<OpenFilter, number> = {
-    all: live.length,
-    mine: live.filter((row) => row.owner === app.checkerName || row.ownerEmail === app.user?.email).length,
-    over: live.filter((row) => Boolean(row.due && row.due < today)).length,
-    new: live.filter((row) => row.status === "접수").length,
-    rep: live.filter((row) => row.status === "수리중").length,
-    urg: live.filter((row) => row.urgent).length,
+    all: rows.length,
+    mine: rows.filter((row) => matches(row, "mine")).length,
+    over: rows.filter((row) => matches(row, "over")).length,
+    new: rows.filter((row) => matches(row, "new")).length,
+    rep: rows.filter((row) => matches(row, "rep")).length,
+    urg: rows.filter((row) => matches(row, "urg")).length,
   };
   return (
     <div>
@@ -758,9 +768,9 @@ function OpenList({
           <button key={id} type="button" role="tab" aria-selected={filter === id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>{label} <span className="n">{counts[id]}</span></button>
         ))}
       </div>
-      <div className="tabs sm">
+      <div className="tabs sm" id="open-methods">
         {METHOD_FILTERS.map(([id, label]) => (
-          <button key={id || "all"} type="button" className={method === id ? "on" : ""} onClick={() => setMethod(id)}>{label}</button>
+          <button key={id || "all"} type="button" className={method === id ? "on" : ""} onClick={() => setMethod(id)}>{label} <span className="n">{methods[id]}</span></button>
         ))}
       </div>
       <div className="olist">
@@ -774,8 +784,8 @@ function OpenList({
                 <span className="m">{r.location} · 담당 {r.owner || "-"} · 알림 {formatWhen(r.at)} · {r.checker}{r.locId ? null : <span className="chip">직접 입력</span>}</span>
                 <span className="pills">
                   {r.urgent ? <span className="pill urg">긴급</span> : null}
-                  <span className={`pill ${r.status === "수리중" ? "rep" : "new"}`}>{statusBadge(r.status, false)}</span>
-                  {days === null ? <span className="pill gray">기한 없음</span> : days < 0 ? <span className="pill red">조치 기한 지남</span> : days === 0 ? <span className="pill red">오늘 마감</span> : days <= 7 ? <span className="pill bad">D-{days}</span> : <span className="pill gray">D-{days}</span>}
+                  <span className={`pill ${r.status === "수리중" ? "rep" : r.status === "완료" ? "ok" : "new"}`}>{statusBadge(r.status, false)}</span>
+                  {r.status === "완료" ? null : days === null ? <span className="pill gray">기한 없음</span> : days < 0 ? <span className="pill red">조치 기한 지남</span> : days === 0 ? <span className="pill red">오늘 마감</span> : days <= 7 ? <span className="pill bad">D-{days}</span> : <span className="pill gray">D-{days}</span>}
                   {r.method ? <span className="pill m">{methodLabel(r.method)}</span> : null}
                 </span>
               </span>
@@ -1082,7 +1092,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
   const today = localDay(new Date().toISOString());
   const snap = monthSnapshot({ school: settings.schoolName, ym, locations: app.locations, records: app.records, today });
   const overdue = snap.faults.filter((row) => row.due && row.due < today && row.status !== "완료").length;
-  const fields = FIELDS.map((field) => ({ field, n: snap.faults.filter((row) => row.field === field).length })).filter((row) => row.n);
+  const fields = fieldChartCounts(snap.faults).filter((row) => row.n);
   const maxField = Math.max(1, ...fields.map((row) => row.n));
   const since = localDay(new Date(Date.now() - 183 * 86400000).toISOString());
   const repeats = new Map<string, number>();
@@ -1174,7 +1184,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
   );
 }
 
-function OpsDash() {
+function OpsDash({ onOpenUndecided }: { onOpenUndecided: () => void }) {
   const app = useApp();
   const [view, setView] = useState<"place" | "person">("place");
   const [dfilter, setDfilter] = useState<"todo" | "over" | "done" | "all">("todo");
@@ -1208,14 +1218,15 @@ function OpsDash() {
   const shown = states
     .filter((row) => (filters.find((item) => item.id === dfilter) || filters[0]).test(row.st.state))
     .sort((a, b) => order[a.st.state] - order[b.st.state] || a.st.dday - b.st.dday);
-  const people = [...new Set(states.map((row) => row.loc.owner || "(담당 미지정)"))].map((name) => {
-    const rows = states.filter((row) => (row.loc.owner || "(담당 미지정)") === name);
+  const people = dutyGroups(app.locations, app.people, today).map((group) => {
+    const rows = states.filter((row) => group.placeIds.includes(row.loc.id));
     return {
-      name,
-      contact: app.people.find((person) => person.name === name)?.phone || "",
+      name: group.name,
+      contact: group.contact,
       total: rows.length,
       done: rows.filter((row) => row.st.state === "done").length,
       over: rows.filter((row) => row.st.state === "over").length,
+      rows,
     };
   }).sort((a, b) => b.over - a.over || (b.total - b.done) - (a.total - a.done));
   const free = [...new Set(app.records.filter((row) => !row.locId && row.location).map((row) => row.location))];
@@ -1233,7 +1244,7 @@ function OpsDash() {
         <TodayRow hot={open.filter((row) => row.urgent).length > 0} icon={<AlertTriangle size={20} strokeWidth={2} aria-hidden />} label="긴급·사용 금지" count={`${open.filter((row) => row.urgent).length}건`} onClick={() => document.getElementById("ops-open")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
         <TodayRow icon={<Clock size={20} strokeWidth={2} aria-hidden />} label="조치 기한 지남" count={`${open.filter((row) => row.due && row.due < today).length}건`} onClick={() => document.getElementById("ops-open")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
         <TodayRow icon={<MapPin size={20} strokeWidth={2} aria-hidden />} label="점검 지연 장소" count={`${overN}곳`} onClick={() => { setView("place"); setDfilter("over"); document.getElementById("ops-check")?.scrollIntoView({ behavior: "smooth", block: "start" }); }} />
-        <TodayRow icon={<Wrench size={20} strokeWidth={2} aria-hidden />} label="처리 방법 안 정한 고장" count={`${open.filter((row) => methodOpen(row.method)).length}건`} onClick={() => document.getElementById("ops-open")?.scrollIntoView({ behavior: "smooth", block: "start" })} />
+        <TodayRow icon={<Wrench size={20} strokeWidth={2} aria-hidden />} label="처리 방법 안 정한 고장" count={`${open.filter((row) => methodOpen(row.method)).length}건`} onClick={onOpenUndecided} />
       </section>
       <div className="stats four">
         <div className="stat green"><b>{active.length ? Math.round((doneN * 100) / active.length) : 0}%</b><small>이번 주기 점검</small></div>
@@ -1281,7 +1292,7 @@ function OpsDash() {
                   <div className="pbar"><i style={{ width: `${person.total ? Math.round((person.done * 100) / person.total) : 0}%` }} /></div>
                 </div>
                 {person.done < person.total ? <button className="mini" type="button" onClick={() => {
-                  const missed = states.filter((row) => (row.loc.owner || "(담당 미지정)") === person.name && row.st.state !== "done").map((row) => locText(row.loc));
+                  const missed = person.rows.filter((row) => row.st.state !== "done").map((row) => locText(row.loc));
                   const text = `${person.name} 선생님, 이번 주기에 아직 점검하지 않은 장소예요: ${missed.join(", ")}`;
                   void navigator.clipboard.writeText(text).then(() => setNote("안내문을 복사했어요."));
                 }}>알림</button> : <span className="pill ok">완료</span>}
@@ -1385,6 +1396,7 @@ function Admin({
   setAdm,
   onEdit,
   onAdd,
+  onOpenUndecided,
   onViewAs,
   onManual,
   onGuide,
@@ -1393,6 +1405,7 @@ function Admin({
   setAdm: (v: "dash" | "places" | "set") => void;
   onEdit: (loc: Location) => void;
   onAdd: () => void;
+  onOpenUndecided: () => void;
   onViewAs: (name: string) => void;
   onManual: () => void;
   onGuide: () => void;
@@ -1405,7 +1418,7 @@ function Admin({
         <button type="button" className={adm === "places" ? "on" : ""} onClick={() => setAdm("places")}><MapPin size={18} strokeWidth={2} aria-hidden /> 장소·담당자</button>
         <button type="button" className={adm === "set" ? "on" : ""} onClick={() => setAdm("set")}><Settings size={18} strokeWidth={2} aria-hidden /> 설정</button>
       </div>
-      {adm === "dash" ? <OpsDash /> : null}
+      {adm === "dash" ? <OpsDash onOpenUndecided={onOpenUndecided} /> : null}
       {adm === "places" ? <PlacesAdmin onEdit={onEdit} onAdd={onAdd} /> : null}
       {adm === "set" ? <SettingsAdmin onViewAs={onViewAs} /> : null}
       <div className="mt-4 space-y-2 text-center text-sm">

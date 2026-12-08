@@ -11,6 +11,9 @@ import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
+import { assignedPlaceIds, bannedPlaceNames, CHECKER_MEMORY_MS, checklistMark, dutyGroups, dutyOwner, methodChipCounts, savedCheckerName, sortFaultQueue } from "../src/lib/duty";
+import { chartField, faultFieldName, fieldChartCounts } from "../src/lib/fault-field";
+import { FIELDS } from "../src/lib/types";
 import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, officerLabel, openBreakdown, photoHeading, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml, termLabel } from "../src/lib/result-report";
 import { layoutPages, pageBreaks, repeatedHeader } from "../src/lib/pdf";
@@ -1524,6 +1527,7 @@ test("교육지원청과 조치 내용은 없어도 되고 인수인계에 남�
   });
   assert.equal(plan.create[0]?.guideItemId, "2.2.2");
   assert.equal(plan.create[0]?.status, "접수");
+  assert.equal(plan.create[0]?.field, "설비");
   const board = checklistBoard(
     [loc, blankLocation({ id: "L004", place: "화장실", guideArea: "교실" })],
     [{ ...checks[0], locId: "L005" }],
@@ -2078,4 +2082,94 @@ test("조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈다"
   assert.equal(next.calendarEventIds["안전점검의 날"], "evt-1");
   assert.equal(next.schoolName, "현덕초등학교");
   assert.equal(CALENDAR_DENIED, "캘린더 권한을 받지 못했어요. 대신 일정 옆 「캘린더에 추가」 버튼을 써 주세요.");
+});
+
+test("점검자 이름, 사용 금지, 처리 순서, 분야, 담당 장소, 처리 방법 수를 맞춘다", () => {
+  const people = [
+    { name: "김민지", email: "safety.admin@gmail.com", fields: "전체", phone: "01012341234" },
+    { name: "최도윤", email: "choi@happy.school.kr", fields: "전기·가스", phone: "01022223456" },
+    { name: "이하은", email: "lee@happy.school.kr", fields: "설비", phone: "01077779012" },
+    { name: "박서준", email: "park@happy.school.kr", fields: "건축·소방", phone: "01055555678" },
+  ];
+  const now = Date.parse("2026-12-08T00:00:00.000Z");
+  assert.equal(savedCheckerName(people, "최도윤", String(now + CHECKER_MEMORY_MS), now), "최도윤");
+  assert.equal(savedCheckerName(people, "최도윤", String(now), now), "");
+  assert.equal(savedCheckerName(people, "없는사람", String(now + 1000), now), "");
+  assert.equal(savedCheckerName(people, "최도윤", "", now), "");
+
+  const science = blankLocation({ id: "L005", place: "과학실", owner: "최도윤", ownerEmail: "choi@happy.school.kr", fields: "전기·가스" });
+  const power = blankLocation({ id: "L008", place: "전기실", owner: "최도윤", ownerEmail: "choi@happy.school.kr", fields: "전기" });
+  const kitchen = blankLocation({ id: "L006", place: "급식실", owner: "이하은", ownerEmail: "lee@happy.school.kr", fields: "설비" });
+  const spare = blankLocation({ id: "L099", place: "창고", owner: "", fields: "전기" });
+  const places = [science, power, kitchen, spare];
+  const choi = people[1];
+  assert.deepEqual(assignedPlaceIds(places, choi, "2026-12-08"), ["L005", "L008", "L099"]);
+  assert.deepEqual(dutyGroups(places, people, "2026-12-08").find((group) => group.name === "최도윤")?.placeIds, ["L005", "L008", "L099"]);
+  assert.equal(assignedPlaceIds(places, choi, "2026-12-08").includes("L006"), false);
+  const covered = blankLocation({ id: "L010", place: "운동장", owner: "정하늘", deputy: "최도윤", deputyStart: "2026-12-01", deputyEnd: "2026-12-31" });
+  assert.deepEqual(assignedPlaceIds([covered], choi, "2026-12-08"), ["L010"]);
+  assert.deepEqual(assignedPlaceIds([covered], { name: "정하늘", email: "", fields: "교외시설" }, "2026-12-08"), []);
+
+  const custom = { ...sampleFault("custom"), locId: "", location: "본관 뒤 자전거 보관대", urgent: true, field: "건축" };
+  const named = { ...sampleFault("named"), locId: "L005", location: "과학실", urgent: true };
+  const closed = { ...sampleFault("closed", "완료"), locId: "", location: "창고 옆", urgent: true };
+  assert.deepEqual(bannedPlaceNames([science], [custom, named, closed]), ["과학실", "본관 뒤 자전거 보관대"]);
+
+  const faults = [
+    { ...sampleFault("done-new", "완료"), at: "2026-12-03T00:00:00.000Z", doneAt: "2026-12-08T00:00:00.000Z" },
+    { ...sampleFault("done-old", "완료"), at: "2026-12-01T00:00:00.000Z", doneAt: "2026-12-02T00:00:00.000Z" },
+    { ...sampleFault("watch"), at: "2026-12-02T00:00:00.000Z", guideItemId: "1.1.1", urgent: false },
+    { ...sampleFault("bad-new"), at: "2026-12-04T00:00:00.000Z", guideItemId: "1.1.2", urgent: false },
+    { ...sampleFault("bad-old"), at: "2026-12-01T00:00:00.000Z", guideItemId: "1.1.2", urgent: false },
+    { ...sampleFault("hot"), at: "2026-12-05T00:00:00.000Z", urgent: true },
+  ];
+  const lists = [{ answers: [{ itemId: "1.1.1", mark: "T" }, { itemId: "1.1.2", mark: "X" }] }];
+  const order = sortFaultQueue(faults, (row) => checklistMark(row.guideItemId || "", lists)).map((row) => row.id);
+  assert.deepEqual(order, ["hot", "bad-old", "bad-new", "watch", "done-new", "done-old"]);
+
+  assert.equal(faultFieldName("건축물", "3.3.1"), "소방");
+  assert.equal(faultFieldName("건축물", ""), "건축");
+  assert.equal(faultFieldName("교실"), "건축");
+  assert.equal(faultFieldName("전체", "", "양호"), "전체");
+  assert.equal(faultFieldName("전기", "3.3.1"), "전기");
+  assert.ok(FIELDS.includes(chartField("없는분야") as (typeof FIELDS)[number]));
+  const counted = fieldChartCounts([
+    { field: "건축물", guideItemId: "3.3.1" },
+    { field: "교실" },
+    { field: "전기" },
+    { field: "전체" },
+  ]);
+  assert.equal(counted.reduce((sum, row) => sum + row.n, 0), 4);
+  assert.equal(counted.find((row) => row.field === "소방")?.n, 1);
+  assert.equal(counted.find((row) => row.field === "건축")?.n, 2);
+  assert.equal(counted.find((row) => row.field === "전기")?.n, 1);
+
+  const building = blankLocation({ id: "L020", place: "본관", guideArea: "건축물", owner: "" });
+  const planned = planChecklistFaults({
+    existing: [],
+    loc: building,
+    locationText: "본관",
+    ym: "2026-12",
+    checker: "김민지",
+    fixNote: "",
+    answers: [{ itemId: "3.3.1", mark: "X", memo: "소화기", photos: [] }],
+    now: "2026-12-08T00:00:00.000Z",
+    test: false,
+    people,
+  });
+  assert.equal(planned.create[0]?.field, "소방");
+  assert.equal(planned.create[0]?.owner, "박서준");
+  assert.equal(dutyOwner(science, "전기", people).owner, "최도윤");
+
+  const chips = methodChipCounts([
+    { method: "" },
+    { method: "자체 조치" },
+    { method: "업체 수리" },
+    { method: "교육청 요청" },
+    { method: "예산 필요" },
+  ]);
+  assert.equal(chips[""], 5);
+  assert.equal(chips.self, 2);
+  assert.equal(chips.office, 1);
+  assert.equal(chips.open, 2);
 });
