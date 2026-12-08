@@ -293,6 +293,31 @@ export function displayName(user: User) {
   return user.name?.trim() || user.email;
 }
 
+export function personName(name?: string) {
+  const text = name?.trim() || "";
+  return text.includes("@") ? "" : text;
+}
+
+/** 화면용 처리 방법. 저장값은 조치방법 열 그대로입니다. */
+export function methodView(method: string): "self" | "office" | "" {
+  if (method === "자체 조치" || method === "업체 수리") return "self";
+  if (method === "교육청 요청") return "office";
+  return "";
+}
+
+export function methodWrite(current: string, pick: "self" | "office") {
+  const shown = methodView(current);
+  if (pick === "self") {
+    if (shown === "self") return "";
+    return current === "업체 수리" ? "업체 수리" : "자체 조치";
+  }
+  return shown === "office" ? "" : "교육청 요청";
+}
+
+export function methodOpen(method: string) {
+  return methodView(method) === "";
+}
+
 export function validEmail(email: string) {
   return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email.trim());
 }

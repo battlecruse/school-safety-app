@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { basePath } from "@/lib/base-path";
-import { localDay, yearLabel } from "@/lib/format";
+import { localDay, personName, yearLabel } from "@/lib/format";
 import { downloadBlob, embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { officerLabel } from "@/lib/result-report";
 import { buildReport, type BuiltReport } from "@/lib/report";
@@ -18,18 +18,19 @@ export function AdminReports({ ym }: { ym: string; onYm?: (ym: string) => void }
   const [evidence, setEvidence] = useState<LegalItem | null>(null);
   if (!settings) return null;
   const yl = yearLabel(settings.yearMode);
+  const author = officerLabel(settings.officerName, settings.officerTitle) || personName(app.user?.name) || personName(app.checkerName) || "담당 교원";
+  const fontBase = `${window.location.origin}${basePath()}`;
   return (
     <div className="space-y-3">
-      <section className="rounded-2xl bg-card p-4 shadow-sm">
-        <h2 id="pdf-report" className="font-semibold">보고서 만들기</h2>
-        <p className="note">‘{app.reportFolderName}’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요. 월은 위쪽 선택과 같아요.</p>
+      <div>
         <div className="mt-2 grid grid-cols-1 gap-2">
-          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>월간 보고서</Button>
-          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author: officerLabel(settings.officerName, settings.officerTitle) || app.user?.email, fontBase: `${window.location.origin}${basePath()}` }))}>{yl} 전체 보고서</Button>
+          <Button onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "month", ym, author, fontBase }))}>월간 보고서</Button>
+          <Button variant="outline" onClick={() => setReport(buildReport({ school: settings.schoolName, yearMode: settings.yearMode, locations: app.locations, records: app.records, kind: "year", ym, author, fontBase }))}>{yl} 전체 보고서</Button>
         </div>
-      </section>
+        <p className="note">‘{app.reportFolderName}’ 폴더에 저장돼요. 이 기기에도 바로 받을 수 있어요. 월은 위쪽 선택과 같아요.</p>
+      </div>
       <section className="rounded-2xl bg-card p-4 shadow-sm">
-        <h2 className="font-semibold">📎 법정점검 증빙</h2>
+        <h2 className="font-semibold">법정점검 증빙</h2>
         <p className="mt-1 text-xs leading-5 text-muted-foreground">증빙(PDF·사진)을 올리면 &apos;증빙서류/항목&apos; 폴더에 저장되고, 최근실시일이 기록되며 다음 예정일이 주기만큼 미뤄집니다.</p>
         {app.legal.map((item) => (
           <div key={item.name} className="flex items-center justify-between gap-2 border-b border-border py-2 text-sm last:border-0">

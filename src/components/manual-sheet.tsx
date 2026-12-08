@@ -8,11 +8,11 @@ export function ManualSheet({ open, admin, onClose }: { open: boolean; admin: bo
   const [tab, setTab] = useState<"staff" | "admin">(admin ? "admin" : "staff");
   const page = MANUAL[admin ? tab : "staff"];
   return (
-    <Modal open={open} title="📖 사용설명서" onClose={onClose}>
+    <Modal open={open} title="사용설명서" onClose={onClose}>
       {admin ? (
         <div className="seg mantabs">
-          <button type="button" className={tab === "staff" ? "on" : ""} onClick={() => setTab("staff")}>👤 담당자용</button>
-          <button type="button" className={tab === "admin" ? "on" : ""} onClick={() => setTab("admin")}>🔐 관리자용</button>
+          <button type="button" className={tab === "staff" ? "on" : ""} onClick={() => setTab("staff")}>담당자용</button>
+          <button type="button" className={tab === "admin" ? "on" : ""} onClick={() => setTab("admin")}>관리자용</button>
         </div>
       ) : null}
       <div className="man">

@@ -1,7 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { FIELD_ICON } from "@/lib/catalog";
+import { FieldMark } from "./field-mark";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
 import { clipFixNote, FIELDS, METHODS, type Location, type Person } from "@/lib/types";
@@ -132,16 +132,18 @@ export function Report({
   }
 
   if (wizard.done) {
+    const fault = wizard.mode === "fault";
     return (
       <section className="success">
         <Confetti />
         <div className="ok">✓</div>
-        <h2>{wizard.doneCount ? `${wizard.doneCount}건 이상을 신고했어요` : "점검을 제출했어요"}</h2>
-        <p>{wizard.urgentCount ? `긴급 ${wizard.urgentCount}건은 관리자 화면에 바로 표시되고, 이 장소에 사용 금지가 붙어요.` : wizard.doneCount ? "✕ 항목은 처리 현황에 올라갔어요." : "이번 달 점검으로 기록됐어요."}</p>
-        <div className="card" style={{ textAlign: "left" }}><b>📍 {wizard.loc?.text}</b></div>
-        <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>➕ 같은 장소에서 하나 더 신고</button>
-        <button className="btn ghost" type="button" onClick={() => setWizard(emptyWizard())}>📍 다른 장소 신고</button>
-        <button className="btn soft" type="button" onClick={onHome}>🏠 홈으로</button>
+        <h2>{fault ? `${wizard.doneCount}건을 관리자에게 전달했어요` : "점검을 제출했어요"}</h2>
+        <p>{fault ? "관리자가 확인하고 학교에서 고칠지, 교육청에 요청할지 정해요." : wizard.doneCount ? "✕ 항목은 처리 현황에 올라갔어요." : "이번 달 점검으로 기록됐어요."}</p>
+        {fault && wizard.urgentCount ? <p>긴급 {wizard.urgentCount}건은 관리자 화면에 바로 표시되고, 이 장소에 사용 금지가 붙어요.</p> : null}
+        <div className="card" style={{ textAlign: "left" }}><b>{wizard.loc?.text}</b></div>
+        <button className="btn" type="button" onClick={() => setWizard({ ...emptyWizard(), mode: wizard.mode, loc: wizard.loc, field: wizard.loc?.type === "교외" ? "교외시설" : "" })}>{fault ? "같은 장소에서 하나 더 알리기" : "같은 장소에서 하나 더 점검"}</button>
+        <button className="btn ghost" type="button" onClick={() => setWizard({ ...emptyWizard(), mode: wizard.mode })}>{fault ? "다른 장소 알리기" : "다른 장소 점검"}</button>
+        <button className="btn soft" type="button" onClick={onHome}>홈으로</button>
       </section>
     );
   }
@@ -156,7 +158,7 @@ export function Report({
       const blocked = banned(loc.id);
       return (
         <button key={loc.id} type="button" className={`chip${wizard.loc?.id === loc.id ? " on" : ""}${blocked ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
-          {blocked ? "🚫 " : loc.type === "교외" ? "🌳 " : ""}{full ? locText(loc) : loc.place || locText(loc)}{!full && st.state === "done" ? <span className="ck"> ✓</span> : null}
+          {full ? locText(loc) : loc.place || locText(loc)}{!full && st.state === "done" ? <span className="ck"> ✓</span> : null}
         </button>
       );
     };
@@ -165,15 +167,15 @@ export function Report({
         {wizard.loc ? (
           <>
             <div className="picked">
-              <span className="pin">📍</span>
+              <span className="pin" />
               <div className="nm"><b>{wizard.loc.text}</b><small>{picked ? `담당 ${picked.owner || "미지정"} · ${status?.cycle || ""} · ${status?.state === "done" ? (status.lastBad ? "이상 있음" : "점검 완료") : "이번 주기 미점검"}` : "직접 입력한 장소"}</small></div>
               <button className="mini" type="button" onClick={() => setWizard({ ...wizard, loc: null })}>바꾸기</button>
             </div>
-            {picked && banned(picked.id) ? <div className="alert red" style={{ marginTop: 12 }}><span className="em">🚫</span><div>사용 금지 장소예요. 긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</div></div> : null}
+            {picked && banned(picked.id) ? <div className="alert red" style={{ marginTop: 12 }}><span className="em" /><div>사용 금지 장소예요. 긴급 수리가 끝날 때까지 학생 출입을 막아 주세요.</div></div> : null}
             <div className="card choice">
               <button className="btn" type="button" disabled={!wizard.loc.id} onClick={() => setWizard({ ...wizard, mode: "check", step: 2 })}>✓ 체크리스트로 점검</button>
-              <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, mode: "fault", step: 2 })}>⚠ 고장만 빠르게 신고</button>
-              <p className="note">체크리스트는 등록된 장소만 할 수 있어요. 빠른 신고는 사진과 항목 하나로 끝나요.</p>
+              <button className="btn ghost" type="button" onClick={() => setWizard({ ...wizard, mode: "fault", step: 2 })}>고장만 빠르게 알리기</button>
+              <p className="note">체크리스트는 등록된 장소만 할 수 있어요. 빠른 알림은 사진과 항목 하나로 끝나요.</p>
             </div>
           </>
         ) : (
@@ -186,7 +188,7 @@ export function Report({
               const floors = [...new Set(shown.filter((loc) => loc.type !== "교외" && (loc.building || "기타") === building).map((loc) => loc.floor || ""))];
               return (
                 <div className="grp" key={building}>
-                  <div className="grp-t">🏢 {building}</div>
+                  <div className="grp-t">{building}</div>
                   {floors.map((floor) => (
                     <div className="floor" key={floor || "whole"}>
                       <span>{floor}</span>
@@ -197,10 +199,10 @@ export function Report({
               );
             })}
             {shown.some((loc) => loc.type === "교외") ? (
-              <div className="grp"><div className="grp-t">🌳 교외</div><div className="chips">{shown.filter((loc) => loc.type === "교외").map((loc) => chip(loc))}</div></div>
+              <div className="grp"><div className="grp-t">교외</div><div className="chips">{shown.filter((loc) => loc.type === "교외").map((loc) => chip(loc))}</div></div>
             ) : null}
             <div className="grp">
-              <div className="grp-t">✏️ 목록에 없으면 직접 입력</div>
+              <div className="grp-t">목록에 없으면 직접 입력</div>
               <div className="url">
                 <input value={free} placeholder="예: 본관 뒤 자전거 보관대" aria-label="직접 입력 장소" onChange={(event) => setFree(event.target.value)} />
                 <button className="btn soft" type="button" disabled={!free.trim()} onClick={() => {
@@ -233,7 +235,7 @@ export function Report({
     return (
       <div>
         <div className="picked" style={{ padding: "10px 12px" }}>
-          <span className="pin">📍</span>
+          <span className="pin" />
           <div className="nm"><b>{wizard.loc?.text}</b></div>
           <button className="mini" type="button" onClick={() => setWizard({ ...wizard, step: 1, loc: null })}>바꾸기</button>
         </div>
@@ -244,25 +246,25 @@ export function Report({
               const label = item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item;
               return (
                 <button key={key} type="button" className="chip" onClick={() => setWizard(item === "기타" ? { ...wizard, etcBy: { ...wizard.etcBy, [field]: "" } } : { ...wizard, checked: wizard.checked.filter((row) => row !== key) })}>
-                  {FIELD_ICON[field] || ""} {label} <i>✕</i>
+                  <FieldMark field={field} /> {label} <i>✕</i>
                 </button>
               );
             })}
           </div></div>
         ) : null}
-        <button className="guide-link" type="button" onClick={() => setGuideOpen(true)}>📖 무엇을 점검하나요?</button>
+        <button className="guide-link" type="button" onClick={() => setGuideOpen(true)}>무엇을 점검하나요?</button>
         <div className="grp-t">분야를 골라 주세요</div>
         <div className="tiles">
           {FIELDS.map((field) => (
             <button key={field} type="button" className={`tile${wizard.field === field ? " on" : ""}`} data-field={field} onClick={() => setWizard({ ...wizard, field })}>
               {fieldCount(field) ? <span className="badge">{fieldCount(field)}</span> : null}
               {field === "교외시설" && wizard.loc?.type === "교외" ? <span className="rec">추천</span> : null}
-              <span className="e">{FIELD_ICON[field]}</span>
+              <span className="e"><FieldMark field={field} /></span>
               {field}
             </button>
           ))}
         </div>
-        {wizard.field ? <div className="grp-t" style={{ marginTop: 14 }}>{FIELD_ICON[wizard.field]} {wizard.field} · 해당하는 것을 모두 눌러 주세요</div> : null}
+        {wizard.field ? <div className="grp-t" style={{ marginTop: 14 }}><FieldMark field={wizard.field} /> {wizard.field} · 해당하는 것을 모두 눌러 주세요</div> : null}
         {wizard.field ? (
           <div className="srch"><input type="search" placeholder={`${wizard.field} 항목 검색`} value={wizard.iq} aria-label="항목 검색" onChange={(event) => setWizard({ ...wizard, iq: event.target.value })} /></div>
         ) : null}
@@ -324,7 +326,7 @@ export function Report({
         const patch = (next: Partial<Detail>) => setWizard({ ...wizard, details: { ...wizard.details, [key]: { ...detail, ...next } } });
         return (
           <article key={key} className="card rep">
-            <h5>{FIELD_ICON[field] || "📌"} {item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item}</h5>
+            <h5><FieldMark field={field} /> {item === "기타" ? wizard.etcBy[field]?.trim() || "기타" : item}</h5>
             <div className="sub">{field}{item === "기타" ? " · 기타" : ""}</div>
             <label className={`cam${detail.thumb ? " has" : ""}`}>
               <input
@@ -342,10 +344,10 @@ export function Report({
                     .finally(() => setCompressing(false));
                 }}
               />
-              {detail.thumb ? <img src={detail.thumb} alt="찍은 사진" /> : <><span className="big">📷</span> 사진 찍기 · 앨범</>}
+              {detail.thumb ? <img src={detail.thumb} alt="찍은 사진" /> : <>사진 찍기 · 앨범</>}
             </label>
             <button type="button" className={`switch${detail.urgent ? " on" : ""}`} role="switch" aria-checked={detail.urgent} onClick={() => patch({ urgent: !detail.urgent, due: !detail.urgent ? localDay(new Date().toISOString()) : detail.due })}>
-              <span className="t">🚨 긴급 (사고 위험 · 사용 금지)<small>{detail.urgent ? "저장하면 관리자 화면에 바로 표시돼요." : "학생이 다칠 수 있으면 켜 주세요"}</small></span>
+              <span className="t">긴급 (사고 위험 · 사용 금지)<small>{detail.urgent ? "저장하면 관리자 화면에 바로 표시돼요." : "학생이 다칠 수 있으면 켜 주세요"}</small></span>
               <span className="k" />
             </button>
             <Field label="메모 (선택)">
@@ -405,7 +407,7 @@ export function Report({
             void app.saveFaults(drafts).then(() => setWizard({ ...wizard, done: true, doneCount: drafts.length, urgentCount: drafts.filter((row) => row.urgent).length }));
           }}
         >
-          🚀 {keys.length}건 신고하기
+          {keys.length}건 알리기
         </button>
       </div></div>
     </div>

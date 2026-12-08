@@ -141,12 +141,12 @@ export function SetupView() {
   const email = app.user?.email || "";
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
-      <button className="text-sm text-primary" onClick={() => app.go(app.demo ? "welcome" : "choose")}>
+      <button className="hit44 text-sm text-primary" onClick={() => app.go(app.demo ? "welcome" : "choose")}>
         뒤로
       </button>
       <h1 className="mt-3 text-xl font-semibold">우리 학교 안전점검 만들기</h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
-        {email} 드라이브에 학교안전점검_데이터 폴더, 점검 시트, 안전점검사진 폴더를 만듭니다. 다른 학교와 섞이지 않습니다. 소유자 계정은 나중에 🔐에서 PIN 없이 관리자 모드로 들어옵니다.
+        이 구글 계정의 드라이브에 학교안전점검_데이터 폴더, 점검 시트, 안전점검사진 폴더를 만들어요. 다른 학교와 섞이지 않아요. 소유자 계정은 나중에 관리자 버튼으로 PIN 없이 관리자 모드에 들어와요.
       </p>
       {email ? (
         <div className="mt-4">
@@ -205,7 +205,7 @@ export function JoinView() {
   const app = useApp();
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
-      <button className="text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
+      <button className="hit44 text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
         뒤로
       </button>
       <h1 className="mt-3 text-xl font-semibold">초대받아 참여</h1>
@@ -228,7 +228,7 @@ export function HandoverView() {
   const [again, setAgain] = useState("");
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
-      <button className="text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
+      <button className="hit44 text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
         뒤로
       </button>
       <h1 className="mt-3 text-xl font-semibold">관리자 넘겨받기</h1>

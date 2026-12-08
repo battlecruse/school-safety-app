@@ -81,7 +81,7 @@ export function suggestPlan(input: { plan?: string; urgent?: boolean; status?: s
   const done = input.status === "완료";
   if (input.urgent && !done) return "정밀안전진단";
   if (input.mark === "△" || done) return "현지시정";
-  const external = input.method === "업체 수리" || input.method === "예산 필요";
+  const external = input.method === "업체 수리" || input.method === "예산 필요" || input.method === "교육청 요청";
   if ((input.mark === "✕" && !done) || external) return "보수보강";
   return "현지시정";
 }

@@ -305,12 +305,14 @@ function useSchoolApp(): AppModel {
       demo: isDemo,
       checkerName: checker,
     };
+    const records = isDemo ? readDemoRecords(snapshot.records) : snapshot.records;
+    bag.current.records = records;
     setUser(profile);
     setSettings(snapshot.settings);
     setLocations(snapshot.locations);
     setMenu(snapshot.menu);
     setPeople(snapshot.people);
-    setRecords(snapshot.records);
+    setRecords(records);
     setChecklists(snapshot.checklists || []);
     setLegal(snapshot.legal);
     setConnection(next);
@@ -503,7 +505,7 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const assertAdmin = useCallback(() => {
-    if (!adminRef.current) throw new Error("관리자만 할 수 있어요. 🔐에서 관리자 모드로 들어와 주세요.");
+    if (!adminRef.current) throw new Error("관리자만 할 수 있어요. 관리자 버튼으로 들어와 주세요.");
   }, []);
 
   const login = useCallback(async () => {
@@ -662,7 +664,7 @@ function useSchoolApp(): AppModel {
       if (!isPin(pin)) return;
       await guard("내 드라이브로 복사하는 중", async () => {
         if (bag.current.linkKind === "join" && !adminRef.current) {
-          throw new Error("초대받은 선생님은 점검과 신고만 할 수 있어요.");
+          throw new Error("초대받은 선생님은 점검과 고장 알리기만 할 수 있어요.");
         }
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
@@ -754,6 +756,7 @@ function useSchoolApp(): AppModel {
     if (patch.legal) setLegal(patch.legal);
     if (patch.menu) setMenu(patch.menu);
     if (patch.settings) setSettings(patch.settings);
+    if (patch.records && bag.current.demo) writeDemoRecords(patch.records);
   }, []);
 
   const noteAdmin = useCallback(async (action: string, detail = "", who?: string) => {
@@ -1106,7 +1109,7 @@ function useSchoolApp(): AppModel {
       });
     },
     saveFaults: async (drafts: FaultDraft[]) => {
-      await guard("신고를 저장하는 중", async () => {
+      await guard("관리자에게 전달하는 중", async () => {
         const current = bag.current;
         const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
         const added: Fault[] = [];
@@ -1168,7 +1171,7 @@ function useSchoolApp(): AppModel {
           await saveRecords({ token }, current.connection.spreadsheetId, changed);
           await pullLatest(token);
         }
-        setNotice(added.some((row) => row.urgent) ? "긴급 신고를 저장했습니다. 관리자 화면에 바로 표시됩니다." : "신고를 저장했습니다.");
+        setNotice(added.some((row) => row.urgent) ? "긴급 내용을 관리자에게 전달했어요. 관리자 화면에 바로 보여요." : "관리자에게 전달했어요.");
       });
     },
     updateFault: async (id, patch) => {
@@ -1217,8 +1220,20 @@ function useSchoolApp(): AppModel {
           await pullLatest(token);
         }
         if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));
-        setNotice(patch.status === "완료" ? "✅ 조치 완료! 수고하셨어요" : "🔧 조치중으로 바꿨어요");
+        setNotice(patch.status === "완료" ? "완료로 저장했어요. 수고하셨어요." : "처리 중으로 바꿨어요.");
       });
+    },
+    setFaultMethod: async (id, method) => {
+      const current = bag.current;
+      const next = current.records.map((row) => (row.id === id ? { ...row, method } : row));
+      await persist({ records: next });
+      if (!current.demo && current.connection) {
+        const changed = next.filter((row) => row.id === id);
+        const token = await apiToken(false);
+        if (adminMode) await ensureFresh(token);
+        await saveRecords({ token }, current.connection.spreadsheetId, changed);
+        await pullLatest(token);
+      }
     },
     saveFixNote: async (id, fixNote, plan) => {
       await guard("저장 중…", async () => {
@@ -1416,4 +1431,28 @@ function useSchoolApp(): AppModel {
   };
 
   return model;
+}
+
+const DEMO_RECORD_KEY = "safety.demo.records";
+
+function readDemoRecords(fallback: Fault[]): Fault[] {
+  if (typeof sessionStorage === "undefined") return fallback;
+  try {
+    const raw = sessionStorage.getItem(DEMO_RECORD_KEY);
+    if (!raw) return fallback;
+    const parsed = JSON.parse(raw) as Fault[];
+    if (!Array.isArray(parsed) || parsed.some((row) => !row || typeof row.id !== "string")) return fallback;
+    return parsed;
+  } catch {
+    return fallback;
+  }
+}
+
+function writeDemoRecords(records: Fault[]) {
+  if (typeof sessionStorage === "undefined") return;
+  try {
+    sessionStorage.setItem(DEMO_RECORD_KEY, JSON.stringify(records));
+  } catch {
+    /* 용량이 넘으면 이번 화면의 메모리 기록만 유지합니다. */
+  }
 }

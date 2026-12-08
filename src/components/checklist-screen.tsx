@@ -193,7 +193,7 @@ export function ChecklistScreen({
   return (
     <div className="ck-pad">
       <div className="picked">
-        <span className="pin">📍</span>
+        <span className="pin" />
         <div className="nm"><b>{place}</b><small>{loc.guideArea} · {saved?.status === "제출" ? "제출한 점검을 고치는 중" : "이번 달 점검"}</small></div>
         <button className="mini" type="button" onClick={onBack}>바꾸기</button>
       </div>
@@ -226,11 +226,11 @@ export function ChecklistScreen({
                     </button>
                   ))}
                 </div>
-                <button className="guide-link" type="button" onClick={() => setHint(item)}>💡 판정 도움말</button>
+                <button className="guide-link" type="button" onClick={() => setHint(item)}>판정 도움말</button>
                 {row.mark === "T" || row.mark === "X" ? (
                   <div className="ck-extra">
                     <label className="mini">
-                      📷 사진
+                      사진
                       <input className="sr-only" type="file" accept="image/*" capture="environment" multiple disabled={locked} aria-label={`${item.title} 사진`} onChange={(event) => void addPhotos(item.id, event.target.files)} />
                     </label>
                     {row.photos.length ? (

@@ -83,6 +83,7 @@ export type AppModel = {
   shareDomain: () => Promise<void>;
   saveFaults: (drafts: FaultDraft[]) => Promise<void>;
   updateFault: (id: string, patch: { status: "수리중" | "완료"; note: string; after?: Blob; stamp: string; fixNote?: string; plan?: Fault["plan"] }) => Promise<void>;
+  setFaultMethod: (id: string, method: string) => Promise<void>;
   saveFixNote: (id: string, fixNote: string, plan?: Fault["plan"]) => Promise<void>;
   saveChecklist: (input: {
     locId: string;

@@ -17,7 +17,7 @@ export function HintSheetLite({ item }: { item: GuideItem }) {
   }, [open, item.photos]);
   return (
     <div>
-      <button className="guide-link" type="button" onClick={() => setOpen((value) => !value)}>{open ? "도움말 닫기" : "💡 판정 도움말"}</button>
+      <button className="guide-link" type="button" onClick={() => setOpen((value) => !value)}>{open ? "도움말 닫기" : "판정 도움말"}</button>
       {open ? (
         <div>
           <p className="glab">확인할 것</p>

@@ -26,7 +26,7 @@ export function Toast({ text }: { text: string | null }) {
 }
 
 export function ModeNote({ email }: { email: string }) {
-  return <p className="rounded-2xl bg-accent px-4 py-3 text-sm leading-6">{modeNote(email)}</p>;
+  return <p className="modenote rounded-2xl px-4 py-3 text-sm leading-6">{modeNote(email)}</p>;
 }
 
 export function manualHref(settings: SchoolSettings | null) {
