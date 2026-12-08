@@ -23,16 +23,20 @@ export type CalendarBody = {
   start: { date: string };
   end: { date: string };
   recurrence?: string[];
-  extendedProperties: { private: { app: string; key: string } };
+  extendedProperties: { private: { app: string; key: string; school?: string } };
 };
+
+export type CalendarEventRef = { id: string; key: string; school?: string; summary?: string };
+
+export type CalendarScope = { schoolId?: string; schoolName?: string };
 
 export type CalendarApi = {
   insert: (body: CalendarBody) => Promise<string>;
   patch: (id: string, body: CalendarBody) => Promise<string | null>;
   remove: (id: string) => Promise<void>;
   findByKey: (key: string) => Promise<string | null>;
-  /** 이 앱이 만든 일정. key가 현재 항목에 없으면 지웁니다. */
-  listAppEvents: () => Promise<{ id: string; key: string }[]>;
+  /** 이 앱이 만든 일정입니다. */
+  listAppEvents: () => Promise<CalendarEventRef[]>;
 };
 
 /** 조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈 설정입니다. */
@@ -89,13 +93,13 @@ export function calendarTemplateUrl(input: { schoolName: string; itemName: strin
   return `https://calendar.google.com/calendar/render?${params.toString()}`;
 }
 
-export function eventBody(item: CalendarItem): CalendarBody {
+export function eventBody(item: CalendarItem, schoolId = ""): CalendarBody {
   const body: CalendarBody = {
     summary: item.summary,
     description: item.description,
     start: { date: item.date },
     end: { date: nextYmd(item.date) },
-    extendedProperties: { private: { app: CALENDAR_APP, key: item.key } },
+    extendedProperties: { private: { app: CALENDAR_APP, key: item.key, ...(schoolId ? { school: schoolId } : {}) } },
   };
   if (item.recurrence?.length) body.recurrence = item.recurrence;
   return body;
@@ -155,35 +159,56 @@ export function sameEventIds(left: Record<string, string>, right: Record<string,
   return true;
 }
 
-export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[], stored: Record<string, string>) {
+/** 학교 표시가 있으면 그 학교 일정만 이 학교 것으로 봅니다. 표시가 없으면 제목이 `[학교명]`으로 시작할 때만 해당합니다. */
+export function eventBelongsToSchool(event: { school?: string; summary?: string }, scope?: CalendarScope) {
+  const schoolId = scope?.schoolId?.trim() || "";
+  const schoolName = scope?.schoolName?.trim() || "";
+  if (!schoolId && !schoolName) return true;
+  if (event.school) return schoolId !== "" && event.school === schoolId;
+  const summary = event.summary?.trim() || "";
+  return schoolName !== "" && summary.startsWith(`[${schoolName}]`);
+}
+
+export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[], stored: Record<string, string>, scope?: CalendarScope) {
   const ids = { ...stored };
-  const current = new Set(items.map((item) => item.key));
+  const keep = new Set(items.filter((item) => item.date).map((item) => item.key));
   const dropped = new Set<string>();
   let updated = 0;
   let error = "";
+  const scoped = Boolean(scope?.schoolId?.trim() || scope?.schoolName?.trim());
   const drop = async (id: string) => {
     if (!id || dropped.has(id)) return;
-    dropped.add(id);
     await api.remove(id);
+    dropped.add(id);
     updated += 1;
   };
+  let listed: CalendarEventRef[] = [];
+  try {
+    listed = await api.listAppEvents();
+  } catch {
+    error = CALENDAR_FAIL;
+  }
   for (const item of items) {
     const known = ids[item.key] || "";
     try {
       if (!item.date) {
-        const id = known || (await api.findByKey(item.key)) || "";
-        if (id) await drop(id);
-        delete ids[item.key];
+        if (known) await drop(known);
+        if (!scoped) {
+          const found = (await api.findByKey(item.key)) || "";
+          if (found) await drop(found);
+        }
+        if (!known || dropped.has(known)) delete ids[item.key];
         continue;
       }
-      const body = eventBody(item);
+      const body = eventBody(item, scope?.schoolId?.trim() || "");
       let id = known;
       if (id) {
         const patched = await api.patch(id, body);
         if (!patched) id = "";
       }
       if (!id) {
-        id = (await api.findByKey(item.key)) || "";
+        id = listed.find((event) => event.key === item.key && eventBelongsToSchool(event, scope))?.id || "";
+        if (!id && !scoped) id = (await api.findByKey(item.key)) || "";
         if (id) {
           const patched = await api.patch(id, body);
           if (!patched) id = "";
@@ -197,27 +222,22 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
     }
   }
   for (const [key, id] of Object.entries({ ...ids })) {
-    if (current.has(key)) continue;
+    if (keep.has(key)) continue;
     try {
       await drop(id);
-      delete ids[key];
+      if (dropped.has(id)) delete ids[key];
     } catch {
       error = CALENDAR_FAIL;
     }
   }
-  try {
-    const listed = await api.listAppEvents();
-    for (const event of listed) {
-      if (!event.key || current.has(event.key)) continue;
-      try {
-        await drop(event.id);
-        delete ids[event.key];
-      } catch {
-        error = CALENDAR_FAIL;
-      }
+  for (const event of listed) {
+    if (!event.key || keep.has(event.key) || !eventBelongsToSchool(event, scope)) continue;
+    try {
+      await drop(event.id);
+      if (dropped.has(event.id) && ids[event.key] === event.id) delete ids[event.key];
+    } catch {
+      error = CALENDAR_FAIL;
     }
-  } catch {
-    error = CALENDAR_FAIL;
   }
   return { ids, updated, error };
 }
@@ -260,7 +280,7 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
       return data.items?.find((item) => item.id)?.id || null;
     },
     async listAppEvents() {
-      const found: { id: string; key: string }[] = [];
+      const found: CalendarEventRef[] = [];
       let pageToken = "";
       for (let page = 0; page < 5; page += 1) {
         const url = new URL(CALENDAR_BASE);
@@ -271,12 +291,12 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
         if (res.status === 404) return found;
         if (!res.ok) throw new Error("calendar");
         const data = (await res.json()) as {
-          items?: { id?: string; extendedProperties?: { private?: { key?: string } } }[];
+          items?: { id?: string; summary?: string; extendedProperties?: { private?: { key?: string; school?: string } } }[];
           nextPageToken?: string;
         };
         for (const item of data.items || []) {
           const key = item.extendedProperties?.private?.key || "";
-          if (item.id && key) found.push({ id: item.id, key });
+          if (item.id && key) found.push({ id: item.id, key, school: item.extendedProperties?.private?.school || "", summary: item.summary || "" });
         }
         pageToken = data.nextPageToken || "";
         if (!pageToken) break;

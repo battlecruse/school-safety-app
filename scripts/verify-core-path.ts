@@ -5,7 +5,7 @@ import { canOpenAdminTab, isSchoolOwner } from "../src/lib/access";
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { hashPin, normCycle, periodOf, placeCycle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
@@ -1971,6 +1971,72 @@ test("캘린더에서 이미 없는 일정 410은 지운 것으로 본다", asyn
   assert.equal(result.ids["없어진 점검"], undefined);
   assert.ok(deleted.some((url) => url.includes("evt-cleared")));
   assert.ok(deleted.some((url) => url.includes("evt-gone")));
+});
+
+test("비운 날짜의 중복 일정은 지우고 다른 학교 일정은 남긴다", async () => {
+  const events = new Map<string, { id: string; key: string; school?: string; summary?: string }>();
+  events.set("ours-1", { id: "ours-1", key: "소방시설 작동점검", school: "sheet-a", summary: "[현덕초등학교] 소방시설 작동점검" });
+  events.set("ours-2", { id: "ours-2", key: "소방시설 작동점검", school: "sheet-a", summary: "[현덕초등학교] 소방시설 작동점검" });
+  events.set("legacy", { id: "legacy", key: "가스시설 안전점검", summary: "[현덕초등학교] 가스시설 안전점검" });
+  events.set("other", { id: "other", key: "소방시설 작동점검", school: "sheet-b", summary: "[다른초등학교] 소방시설 작동점검" });
+  events.set("other-legacy", { id: "other-legacy", key: "가스시설 안전점검", summary: "[다른초등학교] 가스시설 안전점검" });
+  const api: CalendarApi = {
+    async insert(body) {
+      const id = "evt-new";
+      events.set(id, { id, key: body.extendedProperties.private.key, school: body.extendedProperties.private.school, summary: body.summary });
+      return id;
+    },
+    async patch(id, body) {
+      const found = events.get(id);
+      if (!found) return null;
+      events.set(id, { id, key: body.extendedProperties.private.key, school: body.extendedProperties.private.school, summary: body.summary });
+      return id;
+    },
+    async remove(id) { events.delete(id); },
+    async findByKey() { return "other"; },
+    async listAppEvents() {
+      return [...events.values()];
+    },
+  };
+  const scope = { schoolId: "sheet-a", schoolName: "현덕초등학교" };
+  const cleared = await reconcileCalendar(api, [{
+    key: "소방시설 작동점검",
+    summary: "[현덕초등학교] 소방시설 작동점검",
+    date: "",
+    description: "설명",
+  }, {
+    key: "안전점검의 날",
+    summary: "[현덕초등학교] 안전점검의 날",
+    date: "2027-01-04",
+    description: "설명",
+  }], { "소방시설 작동점검": "ours-1" }, scope);
+  assert.equal(events.has("ours-1"), false);
+  assert.equal(events.has("ours-2"), false);
+  assert.equal(events.has("legacy"), false);
+  assert.equal(events.has("other"), true);
+  assert.equal(events.has("other-legacy"), true);
+  assert.equal(cleared.ids["소방시설 작동점검"], undefined);
+  assert.equal(cleared.ids["안전점검의 날"], "evt-new");
+  assert.equal(events.get("evt-new")?.school, "sheet-a");
+  assert.equal(cleared.error, "");
+});
+
+test("일정 삭제가 실패하면 일정 번호를 남긴다", async () => {
+  const api: CalendarApi = {
+    async insert() { throw new Error("insert"); },
+    async patch() { return null; },
+    async remove() { throw new Error("calendar"); },
+    async findByKey() { return "evt-1"; },
+    async listAppEvents() { return [{ id: "evt-1", key: "소방시설 작동점검", summary: "[현덕초등학교] 소방시설 작동점검" }]; },
+  };
+  const result = await reconcileCalendar(api, [{
+    key: "소방시설 작동점검",
+    summary: "[현덕초등학교] 소방시설 작동점검",
+    date: "",
+    description: "설명",
+  }], { "소방시설 작동점검": "evt-1" });
+  assert.equal(result.ids["소방시설 작동점검"], "evt-1");
+  assert.equal(result.error, CALENDAR_FAIL);
 });
 
 test("조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈다", () => {

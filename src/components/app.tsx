@@ -798,7 +798,10 @@ function useSchoolApp(): AppModel {
         setCalendarNote({ text: CALENDAR_DENIED, error: true });
         return;
       }
-      const result = await reconcileCalendar(googleCalendarClient(token), items, settings.calendarEventIds || {});
+      const result = await reconcileCalendar(googleCalendarClient(token), items, settings.calendarEventIds || {}, {
+        schoolId: bag.current.connection?.spreadsheetId || "",
+        schoolName: settings.schoolName,
+      });
       if (!sameEventIds(result.ids, settings.calendarEventIds || {})) {
         const next = { ...settings, calendarEventIds: result.ids };
         await persist({ settings: next });
