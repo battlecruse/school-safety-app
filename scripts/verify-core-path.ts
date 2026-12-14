@@ -8,6 +8,9 @@ import { withBase } from "../src/lib/base-path";
 import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
+import { createLatestSchedule, legalCalendarDate, legalDateVerdict } from "../src/lib/legal-date";
+import { runBusyTask } from "../src/lib/busy-guard";
+import { faultStatusLog } from "../src/lib/fault-log";
 import { diffPlaces, parsePlaceRows } from "../src/lib/places-import";
 import { absorbGuideJson, allGuideItems, browseGuideGroups, guideItemById, INSPECTION_GUIDE, suggestGuideArea } from "../src/data/inspectionGuide";
 import { addItemPhotos, applicableItems, checklistBoard, keepSubmittedDraft, planChecklistFaults, resumeSubmittedDraft, sameChecklistMonth, spreadFixNote, swipeStep } from "../src/lib/checklist";
@@ -24,9 +27,14 @@ import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, shrinkStep, spli
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
+  calendarAuthSteps,
   calendarSyncActive,
   demoUserForQuery,
   DRIVE_FILE_SCOPE,
+  LOGIN_HINT_KEY,
+  readLoginHint,
+  tokenRequestPlan,
+  writeLoginHint,
   EMAIL_SCOPE,
   isSchoolGoogleAccount,
   listingFailureAction,
@@ -2443,6 +2451,168 @@ test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 �
   assert.equal(recorded.__NA, true);
   assert.deepEqual(recorded.__PRIVATE_NEXTJS_INTERNALS_TREE, { tree: "page" });
   assert.equal(recorded.safety[0]?.tab, "home");
+});
+
+test("법정점검 예정일은 확정된 2000–2100년 날짜만 저장하고 마지막 값만 쓴다", () => {
+  const partial = legalDateVerdict("0002-01-10");
+  const typed = legalDateVerdict("0027-01-10");
+  assert.equal(partial.commit, false);
+  assert.equal(typed.commit, false);
+  if (!partial.commit) assert.equal(partial.hint, "2000년부터 2100년 사이로 적어 주세요.");
+  if (!typed.commit) assert.equal(typed.hint, "2000년부터 2100년 사이로 적어 주세요.");
+  const tooEarly = legalDateVerdict("1999-12-31");
+  const tooLate = legalDateVerdict("2101-01-01");
+  assert.equal(tooEarly.commit, false);
+  assert.equal(tooLate.commit, false);
+  if (!tooEarly.commit) assert.equal(tooEarly.hint, "2000년부터 2100년 사이로 적어 주세요.");
+  assert.deepEqual(legalDateVerdict("2000-01-01"), { commit: true, date: "2000-01-01" });
+  assert.deepEqual(legalDateVerdict("2100-12-31"), { commit: true, date: "2100-12-31" });
+  assert.deepEqual(legalDateVerdict("2027-01-10"), { commit: true, date: "2027-01-10" });
+  const impossible = legalDateVerdict("2026-02-31");
+  assert.equal(impossible.commit, false);
+  if (!impossible.commit) assert.equal(impossible.hint, "날짜를 다시 확인해 주세요.");
+  const incomplete = legalDateVerdict("2026-1-10");
+  assert.equal(incomplete.commit, false);
+  if (!incomplete.commit) assert.equal(incomplete.hint, "");
+  assert.deepEqual(legalDateVerdict(""), { commit: true, date: "" });
+  assert.equal(legalCalendarDate("0027-01-10"), "");
+  assert.equal(legalCalendarDate("2027-01-10"), "2027-01-10");
+  const url = new URL(calendarTemplateUrl({
+    schoolName: "테스트초등학교",
+    itemName: "소방시설 작동점검",
+    date: legalCalendarDate("2027-01-10"),
+    appUrl: "https://battlecruse.github.io/school-safety-app/",
+    authuser: "admin@school.kr",
+  }));
+  assert.equal(url.searchParams.get("dates"), "20270110/20270111");
+
+  const calls: Array<() => void> = [];
+  const schedule = createLatestSchedule<string>(400, {
+    set: (fn) => {
+      calls.push(fn);
+      return calls.length;
+    },
+    clear: () => undefined,
+  });
+  const written: string[] = [];
+  schedule.push("0002-01-10", (value) => written.push(value));
+  schedule.push("0027-01-10", (value) => written.push(value));
+  schedule.push("2027-01-10", (value) => written.push(value));
+  for (const call of calls) call();
+  assert.deepEqual(written, ["2027-01-10"]);
+
+  const flushed: string[] = [];
+  const pending: Array<() => void> = [];
+  const later = createLatestSchedule<string>(400, {
+    set: (fn) => {
+      pending.push(fn);
+      return pending.length;
+    },
+    clear: () => undefined,
+  });
+  later.push("2026-05-04", (value) => flushed.push(value));
+  later.flush();
+  for (const call of pending) call();
+  assert.deepEqual(flushed, ["2026-05-04"]);
+});
+
+test("법정점검 저장 표시는 오류가 나도 꺼진다", async () => {
+  const gate = { current: false };
+  const shown: Array<string | null> = [];
+  const ok = await runBusyTask({
+    busy: gate,
+    label: "법정점검을 저장하는 중",
+    setBusy: (label) => shown.push(label),
+    task: async () => {
+      throw new Error("시트를 저장하지 못했습니다.");
+    },
+    onError: () => undefined,
+  });
+  assert.equal(ok, false);
+  assert.deepEqual(shown, ["법정점검을 저장하는 중", null]);
+  assert.equal(gate.current, false);
+  const skipped = await runBusyTask({
+    busy: { current: true },
+    label: "법정점검을 저장하는 중",
+    setBusy: (label) => shown.push(label),
+    task: async () => undefined,
+    onError: () => undefined,
+  });
+  assert.equal(skipped, false);
+  assert.deepEqual(shown, ["법정점검을 저장하는 중", null]);
+});
+
+test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계정으로 조용히 요청한다", () => {
+  const store = new Map<string, string>();
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+  };
+  writeLoginHint(storage, " Kim@School.kr ");
+  assert.equal(readLoginHint(storage), "kim@school.kr");
+  assert.equal(store.get(LOGIN_HINT_KEY), "kim@school.kr");
+  const hint = readLoginHint(storage);
+  assert.deepEqual(tokenRequestPlan({ tokenValid: true, interactive: true, loginHint: hint }), { action: "reuse" });
+  assert.deepEqual(tokenRequestPlan({ tokenValid: false, interactive: false, loginHint: hint }), {
+    action: "request",
+    prompt: "",
+    hint: "kim@school.kr",
+    login_hint: "kim@school.kr",
+  });
+  const interactive = tokenRequestPlan({ tokenValid: false, interactive: true, loginHint: hint });
+  assert.equal(interactive.action, "request");
+  if (interactive.action === "request") {
+    assert.equal(interactive.prompt, "consent");
+    assert.equal(interactive.login_hint, "kim@school.kr");
+  }
+  assert.deepEqual(calendarAuthSteps({ tokenValid: true, allowPrompt: true }), ["reuse"]);
+  assert.deepEqual(calendarAuthSteps({ tokenValid: false, allowPrompt: false }), ["silent"]);
+  assert.deepEqual(calendarAuthSteps({ tokenValid: false, allowPrompt: true }), ["silent", "consent"]);
+  assert.equal(LOGIN_SCOPES.includes(CALENDAR_EVENTS_SCOPE), false);
+});
+
+test("고장 처리 상태는 관리자 모드가 아니어도 이름과 계정으로 남고 체험에서는 남기지 않는다", () => {
+  const staff = faultStatusLog({
+    demo: false,
+    previous: "접수",
+    next: "수리중",
+    note: "업체 연락함",
+    checkerName: "이하은",
+    userName: "김민지",
+    email: "Lee@Happy.School.kr",
+  });
+  assert.equal(staff?.action, "고장 처리 상태 변경");
+  assert.equal(staff?.who, "이하은 lee@happy.school.kr");
+  assert.equal(staff?.detail, "접수 → 처리 중 · 업체 연락함");
+  const done = faultStatusLog({
+    demo: false,
+    previous: "수리중",
+    next: "완료",
+    note: "",
+    checkerName: "",
+    userName: "김민지",
+    email: "admin@school.kr",
+  });
+  assert.equal(done?.who, "김민지 admin@school.kr");
+  assert.equal(done?.detail, "처리 중 → 완료");
+  assert.equal(faultStatusLog({
+    demo: false,
+    previous: "수리중",
+    next: "수리중",
+    note: "",
+    checkerName: "이하은",
+    userName: "",
+    email: "lee@happy.school.kr",
+  }), null);
+  assert.equal(faultStatusLog({
+    demo: true,
+    previous: "접수",
+    next: "완료",
+    note: "",
+    checkerName: "이하은",
+    userName: "",
+    email: "lee@happy.school.kr",
+  }), null);
 });
 
 test("데모 점검은 세션에 남았다가 다시 읽힌다", () => {

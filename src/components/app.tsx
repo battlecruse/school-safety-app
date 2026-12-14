@@ -8,12 +8,14 @@ import {
   CONNECTION_KEY,
   calendarSyncActive,
   demoUserForQuery,
+  ensureCalendarEventsAccess,
   fetchProfile,
   isSchoolGoogleAccount,
   getToken,
   hasDriveScopeGrant,
+  readLoginHint,
   refreshTokenSilently,
-  requestCalendarEventsScope,
+  rememberSignedInEmail,
   listingFailureAction,
   nextLoginScreen,
   pickDriveFile,
@@ -62,6 +64,8 @@ import { readDemoChecklists, readDemoRecords, writeDemoChecklists, writeDemoReco
 import { mergeLocations } from "@/lib/place-edit";
 import { CHECKER_KEY, CHECKER_MEMORY_MS, CHECKER_UNTIL_KEY, savedCheckerName } from "@/lib/duty";
 import { normalizeFaultRecord } from "@/lib/fault-field";
+import { runBusyTask } from "@/lib/busy-guard";
+import { faultStatusLog } from "@/lib/fault-log";
 import { clipFixNote, REPORT_FOLDER_NAME, type CheckAnswer, type Checklist, type Connection, type Fault, type FoundSchool, type LegalItem, type Location, type MenuItem, type Person, type SchoolSnapshot, type Settings, type User } from "@/lib/types";
 import { askConfirm, ConfirmHost } from "./confirm";
 import { AppProvider, useApp, type AppModel, type FaultDraft, type InstallPrompt, type Phase, type ReportBoot, type Tab } from "./context";
@@ -280,6 +284,12 @@ function useSchoolApp(): AppModel {
   const [installEvent, setInstallEvent] = useState<InstallPrompt | null>(null);
   const [linkKind, setLinkKind] = useState<Bag["linkKind"]>(null);
   const busyRef = useRef(false);
+  const legalQueue = useRef<LegalItem[] | null>(null);
+  const legalPump = useRef(false);
+  const phaseRef = useRef(phase);
+  useEffect(() => {
+    phaseRef.current = phase;
+  }, [phase]);
   const loadedStamp = useRef("");
   const adminRef = useRef(false);
   const adminRestored = useRef(false);
@@ -365,31 +375,28 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const guard = useCallback(async (label: string, task: () => Promise<void>) => {
-    if (busyRef.current) return false;
-    busyRef.current = true;
-    setBusy(label);
     setError(null);
-    try {
-      await task();
-      return true;
-    } catch (error) {
-      if (needsDriveConsent(error)) {
-        clearToken();
-        setPhase("consent");
-        setError(null);
-        return false;
-      }
-      const message = error instanceof GoogleApiError ? explainGoogleError(error) : error instanceof Error ? error.message : "저장하지 못했습니다.";
-      setError(message);
-      return false;
-    } finally {
-      busyRef.current = false;
-      setBusy(null);
-    }
+    return runBusyTask({
+      busy: busyRef,
+      label,
+      setBusy,
+      task,
+      onError: (error) => {
+        if (needsDriveConsent(error)) {
+          clearToken();
+          setPhase("consent");
+          setError(null);
+          return;
+        }
+        const message = error instanceof GoogleApiError ? explainGoogleError(error) : error instanceof Error ? error.message : "저장하지 못했습니다.";
+        setError(message);
+      },
+    });
   }, []);
 
   const openSnapshot = useCallback(
     async (next: Connection, profile: User, interactive: boolean) => {
+      rememberSignedInEmail(profile.email);
       const token = await apiToken(interactive);
       try {
         const snapshot = await loadSchool({ token }, next.spreadsheetId);
@@ -403,6 +410,42 @@ function useSchoolApp(): AppModel {
     },
     [apply],
   );
+
+  const sessionRestored = useRef(false);
+  useEffect(() => {
+    if (sessionRestored.current) return;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("demo") === "1") return;
+    const saved = readConnection();
+    const hint = readLoginHint(localStorage);
+    const { kind } = readQuery();
+    if (!navigator.onLine || !saved || kind != null || !hint) return;
+    sessionRestored.current = true;
+    let cancel = false;
+    const timer = window.setTimeout(() => {
+      cancel = true;
+      setPhase((current) => (current === "loading" ? "welcome" : current));
+    }, 8000);
+    void (async () => {
+      try {
+        const token = await getToken(false);
+        if (cancel) return;
+        const profile = await fetchProfile(token);
+        if (cancel) return;
+        rememberSignedInEmail(profile.email);
+        await openSnapshot(saved, profile, false);
+        if (!cancel) setPhase("ready");
+      } catch {
+        if (!cancel) setPhase("welcome");
+      } finally {
+        window.clearTimeout(timer);
+      }
+    })();
+    return () => {
+      cancel = true;
+      window.clearTimeout(timer);
+    };
+  }, [openSnapshot]);
 
   const pullLatest = useCallback(
     async (token: string) => {
@@ -503,10 +546,8 @@ function useSchoolApp(): AppModel {
         return;
       }
       const saved = readConnection();
-      if (saved && kind == null) {
-        setPhase("welcome");
-        return;
-      }
+      const hint = readLoginHint(localStorage);
+      if (saved && kind == null && hint) return;
       setPhase("welcome");
     })();
     return () => window.removeEventListener("beforeinstallprompt", onInstall);
@@ -555,8 +596,9 @@ function useSchoolApp(): AppModel {
 
   const login = useCallback(async () => {
     await guard("구글에 로그인하는 중", async () => {
-      const token = await beginConsent();
+      const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(false).catch(() => getToken(true));
       const profile = await fetchProfile(token);
+      rememberSignedInEmail(profile.email);
       bag.current.user = profile;
       setUser(profile);
       const saved = readConnection();
@@ -827,7 +869,7 @@ function useSchoolApp(): AppModel {
     try {
       let token = calendarAccessToken();
       if (!token) {
-        const ok = await requestCalendarEventsScope(false);
+        const ok = await ensureCalendarEventsAccess(false);
         token = ok ? calendarAccessToken() : "";
       }
       if (!token) {
@@ -1019,7 +1061,7 @@ function useSchoolApp(): AppModel {
       }
       if (!isSchoolGoogleAccount(bag.current.user)) return;
       if (!bag.current.demo) {
-        const ok = await requestCalendarEventsScope(true);
+        const ok = await ensureCalendarEventsAccess(true);
         if (!ok) {
           setCalendarNote({ text: CALENDAR_DENIED, error: true });
           return;
@@ -1100,18 +1142,45 @@ function useSchoolApp(): AppModel {
       });
     },
     saveLegal: async (next) => {
-      await guard("법정점검을 저장하는 중", async () => {
-        assertAdmin();
-        await persist({ legal: next });
-        if (!bag.current.demo && bag.current.connection) {
-          const token = await apiToken(false);
-          await ensureFresh(token);
-          await saveLegal({ token }, bag.current.connection.spreadsheetId, next);
-          await pullLatest(token);
+      legalQueue.current = next;
+      const drain = async () => {
+        if (legalPump.current) return;
+        legalPump.current = true;
+        try {
+          while (legalQueue.current) {
+            if (busyRef.current) {
+              await new Promise((resolve) => window.setTimeout(resolve, 200));
+              continue;
+            }
+            const batch = legalQueue.current;
+            legalQueue.current = null;
+            const saved = await guard("법정점검을 저장하는 중", async () => {
+              assertAdmin();
+              const payload = legalQueue.current ?? batch;
+              legalQueue.current = null;
+              await persist({ legal: payload });
+              if (!bag.current.demo && bag.current.connection) {
+                const token = await apiToken(false);
+                if (legalQueue.current) return;
+                await ensureFresh(token);
+                if (legalQueue.current) return;
+                await saveLegal({ token }, bag.current.connection.spreadsheetId, payload);
+                if (legalQueue.current) return;
+                await pullLatest(token);
+              }
+              if (legalQueue.current) return;
+              await noteAdmin("기존 관리 기능: saveLegalRow", "");
+              if (legalQueue.current) return;
+              if (bag.current.settings?.calendarSync) await reflectCalendar(bag.current.settings, bag.current.legal);
+            });
+            if (!saved && busyRef.current) legalQueue.current = legalQueue.current ?? batch;
+          }
+        } finally {
+          legalPump.current = false;
         }
-        await noteAdmin("기존 관리 기능: saveLegalRow", "");
-        if (bag.current.settings?.calendarSync) await reflectCalendar(bag.current.settings, next);
-      });
+        if (legalQueue.current) await drain();
+      };
+      await drain();
     },
     saveMenu: async (next) => {
       await guard("점검 메뉴를 저장하는 중", async () => {
@@ -1341,7 +1410,16 @@ function useSchoolApp(): AppModel {
           await saveRecords({ token }, current.connection.spreadsheetId, changed);
           await pullLatest(token);
         }
-        if (adminMode) await noteAdmin("고장 처리 상태 변경", JSON.stringify({ id, status: patch.status, note: patch.note.slice(0, 60) }));
+        const entry = faultStatusLog({
+          demo: current.demo,
+          previous: target.status,
+          next: patch.status,
+          note: patch.note,
+          checkerName: current.checkerName,
+          userName: current.user?.name || "",
+          email: current.user?.email || "",
+        });
+        if (entry) await noteAdmin(entry.action, entry.detail, entry.who);
         setNotice(patch.status === "완료" ? "완료로 저장했어요. 수고하셨어요." : "처리 중으로 바꿨어요.");
       });
     },

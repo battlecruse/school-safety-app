@@ -28,7 +28,7 @@ declare global {
               expires_in?: number;
               scope?: string;
             }) => void;
-          }) => { requestAccessToken: (options: { prompt: "" | "consent" }) => void };
+          }) => { requestAccessToken: (options: { prompt: "" | "consent"; hint?: string; login_hint?: string }) => void };
           hasGrantedAllScopes?: (
             tokenResponse: { access_token?: string; scope?: string },
             firstScope: string,

@@ -14,14 +14,73 @@ const GIS = "https://accounts.google.com/gsi/client";
 const GAPI = "https://apis.google.com/js/api.js";
 
 export const CONNECTION_KEY = "safety.connection.v1";
+export const LOGIN_HINT_KEY = "safety.loginHint";
+
+export type AccessTokenRequest = { prompt: "" | "consent"; hint?: string; login_hint?: string };
+
+export type TokenRequestPlan =
+  | { action: "reuse" }
+  | { action: "request"; prompt: "" | "consent"; hint: string; login_hint: string };
+
+/** 유효한 토큰은 그대로 씁니다. 없을 때는 마지막 계정으로 조용히 받고, 동의 화면은 그다음에만 엽니다. */
+export function tokenRequestPlan(input: { tokenValid: boolean; interactive: boolean; loginHint: string }): TokenRequestPlan {
+  if (input.tokenValid) return { action: "reuse" };
+  const hint = input.loginHint.trim().toLowerCase();
+  const prompt = input.interactive ? "consent" : "";
+  return { action: "request", prompt, hint, login_hint: hint };
+}
+
+/** 캘린더 범위는 한 번 받은 토큰이 유효하면 다시 묻지 않습니다. 없거나 만료되면 조용히 갱신하고, 그때도 실패할 때만 동의 화면을 엽니다. */
+export function calendarAuthSteps(input: { tokenValid: boolean; allowPrompt: boolean }): Array<"reuse" | "silent" | "consent"> {
+  if (input.tokenValid) return ["reuse"];
+  if (input.allowPrompt) return ["silent", "consent"];
+  return ["silent"];
+}
+
+export function readLoginHint(storage: { getItem(key: string): string | null }) {
+  return storage.getItem(LOGIN_HINT_KEY)?.trim().toLowerCase() || "";
+}
+
+export function writeLoginHint(storage: { setItem(key: string, value: string): void }, email: string) {
+  const hint = email.trim().toLowerCase();
+  if (!hint.includes("@")) return;
+  storage.setItem(LOGIN_HINT_KEY, hint);
+}
+
+export function rememberSignedInEmail(email: string) {
+  try {
+    if (typeof localStorage === "undefined") return;
+    writeLoginHint(localStorage, email);
+  } catch {
+    /* 힌트를 남기지 못해도 이번 로그인은 유지됩니다. */
+  }
+}
+
+function currentLoginHint() {
+  try {
+    if (typeof localStorage === "undefined") return "";
+    return readLoginHint(localStorage);
+  } catch {
+    return "";
+  }
+}
+
+function requestOptions(plan: Extract<TokenRequestPlan, { action: "request" }>): AccessTokenRequest {
+  const options: AccessTokenRequest = { prompt: plan.prompt };
+  if (plan.hint) {
+    options.hint = plan.hint;
+    options.login_hint = plan.login_hint;
+  }
+  return options;
+}
 
 let accessToken = "";
 let expiry = 0;
 let driveScopeGranted = false;
 let calendarToken = "";
 let calendarExpiry = 0;
-let client: { requestAccessToken: (options: { prompt: "" | "consent" }) => void } | null = null;
-let calendarClient: { requestAccessToken: (options: { prompt: "" | "consent" }) => void } | null = null;
+let client: { requestAccessToken: (options: AccessTokenRequest) => void } | null = null;
+let calendarClient: { requestAccessToken: (options: AccessTokenRequest) => void } | null = null;
 let pending: { resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
 let calendarPending: ((ok: boolean) => void) | null = null;
 
@@ -166,6 +225,18 @@ function calendarScopeGranted(response: { access_token?: string; scope?: string 
   return granted.has(CALENDAR_EVENTS_SCOPE);
 }
 
+/** 유효한 캘린더 토큰이 있으면 요청하지 않습니다. 설정 저장은 조용한 갱신만 하고, 자동 등록을 켤 때만 동의 화면까지 갑니다. */
+export async function ensureCalendarEventsAccess(allowPrompt: boolean) {
+  const steps = calendarAuthSteps({ tokenValid: Boolean(calendarAccessToken()), allowPrompt });
+  if (steps[0] === "reuse") return true;
+  for (const step of steps) {
+    if (step === "reuse") continue;
+    const ok = await requestCalendarEventsScope(step === "consent");
+    if (ok || calendarAccessToken()) return true;
+  }
+  return false;
+}
+
 /** 관리자가 자동 등록을 켤 때만 캘린더 일정 범위를 추가로 받습니다. 로그인 범위는 바꾸지 않습니다. */
 export function requestCalendarEventsScope(interactive: boolean) {
   return new Promise<boolean>((resolve) => {
@@ -191,7 +262,8 @@ export function requestCalendarEventsScope(interactive: boolean) {
           });
         }
         calendarPending = resolve;
-        calendarClient.requestAccessToken({ prompt: interactive ? "consent" : "" });
+        const plan = tokenRequestPlan({ tokenValid: false, interactive, loginHint: currentLoginHint() });
+        calendarClient.requestAccessToken(plan.action === "request" ? requestOptions(plan) : { prompt: "" });
       })
       .catch(() => resolve(false));
   });
@@ -223,11 +295,16 @@ export function beginConsent() {
 }
 
 export function getToken(interactive: boolean) {
-  if (accessToken && Date.now() < expiry - 60_000) return Promise.resolve(accessToken);
+  const plan = tokenRequestPlan({
+    tokenValid: Boolean(accessToken && Date.now() < expiry - 60_000),
+    interactive,
+    loginHint: currentLoginHint(),
+  });
+  if (plan.action === "reuse") return Promise.resolve(accessToken);
   return new Promise<string>((resolve, reject) => {
     pending = { resolve, reject };
     void ensureGoogle()
-      .then((tokenClient) => tokenClient.requestAccessToken({ prompt: interactive ? "consent" : "" }))
+      .then((tokenClient) => tokenClient.requestAccessToken(requestOptions(plan)))
       .catch((error: unknown) => {
         pending = null;
         reject(error instanceof Error ? error : new Error("로그인 실패"));

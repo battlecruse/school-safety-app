@@ -7,6 +7,7 @@ import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath, withBase } from "@/lib/base-path";
 import { isSchoolGoogleAccount } from "@/lib/auth";
 import { calendarTemplateUrl, nextCheckDate } from "@/lib/calendar";
+import { createLatestSchedule, legalCalendarDate, legalDateVerdict } from "@/lib/legal-date";
 import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { buildReport, recentMonths } from "@/lib/report";
@@ -1844,12 +1845,68 @@ function EtcPromote() {
   );
 }
 
+function LegalDateField({ name, saved, hintId, onCommit }: { name: string; saved: string; hintId: string; onCommit: (date: string) => void }) {
+  const [value, setValue] = useState(saved);
+  const [hint, setHint] = useState("");
+  const savedRef = useRef(saved);
+  const onCommitRef = useRef(onCommit);
+  const commitRef = useRef<(raw: string) => void>(() => {});
+  const nodeRef = useRef<HTMLInputElement | null>(null);
+  useEffect(() => {
+    savedRef.current = saved;
+    onCommitRef.current = onCommit;
+    commitRef.current = (raw: string) => {
+      const verdict = legalDateVerdict(raw);
+      if (!verdict.commit) {
+        setHint(verdict.hint);
+        return;
+      }
+      setHint("");
+      setValue(verdict.date);
+      if (verdict.date === savedRef.current) return;
+      onCommitRef.current(verdict.date);
+    };
+  });
+  useEffect(() => {
+    const el = nodeRef.current;
+    if (!el) return;
+    const onNative = () => commitRef.current(el.value);
+    el.addEventListener("change", onNative);
+    return () => el.removeEventListener("change", onNative);
+  }, []);
+  return (
+    <label className="grow">
+      {name}
+      <Input
+        ref={nodeRef}
+        type="date"
+        className="mt-1"
+        min="2000-01-01"
+        max="2100-12-31"
+        aria-label={`${name} 다음 예정일`}
+        aria-invalid={hint ? true : undefined}
+        aria-describedby={hint ? hintId : undefined}
+        value={value}
+        onChange={(event) => {
+          const next = event.target.value;
+          setValue(next);
+          const verdict = legalDateVerdict(next);
+          setHint(verdict.commit ? "" : verdict.hint);
+        }}
+        onBlur={(event) => commitRef.current(event.target.value)}
+      />
+      {hint ? <p id={hintId} className="note late">{hint}</p> : null}
+    </label>
+  );
+}
+
 function CalendarAdd({ school, itemName, date, authuser }: { school: string; itemName: string; date: string; authuser: string }) {
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return null;
+  const committed = legalCalendarDate(date);
+  if (!committed) return null;
   const href = calendarTemplateUrl({
     schoolName: school,
     itemName,
-    date,
+    date: committed,
     appUrl: `${window.location.origin}${withBase("/")}`,
     authuser,
   });
@@ -1884,6 +1941,26 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
   const link = app.connection ? inviteUrl(app.connection) : "";
   const hand = app.connection ? handoverUrl(app.connection) : "";
   const schoolAccount = isSchoolGoogleAccount(app.user);
+  const legalDraft = useRef<typeof app.legal | null>(null);
+  const legalSchedule = useRef(createLatestSchedule<typeof app.legal>(400, {
+    set: (fn, ms) => window.setTimeout(fn, ms),
+    clear: (id) => window.clearTimeout(id),
+  }));
+  useEffect(() => () => legalSchedule.current.flush(), []);
+  useEffect(() => {
+    const draft = legalDraft.current;
+    if (!draft) return;
+    const same = draft.length === app.legal.length && draft.every((row, index) => row.name === app.legal[index]?.name && row.next === app.legal[index]?.next);
+    if (same) legalDraft.current = null;
+  }, [app.legal]);
+  function commitLegalDate(name: string, date: string) {
+    const base = legalDraft.current ?? app.legal;
+    const next = base.map((row) => (row.name === name ? { ...row, next: date } : row));
+    legalDraft.current = next;
+    legalSchedule.current.push(next, (value) => {
+      void app.saveLegal(value);
+    });
+  }
   const [openFolds, setOpenFolds] = useState<string[]>(["school"]);
   const sawFold = useRef(false);
   useEffect(() => subscribeScreen((screen) => setOpenFolds(screen.fold ? screen.fold.split(",") : [])), []);
@@ -1957,12 +2034,9 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <p className="note">{schoolAccount ? "저장하면 일정이 내 구글 캘린더에 자동으로 들어가요." : "학교 구글 계정으로 로그인하면 캘린더에 일정을 넣을 수 있어요."}</p>
           <button className="btn" type="button" onClick={saveSchoolForm}>저장</button>
           {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
-          {app.legal.map((item) => (
+          {app.legal.map((item, index) => (
             <div className="calrow caldate" key={item.name}>
-              <label className="grow">
-                {item.name}
-                <Input type="date" className="mt-1" aria-label={`${item.name} 다음 예정일`} value={item.next} onChange={(event) => void app.saveLegal(app.legal.map((row) => row.name === item.name ? { ...row, next: event.target.value } : row))} />
-              </label>
+              <LegalDateField key={`${item.name}:${item.next}`} name={item.name} saved={item.next} hintId={`legal-date-hint-${index}`} onCommit={(date) => commitLegalDate(item.name, date)} />
               {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName={item.name} date={item.next} authuser={app.user?.email || settings.adminEmail} /> : null}
             </div>
           ))}
