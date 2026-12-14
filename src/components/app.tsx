@@ -31,7 +31,7 @@ import {
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, sameEventIds, withCalendarEventIds } from "@/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, saveCalendarIds } from "@/lib/calendar";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
@@ -362,6 +362,7 @@ function useSchoolApp(): AppModel {
     const checklists = isDemo ? readDemoChecklists(snapshot.checklists || []) : snapshot.checklists || [];
     bag.current.records = records;
     bag.current.checklists = checklists;
+    settingsEpoch.current += 1;
     setUser(profile);
     setSettings(snapshot.settings);
     setLocations(snapshot.locations);
@@ -934,23 +935,21 @@ function useSchoolApp(): AppModel {
         result = await run(next);
       }
       if (!currentJob()) return;
-      const base = bag.current.settings || settings;
-      if (!sameEventIds(result.ids, base.calendarEventIds || {})) {
-        const next = withCalendarEventIds(base, result.ids);
-        await persist({ settings: next });
-        const epoch = settingsEpoch.current;
-        if (bag.current.connection && currentJob()) {
-          await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
-        }
-        const newer = bag.current.settings;
-        if (currentJob() && newer && settingsEpoch.current !== epoch) {
-          const repaired = withCalendarEventIds(newer, result.ids);
-          await persist({ settings: repaired });
-          if (bag.current.connection && currentJob()) {
-            await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, repaired);
-          }
-        }
-      }
+      await saveCalendarIds({
+        ids: result.ids,
+        stillCurrent: currentJob,
+        read: () => ({ settings: bag.current.settings, generation: settingsEpoch.current }),
+        persist: async (next) => {
+          await persist({ settings: next });
+          return settingsEpoch.current;
+        },
+        save: async (next) => {
+          if (!bag.current.connection || !currentJob()) return;
+          const token = await apiToken(false);
+          if (!bag.current.connection || !currentJob() || bag.current.settings !== next) return;
+          await saveSettings({ token }, bag.current.connection.spreadsheetId, next);
+        },
+      });
       if (currentJob()) setCalendarNote({ text: result.error || calendarStatusLine(result.updated), error: Boolean(result.error) });
     } catch {
       if (currentJob()) setCalendarNote({ text: CALENDAR_FAIL, error: true });

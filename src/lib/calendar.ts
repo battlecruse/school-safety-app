@@ -163,6 +163,53 @@ export function sameEventIds(left: Record<string, string>, right: Record<string,
   return true;
 }
 
+/** 저장해 둔 스냅샷과 지금 설정이 다른 객체이거나 세대가 다르면 그 스냅샷은 옛 설정입니다. */
+export function settingsReplaced(input: {
+  generation: number;
+  snapshot: object;
+  currentGeneration: number;
+  current: object | null;
+}) {
+  if (!input.current || input.current !== input.snapshot) return true;
+  return input.currentGeneration !== input.generation;
+}
+
+/**
+ * 일정 번호만 최신 설정에 저장합니다.
+ * 다시 받은 설정은 세대가 그대로여도 다른 객체이면 옛 스냅샷을 시트에 쓰지 않습니다.
+ */
+export async function saveCalendarIds<T extends { calendarEventIds?: Record<string, string> }>(input: {
+  ids: Record<string, string>;
+  read: () => { settings: T | null; generation: number };
+  persist: (settings: T) => Promise<number>;
+  save: (settings: T) => Promise<void>;
+  stillCurrent?: () => boolean;
+  attempts?: number;
+}) {
+  let repairSheet = false;
+  const attempts = input.attempts ?? 3;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    if (input.stillCurrent && !input.stillCurrent()) return;
+    const seen = input.read();
+    if (!seen.settings) return;
+    const idsAlready = sameEventIds(input.ids, seen.settings.calendarEventIds || {});
+    if (idsAlready && !repairSheet) return;
+    const prepared = withCalendarEventIds(seen.settings, input.ids);
+    const writtenGeneration = await input.persist(prepared);
+    if (input.stillCurrent && !input.stillCurrent()) return;
+    const mid = input.read();
+    if (settingsReplaced({ generation: writtenGeneration, snapshot: prepared, currentGeneration: mid.generation, current: mid.settings })) continue;
+    await input.save(prepared);
+    if (input.stillCurrent && !input.stillCurrent()) return;
+    const after = input.read();
+    if (settingsReplaced({ generation: writtenGeneration, snapshot: prepared, currentGeneration: after.generation, current: after.settings })) {
+      repairSheet = true;
+      continue;
+    }
+    return;
+  }
+}
+
 /** 학교 표시가 있으면 그 학교 일정만 이 학교 것으로 봅니다. 표시가 없으면 제목이 `[학교명]`으로 시작할 때만 해당합니다. */
 export function eventBelongsToSchool(event: { school?: string; summary?: string }, scope?: CalendarScope) {
   const schoolId = scope?.schoolId?.trim() || "";
@@ -188,11 +235,33 @@ export function isCalendarAuthFailure(status: number, reason = "") {
   return text.includes("insufficient") || text.includes("scope") || text.includes("auth");
 }
 
+export function calendarErrorText(body: unknown) {
+  const root = body && typeof body === "object" ? (body as { error?: unknown }).error : null;
+  const error = root && typeof root === "object" ? (root as {
+    status?: unknown;
+    message?: unknown;
+    errors?: { reason?: unknown; message?: unknown }[];
+    details?: { reason?: unknown; message?: unknown }[];
+  }) : null;
+  if (!error) return "";
+  const parts: string[] = [];
+  if (typeof error.status === "string") parts.push(error.status);
+  if (typeof error.message === "string") parts.push(error.message);
+  for (const item of error.errors || []) {
+    if (typeof item?.reason === "string") parts.push(item.reason);
+    if (typeof item?.message === "string") parts.push(item.message);
+  }
+  for (const item of error.details || []) {
+    if (typeof item?.reason === "string") parts.push(item.reason);
+    if (typeof item?.message === "string") parts.push(item.message);
+  }
+  return parts.filter(Boolean).join(" ");
+}
+
 async function calendarError(res: Response): Promise<never> {
   let reason = "";
   try {
-    const data = (await res.json()) as { error?: { status?: string; errors?: { reason?: string }[] } };
-    reason = [data.error?.status || "", ...(data.error?.errors || []).map((item) => item.reason || "")].filter(Boolean).join(" ");
+    reason = calendarErrorText(await res.json());
   } catch {
     reason = "";
   }
@@ -257,8 +326,11 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
     listed = await listedPromise;
   } catch (listError) {
     if (isCalendarAuthError(listError)) throw listError;
-    listTimedOut = true;
-    if (!(listError instanceof Error && listError.message === "calendar-list") && moved.size === 0) error = CALENDAR_FAIL;
+    if (listError instanceof Error && listError.message === "calendar-list") {
+      listTimedOut = true;
+    } else {
+      error = CALENDAR_FAIL;
+    }
   }
   for (const item of items) {
     if (moved.has(item.key)) continue;

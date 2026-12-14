@@ -5,7 +5,7 @@ import { adminSessionActive, canOpenAdminTab, isSchoolOwner } from "../src/lib/a
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, isCalendarAuthError, isCalendarAuthFailure, monthlyRule, nextCheckDate, reconcileCalendar, withCalendarEventIds, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarErrorText, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, isCalendarAuthError, isCalendarAuthFailure, monthlyRule, nextCheckDate, reconcileCalendar, saveCalendarIds, withCalendarEventIds, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -2199,6 +2199,168 @@ test("저장된 일정은 종일로 옮기고 410이면 새로 만들며 목록�
   assert.equal(partial.ids["소방시설 작동점검"], "rate-id");
   assert.equal(partial.ids["가스시설 안전점검"], "ok-id");
   assert.equal(partial.error, CALENDAR_FAIL);
+});
+
+test("캘린더 저장은 세대가 그대로인 새 설정을 옛 스냅샷으로 덮지 않는다", async () => {
+  type Row = { schoolName: string; calendarEventIds?: Record<string, string> };
+  const ids = { "안전점검의 날": "new" };
+  const run = async (when: "persist" | "save", next: (row: Row) => Row) => {
+    let generation = 2;
+    let current: Row = { schoolName: "옛학교", calendarEventIds: { "안전점검의 날": "old" } };
+    let swapped = false;
+    const sheet: Row[] = [];
+    await saveCalendarIds({
+      ids,
+      read: () => ({ settings: current, generation }),
+      persist: async (settings) => {
+        current = settings;
+        generation += 1;
+        const written = generation;
+        if (when === "persist" && !swapped) {
+          swapped = true;
+          current = next(current);
+        }
+        return written;
+      },
+      save: async (settings) => {
+        sheet.push(settings);
+        if (when === "save" && !swapped) {
+          swapped = true;
+          current = next(current);
+        }
+      },
+    });
+    return { current, sheet };
+  };
+  const beforeSave = await run("persist", () => ({ schoolName: "새학교", calendarEventIds: { "안전점검의 날": "old" } }));
+  assert.equal(beforeSave.sheet.length, 1);
+  assert.equal(beforeSave.sheet[0]?.schoolName, "새학교");
+  assert.equal(beforeSave.sheet[0]?.calendarEventIds?.["안전점검의 날"], "new");
+  assert.equal(beforeSave.current.schoolName, "새학교");
+  const duringSave = await run("save", () => ({ schoolName: "새학교", calendarEventIds: { "안전점검의 날": "new" } }));
+  assert.equal(duringSave.sheet.at(-1)?.schoolName, "새학교");
+  assert.equal(duringSave.current.schoolName, "새학교");
+  assert.equal(duringSave.current.calendarEventIds?.["안전점검의 날"], "new");
+  const appSource = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
+  const applyBody = appSource.slice(appSource.indexOf("const apply = useCallback"), appSource.indexOf("const pullLatest = useCallback"));
+  assert.match(applyBody, /settingsEpoch\.current \+= 1/);
+  const reflectBody = appSource.slice(appSource.indexOf("const reflectCalendar = useCallback"), appSource.indexOf("const noteAdmin = useCallback"));
+  assert.match(reflectBody, /saveCalendarIds\(/);
+  assert.equal(reflectBody.includes("settingsEpoch.current !== epoch"), false);
+});
+
+test("캘린더 403은 메시지와 상세의 권한 부족만 다시 받고, 목록 실패는 남은 일정을 계속한다", async () => {
+  const fire = { key: "소방시설 작동점검", summary: "[테스트초] 소방시설 작동점검", date: "2027-01-15", description: "설명" };
+  const gas = { key: "가스시설 안전점검", summary: "[테스트초] 가스시설 안전점검", date: "2027-01-20", description: "설명" };
+  const permission = {
+    error: {
+      code: 403,
+      message: "Request had insufficient authentication scopes.",
+      status: "PERMISSION_DENIED",
+      details: [{ reason: "ACCESS_TOKEN_SCOPE_INSUFFICIENT" }],
+    },
+  };
+  assert.match(calendarErrorText(permission), /ACCESS_TOKEN_SCOPE_INSUFFICIENT/);
+  assert.equal(isCalendarAuthFailure(403, calendarErrorText(permission)), true);
+  assert.equal(isCalendarAuthFailure(403, calendarErrorText({ error: { message: "Insufficient Permission" } })), true);
+  assert.equal(isCalendarAuthFailure(403, calendarErrorText({ error: { message: "User Rate Limit Exceeded", status: "RESOURCE_EXHAUSTED" } })), false);
+  assert.equal(isCalendarAuthFailure(403, calendarErrorText({ error: { status: "PERMISSION_DENIED", message: "The caller does not have permission" } })), false);
+  let patches = 0;
+  const scoped = googleCalendarClient("tok", async (_input, init) => {
+    if ((init?.method || "GET") === "PATCH") {
+      patches += 1;
+      return new Response(JSON.stringify(permission), { status: 403, headers: { "Content-Type": "application/json" } });
+    }
+    return new Response(JSON.stringify({ items: [] }), { status: 200 });
+  });
+  await assert.rejects(
+    reconcileCalendar(scoped, [fire, gas], { "소방시설 작동점검": "evt-a", "가스시설 안전점검": "evt-b" }),
+    (error: unknown) => error instanceof Error && error.message === "calendar-auth",
+  );
+  assert.equal(patches, 1);
+  const messageOnly = googleCalendarClient("tok", async (_input, init) => {
+    if ((init?.method || "GET") === "GET") return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    return new Response(JSON.stringify({ error: { code: 403, message: "Insufficient Permission" } }), { status: 403 });
+  });
+  await assert.rejects(
+    reconcileCalendar(messageOnly, [fire], { "소방시설 작동점검": "evt-a" }),
+    (error: unknown) => error instanceof Error && error.message === "calendar-auth",
+  );
+  const patched: string[] = [];
+  const rate = googleCalendarClient("tok", async (input, init) => {
+    const method = init?.method || "GET";
+    if (method === "GET") return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    if (method === "PATCH" && input.includes("rate-id")) {
+      patched.push("rate-id");
+      return new Response(JSON.stringify({ error: { message: "User Rate Limit Exceeded", status: "RESOURCE_EXHAUSTED" } }), { status: 403 });
+    }
+    if (method === "PATCH" && input.includes("ok-id")) {
+      patched.push("ok-id");
+      return new Response(JSON.stringify({ id: "ok-id" }), { status: 200 });
+    }
+    if (method === "PATCH" && input.includes("forbidden-id")) {
+      patched.push("forbidden-id");
+      return new Response(JSON.stringify({ error: { status: "PERMISSION_DENIED", message: "The caller does not have permission" } }), { status: 403 });
+    }
+    return new Response("{}", { status: 500 });
+  });
+  const partial = await reconcileCalendar(rate, [
+    fire,
+    gas,
+    { key: "전기시설 안전점검", summary: "[테스트초] 전기시설 안전점검", date: "2027-01-22", description: "설명" },
+  ], { "소방시설 작동점검": "rate-id", "가스시설 안전점검": "ok-id", "전기시설 안전점검": "forbidden-id" });
+  assert.deepEqual(patched, ["rate-id", "ok-id", "forbidden-id"]);
+  assert.equal(partial.error, CALENDAR_FAIL);
+  assert.equal(partial.ids["가스시설 안전점검"], "ok-id");
+  const calls: string[] = [];
+  const listed = await reconcileCalendar({
+    async insert(body) {
+      calls.push(`insert:${body.extendedProperties.private.key}`);
+      return "created-id";
+    },
+    async patch(id) {
+      calls.push(`patch:${id}`);
+      return id;
+    },
+    async remove(id) {
+      calls.push(`remove:${id}`);
+    },
+    async findByKey() {
+      return null;
+    },
+    async listAppEvents() {
+      throw new Error("calendar");
+    },
+  }, [fire, gas], { "소방시설 작동점검": "kept-id", "없어진 점검": "stale-id" });
+  assert.equal(listed.error, CALENDAR_FAIL);
+  assert.ok(calls.includes("patch:kept-id"));
+  assert.ok(calls.includes("insert:가스시설 안전점검"));
+  assert.ok(calls.includes("remove:stale-id"));
+  assert.equal(listed.ids["가스시설 안전점검"], "created-id");
+  assert.equal(listed.ids["없어진 점검"], undefined);
+  const timeoutCalls: string[] = [];
+  const timed = await reconcileCalendar({
+    async insert() {
+      timeoutCalls.push("insert");
+      return "should-not";
+    },
+    async patch(id) {
+      return id;
+    },
+    async remove(id) {
+      timeoutCalls.push(`remove:${id}`);
+    },
+    async findByKey() {
+      return null;
+    },
+    async listAppEvents() {
+      return new Promise(() => {});
+    },
+  }, [fire, gas], { "소방시설 작동점검": "kept-id", "없어진 점검": "stale-id" }, undefined, { listTimeoutMs: 20 });
+  assert.equal(timeoutCalls.includes("insert"), false);
+  assert.equal(timeoutCalls.includes("remove:stale-id"), false);
+  assert.equal(timed.ids["소방시설 작동점검"], "kept-id");
+  assert.equal(timed.ids["없어진 점검"], "stale-id");
 });
 
 test("캘린더에서 이미 없는 일정 410은 지운 것으로 본다", async () => {
