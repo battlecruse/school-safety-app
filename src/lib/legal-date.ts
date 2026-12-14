@@ -18,6 +18,11 @@ export function legalDateVerdict(value: string): LegalDateVerdict {
   return { commit: true, date: text };
 }
 
+/** 입력 중인 날짜는 저장값이 바뀌어도 유지하고, 포커스가 없으면 저장된 날짜를 보여 줍니다. */
+export function legalDateDraft(input: { focused: boolean; saved: string; draft: string }) {
+  return input.focused ? input.draft : input.saved;
+}
+
 /** 캘린더 링크에 넣을 수 있는 확정 날짜입니다. 범위를 벗어난 값은 빈 문자열입니다. */
 export function legalCalendarDate(value: string) {
   const verdict = legalDateVerdict(value);

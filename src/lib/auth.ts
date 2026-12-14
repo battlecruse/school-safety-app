@@ -15,6 +15,8 @@ const GAPI = "https://apis.google.com/js/api.js";
 
 export const CONNECTION_KEY = "safety.connection.v1";
 export const LOGIN_HINT_KEY = "safety.loginHint";
+export const TOKEN_STORE_KEY = "safety.access.v1";
+export const SILENT_AUTH_MS = 5000;
 
 export type AccessTokenRequest = { prompt: "" | "consent"; hint?: string; login_hint?: string };
 
@@ -45,6 +47,90 @@ export function writeLoginHint(storage: { setItem(key: string, value: string): v
   const hint = email.trim().toLowerCase();
   if (!hint.includes("@")) return;
   storage.setItem(LOGIN_HINT_KEY, hint);
+}
+
+export type StoredAccess = {
+  accessToken: string;
+  expiry: number;
+  calendarToken: string;
+  calendarExpiry: number;
+};
+
+const EMPTY_ACCESS: StoredAccess = { accessToken: "", expiry: 0, calendarToken: "", calendarExpiry: 0 };
+
+export function parseStoredAccess(raw: string | null): StoredAccess {
+  if (!raw) return { ...EMPTY_ACCESS };
+  try {
+    const data = JSON.parse(raw) as Partial<StoredAccess>;
+    return {
+      accessToken: typeof data.accessToken === "string" ? data.accessToken : "",
+      expiry: typeof data.expiry === "number" ? data.expiry : 0,
+      calendarToken: typeof data.calendarToken === "string" ? data.calendarToken : "",
+      calendarExpiry: typeof data.calendarExpiry === "number" ? data.calendarExpiry : 0,
+    };
+  } catch {
+    return { ...EMPTY_ACCESS };
+  }
+}
+
+/** 만료가 임박한 토큰은 비우고, 남은 토큰만 다시 씁니다. */
+export function usableStoredAccess(stored: StoredAccess, now = Date.now(), skew = 60_000): StoredAccess {
+  return {
+    accessToken: stored.accessToken && stored.expiry > now + skew ? stored.accessToken : "",
+    expiry: stored.accessToken && stored.expiry > now + skew ? stored.expiry : 0,
+    calendarToken: stored.calendarToken && stored.calendarExpiry > now + skew ? stored.calendarToken : "",
+    calendarExpiry: stored.calendarToken && stored.calendarExpiry > now + skew ? stored.calendarExpiry : 0,
+  };
+}
+
+/** 메모리에 유효한 토큰이 있으면 그대로 두고, 비어 있을 때만 저장된 토큰을 채웁니다. */
+export function mergeStoredAccess(current: StoredAccess, incoming: StoredAccess, now = Date.now(), skew = 60_000): StoredAccess {
+  const usable = usableStoredAccess(incoming, now, skew);
+  const keepAccess = Boolean(current.accessToken && current.expiry > now + skew);
+  const keepCalendar = Boolean(current.calendarToken && current.calendarExpiry > now + skew);
+  return {
+    accessToken: keepAccess ? current.accessToken : usable.accessToken,
+    expiry: keepAccess ? current.expiry : usable.expiry,
+    calendarToken: keepCalendar ? current.calendarToken : usable.calendarToken,
+    calendarExpiry: keepCalendar ? current.calendarExpiry : usable.calendarExpiry,
+  };
+}
+
+/** 조용한 복원 중 401은 동의 화면으로 넘기지 않습니다. 사용자가 로그인 버튼을 눌렀을 때만 다시 받습니다. */
+export function retryInteractiveOn401(status: number, interactive: boolean) {
+  return interactive && status === 401;
+}
+
+/** 새로고침 직후 로딩 화면을 유지할 경로입니다. silent와 enter만 토큰 확인을 하고, 그 확인은 짧은 시간 안에 끝냅니다. */
+export function sessionEntryPlan(input: { online: boolean; demo: boolean; hasConnection: boolean; blockedQuery: boolean; tokenValid: boolean; loginHint: string }): "enter" | "silent" | "welcome" {
+  if (input.demo || !input.online || !input.hasConnection || input.blockedQuery) return "welcome";
+  if (input.tokenValid) return "enter";
+  if (input.loginHint.trim()) return "silent";
+  return "welcome";
+}
+
+export function shouldApplyTokenResult(requestId: number, activeId: number) {
+  return requestId === activeId;
+}
+
+/** 조용한 요청이 팝업 차단 등으로 끝나지 않아도 ms 안에 끊습니다. */
+export function withDeadline<T>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      onTimeout?.();
+      reject(new Error("시간 안에 응답하지 못했습니다."));
+    }, ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error("로그인 실패"));
+      },
+    );
+  });
 }
 
 export function rememberSignedInEmail(email: string) {
@@ -80,9 +166,74 @@ let driveScopeGranted = false;
 let calendarToken = "";
 let calendarExpiry = 0;
 let client: { requestAccessToken: (options: AccessTokenRequest) => void } | null = null;
-let calendarClient: { requestAccessToken: (options: AccessTokenRequest) => void } | null = null;
-let pending: { resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
-let calendarPending: ((ok: boolean) => void) | null = null;
+let tokenRequest = 0;
+let pending: { id: number; resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
+let calendarRequest = 0;
+let calendarPending: { id: number; resolve: (ok: boolean) => void } | null = null;
+
+function tokenStorages(): Array<{ getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }> {
+  const found: Array<{ getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }> = [];
+  try {
+    if (typeof sessionStorage !== "undefined") found.push(sessionStorage);
+  } catch { /* 저장소를 열 수 없으면 메모리만 씁니다. */ }
+  try {
+    if (typeof localStorage !== "undefined") found.push(localStorage);
+  } catch { /* 저장소를 열 수 없으면 메모리만 씁니다. */ }
+  return found;
+}
+
+function persistTokens() {
+  const raw = JSON.stringify({ accessToken, expiry, calendarToken, calendarExpiry, drive: driveScopeGranted });
+  for (const storage of tokenStorages()) {
+    try {
+      if (!accessToken && !calendarToken) storage.removeItem(TOKEN_STORE_KEY);
+      else storage.setItem(TOKEN_STORE_KEY, raw);
+    } catch { /* 토큰을 남기지 못해도 이번 화면은 유지됩니다. */ }
+  }
+}
+
+export function restoreStoredAccess(storages: Array<{ getItem(key: string): string | null }> = tokenStorages(), now = Date.now()) {
+  let current: StoredAccess = { accessToken, expiry, calendarToken, calendarExpiry };
+  let drive = Boolean(accessToken && expiry > now + 60_000 && driveScopeGranted);
+  for (const storage of storages) {
+    let raw: string | null = null;
+    try { raw = storage.getItem(TOKEN_STORE_KEY); } catch { raw = null; }
+    const next = mergeStoredAccess(current, parseStoredAccess(raw), now);
+    if (next.accessToken && next.accessToken !== current.accessToken) {
+      try {
+        const data = JSON.parse(raw || "{}") as { drive?: boolean };
+        drive = data.drive !== false;
+      } catch {
+        drive = true;
+      }
+    }
+    current = next;
+  }
+  accessToken = current.accessToken;
+  expiry = current.expiry;
+  driveScopeGranted = Boolean(current.accessToken) && drive;
+  calendarToken = current.calendarToken;
+  calendarExpiry = current.calendarExpiry;
+}
+
+export function hasFreshAccessToken() {
+  restoreStoredAccess();
+  return Boolean(accessToken && Date.now() < expiry - 60_000);
+}
+
+export function abandonTokenRequest() {
+  tokenRequest += 1;
+  const current = pending;
+  pending = null;
+  current?.reject(new Error("로그인 요청을 멈췄습니다."));
+}
+
+function abandonCalendarRequest() {
+  calendarRequest += 1;
+  const current = calendarPending;
+  calendarPending = null;
+  current?.resolve(false);
+}
 
 type ScopeResponse = { scope?: string };
 
@@ -175,28 +326,33 @@ export async function ensureGoogle() {
       include_granted_scopes: true,
       callback: (response) => {
         if (response.error || !response.access_token) {
-          pending?.reject(new Error(response.error || "로그인 실패"));
-          pending = null;
+          if (pending && pending.id === tokenRequest) {
+            pending.reject(new Error(response.error || "로그인 실패"));
+            pending = null;
+          }
           return;
         }
         const status = requiredScopeStatus(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
+        if (!pending || pending.id !== tokenRequest) return;
+        const current = pending;
+        pending = null;
         if (status === "drive" || status === "profile") {
           accessToken = "";
           expiry = 0;
           driveScopeGranted = false;
-          pending?.reject(
+          persistTokens();
+          current.reject(
             status === "drive"
               ? new MissingDriveScopeError()
               : new Error("이름과 구글 계정 권한이 필요해요. 다시 로그인할 때 계정 정보에 체크해 주세요."),
           );
-          pending = null;
           return;
         }
         accessToken = response.access_token;
         expiry = Date.now() + (response.expires_in ?? 3600) * 1000;
         driveScopeGranted = status === "ok";
-        pending?.resolve(accessToken);
-        pending = null;
+        persistTokens();
+        current.resolve(accessToken);
       },
     });
   }
@@ -204,6 +360,7 @@ export async function ensureGoogle() {
 }
 
 export function calendarAccessToken() {
+  restoreStoredAccess();
   if (calendarToken && Date.now() < calendarExpiry - 60_000) return calendarToken;
   return "";
 }
@@ -216,6 +373,13 @@ function rememberCalendarToken(token: string, expiresIn: number | undefined, sco
     expiry = calendarExpiry;
     driveScopeGranted = true;
   }
+  persistTokens();
+}
+
+export function clearCalendarAccess() {
+  calendarToken = "";
+  calendarExpiry = 0;
+  persistTokens();
 }
 
 function calendarScopeGranted(response: { access_token?: string; scope?: string }, hasGrantedAllScopes?: ScopeChecker) {
@@ -239,34 +403,41 @@ export async function ensureCalendarEventsAccess(allowPrompt: boolean) {
 
 /** 관리자가 자동 등록을 켤 때만 캘린더 일정 범위를 추가로 받습니다. 로그인 범위는 바꾸지 않습니다. */
 export function requestCalendarEventsScope(interactive: boolean) {
-  return new Promise<boolean>((resolve) => {
+  const request = new Promise<boolean>((resolve) => {
+    calendarRequest += 1;
+    const id = calendarRequest;
     void ensureGoogle()
       .then(() => {
+        if (!shouldApplyTokenResult(id, calendarRequest)) {
+          resolve(false);
+          return;
+        }
         const oauth2 = window.google?.accounts?.oauth2;
         const { clientId } = getClientConfig();
         if (!oauth2 || !clientId) {
           resolve(false);
           return;
         }
-        if (!calendarClient) {
-          calendarClient = oauth2.initTokenClient({
-            client_id: clientId,
-            scope: CALENDAR_EVENTS_SCOPE,
-            include_granted_scopes: true,
-            callback: (response) => {
-              const ok = !response.error && Boolean(response.access_token) && calendarScopeGranted(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
-              if (ok && response.access_token) rememberCalendarToken(response.access_token, response.expires_in, response.scope);
-              calendarPending?.(ok);
-              calendarPending = null;
-            },
-          });
-        }
-        calendarPending = resolve;
+        const oneShot = oauth2.initTokenClient({
+          client_id: clientId,
+          scope: CALENDAR_EVENTS_SCOPE,
+          include_granted_scopes: true,
+          callback: (response) => {
+            if (!shouldApplyTokenResult(id, calendarRequest) || calendarPending?.id !== id) return;
+            calendarPending = null;
+            const ok = !response.error && Boolean(response.access_token) && calendarScopeGranted(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
+            if (ok && response.access_token) rememberCalendarToken(response.access_token, response.expires_in, response.scope);
+            resolve(ok);
+          },
+        });
+        calendarPending = { id, resolve };
         const plan = tokenRequestPlan({ tokenValid: false, interactive, loginHint: currentLoginHint() });
-        calendarClient.requestAccessToken(plan.action === "request" ? requestOptions(plan) : { prompt: "" });
+        oneShot.requestAccessToken(plan.action === "request" ? requestOptions(plan) : { prompt: "" });
       })
       .catch(() => resolve(false));
   });
+  if (interactive) return request;
+  return withDeadline(request, SILENT_AUTH_MS, abandonCalendarRequest).catch(() => false);
 }
 
 export function clearToken() {
@@ -276,7 +447,9 @@ export function clearToken() {
   driveScopeGranted = false;
   calendarToken = "";
   calendarExpiry = 0;
-  if (current && window.google?.accounts?.oauth2?.revoke) {
+  persistTokens();
+  abandonTokenRequest();
+  if (current && typeof window !== "undefined" && window.google?.accounts?.oauth2?.revoke) {
     window.google.accounts.oauth2.revoke(current);
   }
 }
@@ -285,6 +458,8 @@ export function clearToken() {
 export function refreshTokenSilently() {
   accessToken = "";
   expiry = 0;
+  driveScopeGranted = false;
+  persistTokens();
   return getToken(false);
 }
 
@@ -294,22 +469,73 @@ export function beginConsent() {
   return getToken(true);
 }
 
+function requestFreshToken(plan: Extract<TokenRequestPlan, { action: "request" }>) {
+  tokenRequest += 1;
+  const id = tokenRequest;
+  return new Promise<string>((resolve, reject) => {
+    pending = { id, resolve, reject };
+    void ensureGoogle()
+      .then(() => {
+        if (!shouldApplyTokenResult(id, tokenRequest) || pending?.id !== id) {
+          reject(new Error("로그인 요청을 멈췄습니다."));
+          return;
+        }
+        const oauth2 = window.google?.accounts?.oauth2;
+        const { clientId } = getClientConfig();
+        if (!oauth2 || !clientId) throw new Error("구글 로그인을 시작하지 못했습니다.");
+        const oneShot = oauth2.initTokenClient({
+          client_id: clientId,
+          scope: SCOPES,
+          include_granted_scopes: true,
+          callback: (response) => {
+            if (!shouldApplyTokenResult(id, tokenRequest) || pending?.id !== id) return;
+            const current = pending;
+            pending = null;
+            if (response.error || !response.access_token) {
+              current.reject(new Error(response.error || "로그인 실패"));
+              return;
+            }
+            const status = requiredScopeStatus(response, oauth2.hasGrantedAllScopes?.bind(oauth2));
+            if (status === "drive" || status === "profile") {
+              accessToken = "";
+              expiry = 0;
+              driveScopeGranted = false;
+              persistTokens();
+              current.reject(
+                status === "drive"
+                  ? new MissingDriveScopeError()
+                  : new Error("이름과 구글 계정 권한이 필요해요. 다시 로그인할 때 계정 정보에 체크해 주세요."),
+              );
+              return;
+            }
+            accessToken = response.access_token;
+            expiry = Date.now() + (response.expires_in ?? 3600) * 1000;
+            driveScopeGranted = status === "ok";
+            persistTokens();
+            current.resolve(accessToken);
+          },
+        });
+        oneShot.requestAccessToken(requestOptions(plan));
+      })
+      .catch((error: unknown) => {
+        if (pending?.id === id) pending = null;
+        if (!shouldApplyTokenResult(id, tokenRequest)) return;
+        reject(error instanceof Error ? error : new Error("로그인 실패"));
+      });
+  });
+}
+
 export function getToken(interactive: boolean) {
+  restoreStoredAccess();
   const plan = tokenRequestPlan({
     tokenValid: Boolean(accessToken && Date.now() < expiry - 60_000),
     interactive,
     loginHint: currentLoginHint(),
   });
   if (plan.action === "reuse") return Promise.resolve(accessToken);
-  return new Promise<string>((resolve, reject) => {
-    pending = { resolve, reject };
-    void ensureGoogle()
-      .then((tokenClient) => tokenClient.requestAccessToken(requestOptions(plan)))
-      .catch((error: unknown) => {
-        pending = null;
-        reject(error instanceof Error ? error : new Error("로그인 실패"));
-      });
-  });
+  const request = requestFreshToken(plan);
+  if (interactive) return request;
+  return withDeadline(request, SILENT_AUTH_MS, abandonTokenRequest);
 }
 
 export function profileFromUserInfo(data: { email?: string; name?: string; picture?: string; hd?: string }): User {

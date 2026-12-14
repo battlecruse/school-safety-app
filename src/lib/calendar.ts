@@ -169,44 +169,92 @@ export function eventBelongsToSchool(event: { school?: string; summary?: string 
   return schoolName !== "" && summary.startsWith(`[${schoolName}]`);
 }
 
-export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[], stored: Record<string, string>, scope?: CalendarScope) {
+const CALENDAR_LIST_MS = 5000;
+
+export function isCalendarAuthError(error: unknown) {
+  return error instanceof Error && error.message === "calendar-auth";
+}
+
+function listWithin(work: Promise<CalendarEventRef[]>, ms: number) {
+  return new Promise<CalendarEventRef[]>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("calendar-list")), ms);
+    work.then(
+      (value) => {
+        clearTimeout(timer);
+        resolve(value);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error instanceof Error ? error : new Error("calendar"));
+      },
+    );
+  });
+}
+
+export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[], stored: Record<string, string>, scope?: CalendarScope, options?: { listTimeoutMs?: number }) {
   const ids = { ...stored };
   const keep = new Set(items.filter((item) => item.date).map((item) => item.key));
   const dropped = new Set<string>();
+  const moved = new Set<string>();
+  const missing = new Set<string>();
   let updated = 0;
   let error = "";
   const scoped = Boolean(scope?.schoolId?.trim() || scope?.schoolName?.trim());
+  const schoolId = scope?.schoolId?.trim() || "";
   const drop = async (id: string) => {
     if (!id || dropped.has(id)) return;
     await api.remove(id);
     dropped.add(id);
     updated += 1;
   };
+  const listedPromise = listWithin(api.listAppEvents(), options?.listTimeoutMs ?? CALENDAR_LIST_MS);
+  for (const item of items) {
+    const known = ids[item.key] || "";
+    if (!item.date || !known) continue;
+    try {
+      const patched = await api.patch(known, eventBody(item, schoolId));
+      if (patched) {
+        moved.add(item.key);
+        updated += 1;
+      } else {
+        delete ids[item.key];
+        missing.add(item.key);
+      }
+    } catch (patchError) {
+      if (isCalendarAuthError(patchError)) throw patchError;
+      error = CALENDAR_FAIL;
+      moved.add(item.key);
+    }
+  }
   let listed: CalendarEventRef[] = [];
+  let listTimedOut = false;
   try {
-    listed = await api.listAppEvents();
-  } catch {
-    error = CALENDAR_FAIL;
+    listed = await listedPromise;
+  } catch (listError) {
+    if (isCalendarAuthError(listError)) throw listError;
+    listTimedOut = true;
+    if (!(listError instanceof Error && listError.message === "calendar-list") && moved.size === 0) error = CALENDAR_FAIL;
   }
   for (const item of items) {
+    if (moved.has(item.key)) continue;
     const known = ids[item.key] || "";
     try {
       if (!item.date) {
         if (known) await drop(known);
-        if (!scoped) {
+        if (!scoped && !listTimedOut) {
           const found = (await api.findByKey(item.key)) || "";
           if (found) await drop(found);
         }
         if (!known || dropped.has(known)) delete ids[item.key];
         continue;
       }
-      const body = eventBody(item, scope?.schoolId?.trim() || "");
+      const body = eventBody(item, schoolId);
       let id = known;
       if (id) {
         const patched = await api.patch(id, body);
         if (!patched) id = "";
       }
-      if (!id) {
+      if (!id && !(listTimedOut && missing.has(item.key))) {
         id = listed.find((event) => event.key === item.key && eventBelongsToSchool(event, scope))?.id || "";
         if (!id && !scoped) id = (await api.findByKey(item.key)) || "";
         if (id) {
@@ -214,19 +262,26 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
           if (!patched) id = "";
         }
       }
+      if (listTimedOut && !id && !missing.has(item.key)) {
+        error = CALENDAR_FAIL;
+        continue;
+      }
       if (!id) id = await api.insert(body);
       ids[item.key] = id;
       updated += 1;
-    } catch {
+    } catch (itemError) {
+      if (isCalendarAuthError(itemError)) throw itemError;
       error = CALENDAR_FAIL;
     }
   }
+  if (listTimedOut) return { ids, updated, error };
   for (const [key, id] of Object.entries({ ...ids })) {
     if (keep.has(key)) continue;
     try {
       await drop(id);
       if (dropped.has(id)) delete ids[key];
-    } catch {
+    } catch (dropError) {
+      if (isCalendarAuthError(dropError)) throw dropError;
       error = CALENDAR_FAIL;
     }
   }
@@ -235,7 +290,8 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
     try {
       await drop(event.id);
       if (dropped.has(event.id) && ids[event.key] === event.id) delete ids[event.key];
-    } catch {
+    } catch (dropError) {
+      if (isCalendarAuthError(dropError)) throw dropError;
       error = CALENDAR_FAIL;
     }
   }
@@ -243,29 +299,37 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
 }
 
 async function readId(res: Response, fallback = "") {
-  if (res.status === 404) return null;
+  if (res.status === 404 || res.status === 410) return null;
+  if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
   if (!res.ok) throw new Error("calendar");
   if (res.status === 204) return fallback;
   const data = (await res.json()) as { id?: string };
   return data.id || fallback;
 }
 
+function calendarInit(init: RequestInit): RequestInit {
+  if (init.signal || typeof AbortSignal === "undefined" || typeof AbortSignal.timeout !== "function") return init;
+  return { ...init, signal: AbortSignal.timeout(8000) };
+}
+
 export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch): CalendarApi {
   const headers = { Authorization: `Bearer ${token}`, "Content-Type": "application/json" };
+  const call = (input: string, init: RequestInit) => fetchImpl(input, calendarInit(init));
   return {
     async insert(body) {
-      const res = await fetchImpl(CALENDAR_BASE, { method: "POST", headers, body: JSON.stringify(body) });
+      const res = await call(CALENDAR_BASE, { method: "POST", headers, body: JSON.stringify(body) });
       const id = await readId(res);
       if (!id) throw new Error("calendar");
       return id;
     },
     async patch(id, body) {
-      const res = await fetchImpl(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "PATCH", headers, body: JSON.stringify(body) });
+      const res = await call(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "PATCH", headers, body: JSON.stringify(body) });
       return readId(res, id);
     },
     async remove(id) {
-      const res = await fetchImpl(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "DELETE", headers });
+      const res = await call(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "DELETE", headers });
       if (res.status === 404 || res.status === 410 || res.status === 204 || res.ok) return;
+      if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
       throw new Error("calendar");
     },
     async findByKey(key) {
@@ -273,8 +337,9 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
       url.searchParams.append("privateExtendedProperty", `app=${CALENDAR_APP}`);
       url.searchParams.append("privateExtendedProperty", `key=${key}`);
       url.searchParams.set("maxResults", "2");
-      const res = await fetchImpl(url.toString(), { headers });
-      if (res.status === 404) return null;
+      const res = await call(url.toString(), { headers });
+      if (res.status === 404 || res.status === 410) return null;
+      if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
       if (!res.ok) throw new Error("calendar");
       const data = (await res.json()) as { items?: { id?: string }[] };
       return data.items?.find((item) => item.id)?.id || null;
@@ -287,8 +352,9 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
         url.searchParams.append("privateExtendedProperty", `app=${CALENDAR_APP}`);
         url.searchParams.set("maxResults", "250");
         if (pageToken) url.searchParams.set("pageToken", pageToken);
-        const res = await fetchImpl(url.toString(), { headers });
-        if (res.status === 404) return found;
+        const res = await call(url.toString(), { headers });
+        if (res.status === 404 || res.status === 410) return found;
+        if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
         if (!res.ok) throw new Error("calendar");
         const data = (await res.json()) as {
           items?: { id?: string; summary?: string; extendedProperties?: { private?: { key?: string; school?: string } } }[];

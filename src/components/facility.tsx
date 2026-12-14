@@ -7,7 +7,7 @@ import { monthSnapshot, reminderText } from "@/lib/month-result";
 import { basePath, withBase } from "@/lib/base-path";
 import { isSchoolGoogleAccount } from "@/lib/auth";
 import { calendarTemplateUrl, nextCheckDate } from "@/lib/calendar";
-import { createLatestSchedule, legalCalendarDate, legalDateVerdict } from "@/lib/legal-date";
+import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "@/lib/legal-date";
 import { blobToDataUrl, buildGian, buildMonthResult, findingPhotoId, gianHtml, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml } from "@/lib/result-report";
 import { embedReportFonts, htmlToPdf } from "@/lib/pdf";
 import { buildReport, recentMonths } from "@/lib/report";
@@ -1849,12 +1849,23 @@ function LegalDateField({ name, saved, hintId, onCommit }: { name: string; saved
   const [value, setValue] = useState(saved);
   const [hint, setHint] = useState("");
   const savedRef = useRef(saved);
+  const seenSaved = useRef(saved);
   const onCommitRef = useRef(onCommit);
   const commitRef = useRef<(raw: string) => void>(() => {});
   const nodeRef = useRef<HTMLInputElement | null>(null);
   useEffect(() => {
     savedRef.current = saved;
     onCommitRef.current = onCommit;
+    if (saved !== seenSaved.current) {
+      seenSaved.current = saved;
+      const focused = nodeRef.current != null && document.activeElement === nodeRef.current;
+      const draft = nodeRef.current?.value ?? saved;
+      const next = legalDateDraft({ focused, saved, draft });
+      if (!focused) {
+        setValue(next);
+        setHint("");
+      }
+    }
     commitRef.current = (raw: string) => {
       const verdict = legalDateVerdict(raw);
       if (!verdict.commit) {
@@ -2036,7 +2047,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           {app.calendarNote ? <p className={app.calendarNote.error ? "note late" : "note"}>{app.calendarNote.text}</p> : null}
           {app.legal.map((item, index) => (
             <div className="calrow caldate" key={item.name}>
-              <LegalDateField key={`${item.name}:${item.next}`} name={item.name} saved={item.next} hintId={`legal-date-hint-${index}`} onCommit={(date) => commitLegalDate(item.name, date)} />
+              <LegalDateField name={item.name} saved={item.next} hintId={`legal-date-hint-${index}`} onCommit={(date) => commitLegalDate(item.name, date)} />
               {schoolAccount ? <CalendarAdd school={school.trim() || settings.schoolName} itemName={item.name} date={item.next} authuser={app.user?.email || settings.adminEmail} /> : null}
             </div>
           ))}

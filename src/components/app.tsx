@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import {
+  abandonTokenRequest,
   beginConsent,
   calendarAccessToken,
+  clearCalendarAccess,
   clearToken,
   CONNECTION_KEY,
   calendarSyncActive,
@@ -13,9 +15,13 @@ import {
   isSchoolGoogleAccount,
   getToken,
   hasDriveScopeGrant,
+  hasFreshAccessToken,
   readLoginHint,
   refreshTokenSilently,
   rememberSignedInEmail,
+  retryInteractiveOn401,
+  sessionEntryPlan,
+  SILENT_AUTH_MS,
   listingFailureAction,
   nextLoginScreen,
   pickDriveFile,
@@ -23,7 +29,7 @@ import {
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, disableCalendarSync, googleCalendarClient, reconcileCalendar, sameEventIds } from "@/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, sameEventIds } from "@/lib/calendar";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
@@ -170,12 +176,7 @@ function dataStamp(snapshot: Pick<SchoolSnapshot, "settings" | "locations" | "pe
 }
 
 async function apiToken(interactive: boolean) {
-  try {
-    return await getToken(interactive);
-  } catch (error) {
-    if (!interactive) return getToken(true);
-    throw error;
-  }
+  return getToken(interactive);
 }
 
 export function App() {
@@ -285,6 +286,7 @@ function useSchoolApp(): AppModel {
   const [linkKind, setLinkKind] = useState<Bag["linkKind"]>(null);
   const busyRef = useRef(false);
   const legalQueue = useRef<LegalItem[] | null>(null);
+  const calendarJob = useRef(0);
   const legalPump = useRef(false);
   const phaseRef = useRef(phase);
   useEffect(() => {
@@ -402,7 +404,7 @@ function useSchoolApp(): AppModel {
         const snapshot = await loadSchool({ token }, next.spreadsheetId);
         apply(snapshot, profile, next, false);
       } catch (error) {
-        if (!(error instanceof GoogleApiError) || error.status !== 401) throw error;
+        if (!(error instanceof GoogleApiError) || !retryInteractiveOn401(error.status, interactive)) throw error;
         const again = await apiToken(true);
         const snapshot = await loadSchool({ token: again }, next.spreadsheetId);
         apply(snapshot, profile, next, false);
@@ -411,32 +413,49 @@ function useSchoolApp(): AppModel {
     [apply],
   );
 
-  const sessionRestored = useRef(false);
   useEffect(() => {
-    if (sessionRestored.current) return;
     const params = new URLSearchParams(window.location.search);
-    if (params.get("demo") === "1") return;
+    if (params.get("demo") === "1" || !navigator.onLine) return;
     const saved = readConnection();
-    const hint = readLoginHint(localStorage);
     const { kind } = readQuery();
-    if (!navigator.onLine || !saved || kind != null || !hint) return;
-    sessionRestored.current = true;
+    const entry = sessionEntryPlan({
+      online: true,
+      demo: false,
+      hasConnection: Boolean(saved),
+      blockedQuery: kind != null,
+      tokenValid: hasFreshAccessToken(),
+      loginHint: readLoginHint(localStorage),
+    });
+    if (entry === "welcome") {
+      setPhase((current) => (current === "loading" ? "welcome" : current));
+      return;
+    }
     let cancel = false;
     const timer = window.setTimeout(() => {
       cancel = true;
+      abandonTokenRequest();
       setPhase((current) => (current === "loading" ? "welcome" : current));
-    }, 8000);
+    }, SILENT_AUTH_MS);
     void (async () => {
       try {
         const token = await getToken(false);
-        if (cancel) return;
+        if (cancel || !saved) return;
         const profile = await fetchProfile(token);
         if (cancel) return;
-        rememberSignedInEmail(profile.email);
-        await openSnapshot(saved, profile, false);
+        try {
+          await openSnapshot(saved, profile, false);
+        } catch (error) {
+          if (cancel) return;
+          if (!(error instanceof GoogleApiError) || error.status !== 401) throw error;
+          const again = await refreshTokenSilently();
+          if (cancel) return;
+          const refreshed = await fetchProfile(again);
+          if (cancel) return;
+          await openSnapshot(saved, refreshed, false);
+        }
         if (!cancel) setPhase("ready");
       } catch {
-        if (!cancel) setPhase("welcome");
+        if (!cancel) setPhase((current) => (current === "loading" ? "welcome" : current));
       } finally {
         window.clearTimeout(timer);
       }
@@ -444,6 +463,7 @@ function useSchoolApp(): AppModel {
     return () => {
       cancel = true;
       window.clearTimeout(timer);
+      abandonTokenRequest();
     };
   }, [openSnapshot]);
 
@@ -491,7 +511,7 @@ function useSchoolApp(): AppModel {
         return;
       }
       if ("serviceWorker" in navigator && process.env.NODE_ENV === "production") {
-        const reg = await navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }).catch(() => undefined);
+        void navigator.serviceWorker.register(withBase("/sw.js"), { scope: withBase("/") }).then((reg) => {
         if (reg) {
           const watch = (worker: ServiceWorker | null) => {
             if (!worker) return;
@@ -509,6 +529,7 @@ function useSchoolApp(): AppModel {
           watch(reg.waiting);
           reg.addEventListener("updatefound", () => watch(reg.installing));
         }
+        }).catch(() => undefined);
       }
       if (params.get("demo") === "1") {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
@@ -546,8 +567,15 @@ function useSchoolApp(): AppModel {
         return;
       }
       const saved = readConnection();
-      const hint = readLoginHint(localStorage);
-      if (saved && kind == null && hint) return;
+      const entry = sessionEntryPlan({
+        online: true,
+        demo: false,
+        hasConnection: Boolean(saved),
+        blockedQuery: kind != null,
+        tokenValid: hasFreshAccessToken(),
+        loginHint: readLoginHint(localStorage),
+      });
+      if (entry !== "welcome") return;
       setPhase("welcome");
     })();
     return () => window.removeEventListener("beforeinstallprompt", onInstall);
@@ -596,7 +624,7 @@ function useSchoolApp(): AppModel {
 
   const login = useCallback(async () => {
     await guard("구글에 로그인하는 중", async () => {
-      const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(false).catch(() => getToken(true));
+      const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(true);
       const profile = await fetchProfile(token);
       rememberSignedInEmail(profile.email);
       bag.current.user = profile;
@@ -851,8 +879,10 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const reflectCalendar = useCallback(async (settings: Settings, legal: LegalItem[]) => {
+    const job = ++calendarJob.current;
+    const currentJob = () => job === calendarJob.current;
     if (!calendarSyncActive(settings.calendarSync, bag.current.user)) {
-      setCalendarNote(null);
+      if (currentJob()) setCalendarNote(null);
       return;
     }
     const items = buildCalendarItems({
@@ -863,42 +893,52 @@ function useSchoolApp(): AppModel {
       today: localDay(new Date().toISOString()),
     });
     if (bag.current.demo) {
-      setCalendarNote({ text: calendarStatusLine(items.filter((item) => item.date).length), error: false });
+      if (currentJob()) setCalendarNote({ text: calendarStatusLine(items.filter((item) => item.date).length), error: false });
       return;
     }
+    const scope = {
+      schoolId: bag.current.connection?.spreadsheetId || "",
+      schoolName: settings.schoolName,
+    };
+    const run = (token: string) => reconcileCalendar(googleCalendarClient(token), items, settings.calendarEventIds || {}, scope);
     try {
       let token = calendarAccessToken();
       if (!token) {
         const ok = await ensureCalendarEventsAccess(false);
         token = ok ? calendarAccessToken() : "";
       }
+      if (!currentJob()) return;
       if (!token) {
-        const next = disableCalendarSync(settings);
-        await persist({ settings: next });
-        try {
-          if (bag.current.connection) {
-            await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
-          }
-        } catch {
-          /* 시트에 끄지 못해도 화면의 자동 등록은 끈 상태로 둡니다. */
-        }
-        setCalendarNote({ text: CALENDAR_DENIED, error: true });
+        setCalendarNote({ text: CALENDAR_FAIL, error: true });
         return;
       }
-      const result = await reconcileCalendar(googleCalendarClient(token), items, settings.calendarEventIds || {}, {
-        schoolId: bag.current.connection?.spreadsheetId || "",
-        schoolName: settings.schoolName,
-      });
-      if (!sameEventIds(result.ids, settings.calendarEventIds || {})) {
-        const next = { ...settings, calendarEventIds: result.ids };
+      let result;
+      try {
+        result = await run(token);
+      } catch (error) {
+        if (!isCalendarAuthError(error)) throw error;
+        clearCalendarAccess();
+        const ok = await ensureCalendarEventsAccess(false);
+        const next = ok ? calendarAccessToken() : "";
+        if (!currentJob()) return;
+        if (!next) {
+          setCalendarNote({ text: CALENDAR_FAIL, error: true });
+          return;
+        }
+        result = await run(next);
+      }
+      if (!currentJob()) return;
+      const latest = bag.current.settings || settings;
+      if (!sameEventIds(result.ids, latest.calendarEventIds || {})) {
+        const next = { ...latest, calendarEventIds: result.ids };
         await persist({ settings: next });
-        if (bag.current.connection) {
+        if (bag.current.connection && currentJob()) {
           await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
         }
       }
-      setCalendarNote({ text: result.error || calendarStatusLine(result.updated), error: Boolean(result.error) });
+      if (currentJob()) setCalendarNote({ text: result.error || calendarStatusLine(result.updated), error: Boolean(result.error) });
     } catch {
-      setCalendarNote({ text: CALENDAR_FAIL, error: true });
+      if (currentJob()) setCalendarNote({ text: CALENDAR_FAIL, error: true });
     }
   }, [persist]);
 
@@ -940,11 +980,11 @@ function useSchoolApp(): AppModel {
         if (["photoQuality", "cleanupYears", "previewMode", "notify", "notifyHour", "weekendNotify", "manualUrl"].some((key) => key in patch)) {
           await noteAdmin("설정 저장(기존 화면)", "");
         }
-        if (next.calendarSync && ["calendarSync", "checkDay", "schoolName"].some((key) => key in patch)) {
-          await reflectCalendar(bag.current.settings || next, bag.current.legal);
-        }
       });
       if (!saved) throw new Error("저장하지 못했습니다.");
+      if (bag.current.settings?.calendarSync && ["calendarSync", "checkDay", "schoolName"].some((key) => key in patch)) {
+        void reflectCalendar(bag.current.settings, bag.current.legal);
+      }
     },
     [assertAdmin, ensureFresh, guard, noteAdmin, persist, pullLatest, reflectCalendar],
   );
@@ -1170,9 +1210,10 @@ function useSchoolApp(): AppModel {
               }
               if (legalQueue.current) return;
               await noteAdmin("기존 관리 기능: saveLegalRow", "");
-              if (legalQueue.current) return;
-              if (bag.current.settings?.calendarSync) await reflectCalendar(bag.current.settings, bag.current.legal);
             });
+            if (saved && !legalQueue.current && bag.current.settings?.calendarSync) {
+              void reflectCalendar(bag.current.settings, bag.current.legal);
+            }
             if (!saved && busyRef.current) legalQueue.current = legalQueue.current ?? batch;
           }
         } finally {
