@@ -23,7 +23,7 @@ export function legalDateDraft(input: { focused: boolean; saved: string; draft: 
   return input.focused ? input.draft : input.saved;
 }
 
-/** 캘린더 링크에 넣을 수 있는 확정 날짜입니다. 범위를 벗어난 값은 빈 문자열입니다. */
+/** 확정된 날짜입니다. 범위를 벗어난 값은 빈 문자열입니다. */
 export function legalCalendarDate(value: string) {
   const verdict = legalDateVerdict(value);
   return verdict.commit ? verdict.date : "";

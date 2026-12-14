@@ -5,16 +5,11 @@ import {
   abandonTokenRequest,
   beginConsent,
   browserDisconnectPlan,
-  calendarAccessToken,
-  clearCalendarAccess,
   clearLoginHint,
   clearToken,
   CONNECTION_KEY,
-  calendarSyncActive,
   demoUserForQuery,
-  ensureCalendarEventsAccess,
   fetchProfile,
-  isSchoolGoogleAccount,
   getToken,
   hasDriveScopeGrant,
   hasFreshAccessToken,
@@ -31,7 +26,6 @@ import {
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, sameEventIds, withCalendarEventIds } from "@/lib/calendar";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
@@ -243,7 +237,6 @@ function useSchoolApp(): AppModel {
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
-  const [calendarNote, setCalendarNote] = useState<{ text: string; error: boolean } | null>(null);
   const [copyReport, setCopyReport] = useState<string | null>(null);
   useEffect(() => {
     if (!notice) return;
@@ -288,8 +281,6 @@ function useSchoolApp(): AppModel {
   const [linkKind, setLinkKind] = useState<Bag["linkKind"]>(null);
   const busyRef = useRef(false);
   const legalQueue = useRef<LegalItem[] | null>(null);
-  const calendarJob = useRef(0);
-  const settingsEpoch = useRef(0);
   const legalPump = useRef(false);
   const phaseRef = useRef(phase);
   useEffect(() => {
@@ -876,86 +867,10 @@ function useSchoolApp(): AppModel {
     if (patch.checklists) setChecklists(patch.checklists);
     if (patch.legal) setLegal(patch.legal);
     if (patch.menu) setMenu(patch.menu);
-    if (patch.settings) {
-      settingsEpoch.current += 1;
-      setSettings(patch.settings);
-    }
+    if (patch.settings) setSettings(patch.settings);
     if (patch.records && bag.current.demo) writeDemoRecords(patch.records);
     if (patch.checklists && bag.current.demo) writeDemoChecklists(patch.checklists);
   }, []);
-
-  const reflectCalendar = useCallback(async (settings: Settings, legal: LegalItem[]) => {
-    const job = ++calendarJob.current;
-    const currentJob = () => job === calendarJob.current;
-    if (!calendarSyncActive(settings.calendarSync, bag.current.user)) {
-      if (currentJob()) setCalendarNote(null);
-      return;
-    }
-    const items = buildCalendarItems({
-      schoolName: settings.schoolName,
-      checkDay: settings.checkDay,
-      legal,
-      appUrl: `${window.location.origin}${withBase("/")}`,
-      today: localDay(new Date().toISOString()),
-    });
-    if (bag.current.demo) {
-      if (currentJob()) setCalendarNote({ text: calendarStatusLine(items.filter((item) => item.date).length), error: false });
-      return;
-    }
-    const scope = {
-      schoolId: bag.current.connection?.spreadsheetId || "",
-      schoolName: settings.schoolName,
-    };
-    const run = (token: string) => reconcileCalendar(googleCalendarClient(token), items, settings.calendarEventIds || {}, scope);
-    try {
-      let token = calendarAccessToken();
-      if (!token) {
-        const ok = await ensureCalendarEventsAccess(false);
-        token = ok ? calendarAccessToken() : "";
-      }
-      if (!currentJob()) return;
-      if (!token) {
-        setCalendarNote({ text: CALENDAR_FAIL, error: true });
-        return;
-      }
-      let result;
-      try {
-        result = await run(token);
-      } catch (error) {
-        if (!isCalendarAuthError(error)) throw error;
-        clearCalendarAccess();
-        const ok = await ensureCalendarEventsAccess(false);
-        const next = ok ? calendarAccessToken() : "";
-        if (!currentJob()) return;
-        if (!next) {
-          setCalendarNote({ text: CALENDAR_FAIL, error: true });
-          return;
-        }
-        result = await run(next);
-      }
-      if (!currentJob()) return;
-      const base = bag.current.settings || settings;
-      if (!sameEventIds(result.ids, base.calendarEventIds || {})) {
-        const next = withCalendarEventIds(base, result.ids);
-        await persist({ settings: next });
-        const epoch = settingsEpoch.current;
-        if (bag.current.connection && currentJob()) {
-          await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
-        }
-        const newer = bag.current.settings;
-        if (currentJob() && newer && settingsEpoch.current !== epoch) {
-          const repaired = withCalendarEventIds(newer, result.ids);
-          await persist({ settings: repaired });
-          if (bag.current.connection && currentJob()) {
-            await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, repaired);
-          }
-        }
-      }
-      if (currentJob()) setCalendarNote({ text: result.error || calendarStatusLine(result.updated), error: Boolean(result.error) });
-    } catch {
-      if (currentJob()) setCalendarNote({ text: CALENDAR_FAIL, error: true });
-    }
-  }, [persist]);
 
   const noteAdmin = useCallback(async (action: string, detail = "", who?: string) => {
     const current = bag.current;
@@ -997,11 +912,8 @@ function useSchoolApp(): AppModel {
         }
       });
       if (!saved) throw new Error("저장하지 못했습니다.");
-      if (bag.current.settings?.calendarSync && ["calendarSync", "checkDay", "schoolName"].some((key) => key in patch)) {
-        void reflectCalendar(bag.current.settings, bag.current.legal);
-      }
     },
-    [assertAdmin, ensureFresh, guard, noteAdmin, persist, pullLatest, reflectCalendar],
+    [assertAdmin, ensureFresh, guard, noteAdmin, persist, pullLatest],
   );
 
   const salt = () => (bag.current.demo ? "demo" : bag.current.connection?.spreadsheetId || "");
@@ -1012,7 +924,6 @@ function useSchoolApp(): AppModel {
     busy,
     error,
     notice,
-    calendarNote,
     user,
     settings,
     locations,
@@ -1119,22 +1030,6 @@ function useSchoolApp(): AppModel {
       return true;
     },
     saveSchoolSettings,
-    setCalendarSync: async (on: boolean) => {
-      if (!on) {
-        setCalendarNote(null);
-        await saveSchoolSettings({ calendarSync: false });
-        return;
-      }
-      if (!isSchoolGoogleAccount(bag.current.user)) return;
-      if (!bag.current.demo) {
-        const ok = await ensureCalendarEventsAccess(true);
-        if (!ok) {
-          setCalendarNote({ text: CALENDAR_DENIED, error: true });
-          return;
-        }
-      }
-      await saveSchoolSettings({ calendarSync: true });
-    },
     saveLocation: async (loc, linkText) => {
       await guard("장소를 저장하는 중", async () => {
         assertAdmin();
@@ -1237,9 +1132,6 @@ function useSchoolApp(): AppModel {
               if (legalQueue.current) return;
               await noteAdmin("기존 관리 기능: saveLegalRow", "");
             });
-            if (saved && !legalQueue.current && bag.current.settings?.calendarSync) {
-              void reflectCalendar(bag.current.settings, bag.current.legal);
-            }
             if (!saved && busyRef.current) legalQueue.current = legalQueue.current ?? batch;
           }
         } finally {

@@ -5,7 +5,6 @@ import { adminSessionActive, canOpenAdminTab, isSchoolOwner } from "../src/lib/a
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, isCalendarAuthError, isCalendarAuthFailure, monthlyRule, nextCheckDate, reconcileCalendar, withCalendarEventIds, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -28,10 +27,8 @@ import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
   browserDisconnectPlan,
-  calendarAuthSteps,
   clearLoginHint,
   CONNECTION_KEY,
-  calendarSyncActive,
   demoUserForQuery,
   DRIVE_FILE_SCOPE,
   LOGIN_HINT_KEY,
@@ -1904,109 +1901,20 @@ test("체크리스트 오류·시험 제출·이름·검색은 한눈에와 어�
   assert.equal(legacy.checklists.find((row) => row.id === "live-check")?.test, false);
 });
 
-test("로그인 범위에는 캘린더가 없고 일정 주소와 반복 규칙은 정해진 형식이다", () => {
+test("로그인 범위에는 캘린더가 없다", () => {
   assert.deepEqual(LOGIN_SCOPES, [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE]);
-  assert.equal(LOGIN_SCOPES.includes(CALENDAR_EVENTS_SCOPE), false);
-  assert.equal(nextCheckDate(4, "2026-12-03"), "2026-12-04");
-  assert.equal(nextCheckDate(4, "2026-12-04"), "2026-12-04");
-  assert.equal(nextCheckDate(4, "2026-12-08"), "2027-01-04");
-  assert.equal(monthlyRule(4), "RRULE:FREQ=MONTHLY;BYMONTHDAY=4");
-  const url = new URL(calendarTemplateUrl({
-    schoolName: "현덕초등학교",
-    itemName: "소방시설 작동점검",
-    date: "2026-12-15",
-    appUrl: "https://battlecruse.github.io/school-safety-app/",
-    authuser: "admin@school.kr",
-  }));
-  assert.equal(`${url.origin}${url.pathname}`, "https://calendar.google.com/calendar/render");
-  assert.equal(url.searchParams.get("action"), "TEMPLATE");
-  assert.equal(url.searchParams.get("text"), "[현덕초등학교] 소방시설 작동점검");
-  assert.equal(url.searchParams.get("dates"), "20261215/20261216");
-  assert.match(url.searchParams.get("details") || "", /학교안전점검 앱에서 추가한 일정/);
-  assert.match(url.searchParams.get("details") || "", /school-safety-app/);
-  assert.equal(url.searchParams.get("authuser"), "admin@school.kr");
-});
-
-test("캘린더 일정은 두 번 저장해도 중복되지 않고 빈 날짜는 지우며 없는 번호는 표시로 찾는다", async () => {
-  const events = new Map<string, { id: string; key: string; body: CalendarBody }>();
-  const counts = { insert: 0, patch: 0, remove: 0 };
-  let seq = 0;
-  const api: CalendarApi = {
-    async insert(body) {
-      counts.insert += 1;
-      seq += 1;
-      const id = `evt${seq}`;
-      events.set(id, { id, key: body.extendedProperties.private.key, body });
-      return id;
-    },
-    async patch(id, body) {
-      counts.patch += 1;
-      const found = events.get(id);
-      if (!found) return null;
-      events.set(id, { id, key: body.extendedProperties.private.key, body });
-      return id;
-    },
-    async remove(id) {
-      counts.remove += 1;
-      events.delete(id);
-    },
-    async findByKey(key) {
-      for (const event of events.values()) if (event.key === key) return event.id;
-      return null;
-    },
-    async listAppEvents() {
-      return [...events.values()].map((event) => ({ id: event.id, key: event.key }));
-    },
-  };
-  const items = buildCalendarItems({
-    schoolName: "현덕초등학교",
-    checkDay: 4,
-    legal: [{ name: "소방시설 작동점검", next: "2026-12-20" }, { name: "가스시설 안전점검", next: "" }],
-    appUrl: "https://example.test/app/",
-    today: "2026-12-08",
-  });
-  const first = await reconcileCalendar(api, items, {});
-  assert.equal(counts.insert, 2);
-  assert.equal(first.updated, 2);
-  assert.equal(first.error, "");
-  assert.equal(events.get(first.ids["안전점검의 날"] || "")?.body.recurrence?.[0], "RRULE:FREQ=MONTHLY;BYMONTHDAY=4");
-  const second = await reconcileCalendar(api, items, first.ids);
-  assert.equal(counts.insert, 2);
-  assert.equal(counts.patch, 2);
-  assert.equal(second.ids["소방시설 작동점검"], first.ids["소방시설 작동점검"]);
-  const cleared = items.map((item) => item.key === "소방시설 작동점검" ? { ...item, date: "" } : item);
-  const third = await reconcileCalendar(api, cleared, second.ids);
-  assert.equal(counts.remove, 1);
-  assert.equal(third.ids["소방시설 작동점검"], undefined);
-  const fourth = await reconcileCalendar(api, cleared, third.ids);
-  assert.equal(counts.remove, 1);
-  const realId = third.ids["안전점검의 날"] || "";
-  const recovered = await reconcileCalendar(api, cleared, { ...third.ids, "안전점검의 날": "missing" });
-  assert.equal(counts.insert, 2);
-  assert.equal(recovered.ids["안전점검의 날"], realId);
-});
-
-test("캘린더 HTTP는 없는 일정 번호를 표시로 찾아 고친다", async () => {
-  const calls: string[] = [];
-  const fetchImpl = async (input: string, init?: RequestInit) => {
-    calls.push(`${init?.method || "GET"} ${input}`);
-    if (input.includes("/events/missing")) return new Response("", { status: 404 });
-    if (input.includes("privateExtendedProperty")) return new Response(JSON.stringify({ items: [{ id: "evt-real" }] }), { status: 200 });
-    if (init?.method === "PATCH") return new Response(JSON.stringify({ id: "evt-real" }), { status: 200 });
-    return new Response("{}", { status: 500 });
-  };
-  const client = googleCalendarClient("tok", fetchImpl);
-  const result = await reconcileCalendar(client, [{
-    key: "안전점검의 날",
-    summary: "[현덕초등학교] 안전점검의 날",
-    date: "2027-01-04",
-    description: "학교안전점검 앱에서 추가한 일정\nhttps://example.test/",
-    recurrence: ["RRULE:FREQ=MONTHLY;BYMONTHDAY=4"],
-  }], { "안전점검의 날": "missing" });
-  assert.equal(result.ids["안전점검의 날"], "evt-real");
-  assert.equal(result.updated, 1);
-  assert.equal(result.error, "");
-  assert.ok(calls.some((line) => line.startsWith("PATCH ")));
+  assert.equal(LOGIN_SCOPES.some((scope) => scope.includes("calendar")), false);
+  const auth = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
+  const app = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
+  const facility = readFileSync(new URL("../src/components/facility.tsx", import.meta.url), "utf8");
+  const manual = readFileSync(new URL("../src/lib/manual-copy.ts", import.meta.url), "utf8");
+  assert.equal(auth.includes("calendar.events"), false);
+  assert.equal(auth.includes("calendar/v3"), false);
+  assert.equal(app.includes("reflectCalendar"), false);
+  assert.equal(app.includes("calendar.events"), false);
+  assert.equal(facility.includes("캘린더"), false);
+  assert.equal(facility.includes("calendar.google.com"), false);
+  assert.equal(manual.includes("캘린더"), false);
 });
 
 test("넘겨받으면 캘린더 자동 등록이 꺼지고 일정 번호가 비운다", async () => {
@@ -2017,10 +1925,16 @@ test("넘겨받으면 캘린더 자동 등록이 꺼지고 일정 번호가 비�
     pin: "1357",
   });
   const settings = books.get(connection.spreadsheetId)?.get("설정");
-  settings?.push(["캘린더자동등록", "Y", ""], ["캘린더일정ID", JSON.stringify({ "안전점검의 날": "evt-old" }), ""]);
+  const idCells = ["캘린더일정ID", JSON.stringify({ "안전점검의 날": "evt-old" }), ""];
+  settings?.push(["캘린더자동등록", "Y", ""], idCells);
   const loaded = await loadSchool(api, connection.spreadsheetId);
   assert.equal(loaded.settings.calendarSync, true);
   assert.equal(loaded.settings.calendarEventIds["안전점검의 날"], "evt-old");
+  idCells[1] = "{";
+  const ignored = await loadSchool(api, connection.spreadsheetId);
+  assert.deepEqual(ignored.settings.calendarEventIds, {});
+  assert.equal(ignored.settings.schoolName, "현덕초등학교");
+  idCells[1] = JSON.stringify({ "안전점검의 날": "evt-old" });
   const handover = await copySchool(api, connection.spreadsheetId, { email: "kim@happy.school.kr", name: "김민지" }, "2468");
   const copied = await loadSchool(api, handover.connection.spreadsheetId);
   assert.equal(copied.settings.calendarSync, false);
@@ -2028,277 +1942,7 @@ test("넘겨받으면 캘린더 자동 등록이 꺼지고 일정 번호가 비�
   assert.equal(copied.settings.schoolName, "현덕초등학교");
 });
 
-test("날짜를 비우면 저장된 번호가 없어도 표시로 찾아 지운다", async () => {
-  const events = new Map<string, { id: string; key: string }>();
-  events.set("evt-fire", { id: "evt-fire", key: "소방시설 작동점검" });
-  const removed: string[] = [];
-  const api: CalendarApi = {
-    async insert() { throw new Error("insert"); },
-    async patch() { return null; },
-    async remove(id) {
-      removed.push(id);
-      events.delete(id);
-    },
-    async findByKey(key) {
-      for (const event of events.values()) if (event.key === key) return event.id;
-      return null;
-    },
-    async listAppEvents() {
-      return [...events.values()];
-    },
-  };
-  const cleared = await reconcileCalendar(api, [{
-    key: "소방시설 작동점검",
-    summary: "[현덕초등학교] 소방시설 작동점검",
-    date: "",
-    description: "설명",
-  }], {});
-  assert.deepEqual(removed, ["evt-fire"]);
-  assert.equal(cleared.ids["소방시설 작동점검"], undefined);
-  assert.equal(cleared.error, "");
-  const again = await reconcileCalendar(api, [{
-    key: "소방시설 작동점검",
-    summary: "[현덕초등학교] 소방시설 작동점검",
-    date: "",
-    description: "설명",
-  }], cleared.ids);
-  assert.deepEqual(removed, ["evt-fire"]);
-  assert.equal(again.updated, 0);
-});
-
-test("목록에서 빠진 법정 항목 일정은 번호나 앱 표시로 지운다", async () => {
-  const events = new Map<string, { id: string; key: string; body?: CalendarBody }>();
-  events.set("evt-check", { id: "evt-check", key: "안전점검의 날" });
-  events.set("evt-stored", { id: "evt-stored", key: "승강기 안전점검" });
-  events.set("evt-listed", { id: "evt-listed", key: "저수조 청소·수질검사" });
-  const api: CalendarApi = {
-    async insert(body) {
-      const id = "evt-new";
-      events.set(id, { id, key: body.extendedProperties.private.key, body });
-      return id;
-    },
-    async patch(id, body) {
-      const found = events.get(id);
-      if (!found) return null;
-      events.set(id, { id, key: body.extendedProperties.private.key, body });
-      return id;
-    },
-    async remove(id) { events.delete(id); },
-    async findByKey(key) {
-      for (const event of events.values()) if (event.key === key) return event.id;
-      return null;
-    },
-    async listAppEvents() {
-      return [...events.values()].map((event) => ({ id: event.id, key: event.key }));
-    },
-  };
-  const result = await reconcileCalendar(api, [{
-    key: "안전점검의 날",
-    summary: "[현덕초등학교] 안전점검의 날",
-    date: "2027-01-04",
-    description: "설명",
-    recurrence: ["RRULE:FREQ=MONTHLY;BYMONTHDAY=4"],
-  }], { "안전점검의 날": "evt-check", "승강기 안전점검": "evt-stored" });
-  assert.equal(events.has("evt-stored"), false);
-  assert.equal(events.has("evt-listed"), false);
-  assert.equal(events.has("evt-check"), true);
-  assert.equal(result.ids["승강기 안전점검"], undefined);
-  assert.equal(result.ids["저수조 청소·수질검사"], undefined);
-  assert.equal(result.ids["안전점검의 날"], "evt-check");
-  assert.equal(result.error, "");
-});
-
-test("저장된 일정은 종일로 옮기고 410이면 새로 만들며 목록이 멈춰도 끝난다", async () => {
-  const bodies: CalendarBody[] = [];
-  const fetchImpl = async (input: string, init?: RequestInit) => {
-    const method = init?.method || "GET";
-    const id = decodeURIComponent(input).split("/events/")[1]?.split("?")[0] || "";
-    if (method === "PATCH" && id === "k37ajlnn92b1kkefu3c1kts80s") {
-      bodies.push(JSON.parse(String(init.body)) as CalendarBody);
-      return new Response(JSON.stringify({ id }), { status: 200 });
-    }
-    if (method === "PATCH" && id === "gone-id") return new Response("", { status: 410 });
-    if (method === "POST") return new Response(JSON.stringify({ id: "new-fire" }), { status: 200 });
-    if (method === "GET") return new Response(JSON.stringify({ items: [] }), { status: 200 });
-    return new Response("{}", { status: 500 });
-  };
-  const client = googleCalendarClient("tok", fetchImpl);
-  const item = {
-    key: "소방시설 작동점검",
-    summary: "[테스트초_그록점검] 소방시설 작동점검",
-    date: "2027-01-15",
-    description: "학교안전점검 앱에서 추가한 일정",
-  };
-  const moved = await reconcileCalendar(client, [item], { "소방시설 작동점검": "k37ajlnn92b1kkefu3c1kts80s" });
-  assert.equal(moved.ids["소방시설 작동점검"], "k37ajlnn92b1kkefu3c1kts80s");
-  assert.equal(moved.error, "");
-  assert.equal(bodies[0]?.start.date, "2027-01-15");
-  assert.equal(bodies[0]?.end.date, "2027-01-16");
-  const replaced = await reconcileCalendar(client, [item], { "소방시설 작동점검": "gone-id" });
-  assert.equal(replaced.ids["소방시설 작동점검"], "new-fire");
-  assert.equal(replaced.error, "");
-  let listed = false;
-  const hanging: CalendarApi = {
-    async insert() { throw new Error("insert"); },
-    async patch(_id, body) {
-      bodies.push(body);
-      return "k37ajlnn92b1kkefu3c1kts80s";
-    },
-    async remove() { throw new Error("remove"); },
-    async findByKey() { throw new Error("find"); },
-    async listAppEvents() {
-      listed = true;
-      return new Promise(() => {});
-    },
-  };
-  const started = Date.now();
-  const hung = await reconcileCalendar(hanging, [{ ...item, date: "2027-01-20" }], { "소방시설 작동점검": "k37ajlnn92b1kkefu3c1kts80s" }, undefined, { listTimeoutMs: 30 });
-  assert.equal(listed, true);
-  assert.ok(Date.now() - started < 1000);
-  assert.equal(hung.ids["소방시설 작동점검"], "k37ajlnn92b1kkefu3c1kts80s");
-  assert.equal(bodies.at(-1)?.start.date, "2027-01-20");
-  assert.equal(bodies.at(-1)?.end.date, "2027-01-21");
-  const denied: CalendarApi = {
-    async insert() { return "should-not"; },
-    async patch() { throw new Error("calendar-auth"); },
-    async remove() { return undefined; },
-    async findByKey() { return null; },
-    async listAppEvents() { return []; },
-  };
-  await assert.rejects(reconcileCalendar(denied, [item], { "소방시설 작동점검": "old" }));
-  assert.equal(isCalendarAuthError(new Error("calendar-auth")), true);
-  assert.equal(isCalendarAuthFailure(401), true);
-  assert.equal(isCalendarAuthFailure(403, "insufficientPermissions"), true);
-  assert.equal(isCalendarAuthFailure(403, "rateLimitExceeded"), false);
-  assert.equal(isCalendarAuthFailure(403, ""), false);
-  const kept = withCalendarEventIds({ schoolName: "테스트초", checkDay: 4, calendarEventIds: { "안전점검의 날": "old" } }, { "안전점검의 날": "new" });
-  assert.equal(kept.schoolName, "테스트초");
-  assert.equal(kept.checkDay, 4);
-  assert.equal(kept.calendarEventIds["안전점검의 날"], "new");
-  const patchedIds: string[] = [];
-  const mixedFetch = async (input: string, init?: RequestInit) => {
-    const method = init?.method || "GET";
-    if (method === "GET") return new Response(JSON.stringify({ items: [] }), { status: 200 });
-    if (method === "PATCH" && input.includes("rate-id")) {
-      patchedIds.push("rate-id");
-      return new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded" }] } }), { status: 403 });
-    }
-    if (method === "PATCH" && input.includes("ok-id")) {
-      patchedIds.push("ok-id");
-      const body = JSON.parse(String(init?.body)) as CalendarBody;
-      assert.equal(body.start.date, "2027-01-20");
-      return new Response(JSON.stringify({ id: "ok-id" }), { status: 200 });
-    }
-    return new Response("{}", { status: 500 });
-  };
-  const partial = await reconcileCalendar(googleCalendarClient("tok", mixedFetch), [
-    { key: "소방시설 작동점검", summary: "[테스트초] 소방시설 작동점검", date: "2027-01-15", description: "설명" },
-    { key: "가스시설 안전점검", summary: "[테스트초] 가스시설 안전점검", date: "2027-01-20", description: "설명" },
-  ], { "소방시설 작동점검": "rate-id", "가스시설 안전점검": "ok-id" });
-  assert.deepEqual(patchedIds, ["rate-id", "ok-id"]);
-  assert.equal(partial.ids["소방시설 작동점검"], "rate-id");
-  assert.equal(partial.ids["가스시설 안전점검"], "ok-id");
-  assert.equal(partial.error, CALENDAR_FAIL);
-});
-
-test("캘린더에서 이미 없는 일정 410은 지운 것으로 본다", async () => {
-  const deleted: string[] = [];
-  const fetchImpl = async (input: string, init?: RequestInit) => {
-    const decoded = decodeURIComponent(input);
-    if (init?.method === "DELETE") {
-      deleted.push(input);
-      return new Response("", { status: 410 });
-    }
-    if (decoded.includes("key=")) return new Response(JSON.stringify({ items: [{ id: "evt-cleared" }] }), { status: 200 });
-    if (decoded.includes("privateExtendedProperty")) {
-      return new Response(JSON.stringify({
-        items: [{ id: "evt-gone", extendedProperties: { private: { app: "school-safety", key: "없어진 점검" } } }],
-      }), { status: 200 });
-    }
-    return new Response("{}", { status: 500 });
-  };
-  const client = googleCalendarClient("tok", fetchImpl);
-  await client.remove("already-gone");
-  const result = await reconcileCalendar(client, [{
-    key: "소방시설 작동점검",
-    summary: "[현덕초등학교] 소방시설 작동점검",
-    date: "",
-    description: "설명",
-  }], {});
-  assert.equal(result.error, "");
-  assert.equal(result.ids["소방시설 작동점검"], undefined);
-  assert.equal(result.ids["없어진 점검"], undefined);
-  assert.ok(deleted.some((url) => url.includes("evt-cleared")));
-  assert.ok(deleted.some((url) => url.includes("evt-gone")));
-});
-
-test("비운 날짜의 중복 일정은 지우고 다른 학교 일정은 남긴다", async () => {
-  const events = new Map<string, { id: string; key: string; school?: string; summary?: string }>();
-  events.set("ours-1", { id: "ours-1", key: "소방시설 작동점검", school: "sheet-a", summary: "[현덕초등학교] 소방시설 작동점검" });
-  events.set("ours-2", { id: "ours-2", key: "소방시설 작동점검", school: "sheet-a", summary: "[현덕초등학교] 소방시설 작동점검" });
-  events.set("legacy", { id: "legacy", key: "가스시설 안전점검", summary: "[현덕초등학교] 가스시설 안전점검" });
-  events.set("other", { id: "other", key: "소방시설 작동점검", school: "sheet-b", summary: "[다른초등학교] 소방시설 작동점검" });
-  events.set("other-legacy", { id: "other-legacy", key: "가스시설 안전점검", summary: "[다른초등학교] 가스시설 안전점검" });
-  const api: CalendarApi = {
-    async insert(body) {
-      const id = "evt-new";
-      events.set(id, { id, key: body.extendedProperties.private.key, school: body.extendedProperties.private.school, summary: body.summary });
-      return id;
-    },
-    async patch(id, body) {
-      const found = events.get(id);
-      if (!found) return null;
-      events.set(id, { id, key: body.extendedProperties.private.key, school: body.extendedProperties.private.school, summary: body.summary });
-      return id;
-    },
-    async remove(id) { events.delete(id); },
-    async findByKey() { return "other"; },
-    async listAppEvents() {
-      return [...events.values()];
-    },
-  };
-  const scope = { schoolId: "sheet-a", schoolName: "현덕초등학교" };
-  const cleared = await reconcileCalendar(api, [{
-    key: "소방시설 작동점검",
-    summary: "[현덕초등학교] 소방시설 작동점검",
-    date: "",
-    description: "설명",
-  }, {
-    key: "안전점검의 날",
-    summary: "[현덕초등학교] 안전점검의 날",
-    date: "2027-01-04",
-    description: "설명",
-  }], { "소방시설 작동점검": "ours-1" }, scope);
-  assert.equal(events.has("ours-1"), false);
-  assert.equal(events.has("ours-2"), false);
-  assert.equal(events.has("legacy"), false);
-  assert.equal(events.has("other"), true);
-  assert.equal(events.has("other-legacy"), true);
-  assert.equal(cleared.ids["소방시설 작동점검"], undefined);
-  assert.equal(cleared.ids["안전점검의 날"], "evt-new");
-  assert.equal(events.get("evt-new")?.school, "sheet-a");
-  assert.equal(cleared.error, "");
-});
-
-test("일정 삭제가 실패하면 일정 번호를 남긴다", async () => {
-  const api: CalendarApi = {
-    async insert() { throw new Error("insert"); },
-    async patch() { return null; },
-    async remove() { throw new Error("calendar"); },
-    async findByKey() { return "evt-1"; },
-    async listAppEvents() { return [{ id: "evt-1", key: "소방시설 작동점검", summary: "[현덕초등학교] 소방시설 작동점검" }]; },
-  };
-  const result = await reconcileCalendar(api, [{
-    key: "소방시설 작동점검",
-    summary: "[현덕초등학교] 소방시설 작동점검",
-    date: "",
-    description: "설명",
-  }], { "소방시설 작동점검": "evt-1" });
-  assert.equal(result.ids["소방시설 작동점검"], "evt-1");
-  assert.equal(result.error, CALENDAR_FAIL);
-});
-
-test("캘린더는 워크스페이스 도메인이 있는 학교 계정에서만 켠다", () => {
+test("학교 구글 계정은 워크스페이스 도메인이 있을 때만 학교 계정이다", () => {
   const school = profileFromUserInfo({ email: "Kim@Happy.School.kr", name: "김민지", hd: "happy.school.kr" });
   assert.equal(school.email, "kim@happy.school.kr");
   assert.equal(school.hd, "happy.school.kr");
@@ -2312,27 +1956,11 @@ test("캘린더는 워크스페이스 도메인이 있는 학교 계정에서만
   assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@gmail.com", hd: "gmail.com" })), false);
   assert.equal(isSchoolGoogleAccount(profileFromUserInfo({ email: "a@googlemail.com", hd: "googlemail.com" })), false);
   assert.equal(isSchoolGoogleAccount(null), false);
-  assert.equal(calendarSyncActive(true, school), true);
-  assert.equal(calendarSyncActive(true, personal), false);
-  assert.equal(calendarSyncActive(false, school), false);
   const demoSchool = demoUserForQuery({ email: "safety.admin@gmail.com", hd: "demo-school.kr" }, new URLSearchParams("demo=1"));
   const demoPersonal = demoUserForQuery({ email: "safety.admin@gmail.com", hd: "demo-school.kr" }, new URLSearchParams("demo=1&demoAccount=personal"));
   assert.equal(demoSchool.hd, "demo-school.kr");
   assert.equal(isSchoolGoogleAccount(demoSchool), true);
   assert.equal(demoPersonal.hd, "");
-  assert.equal(calendarSyncActive(true, demoPersonal), false);
-});
-
-test("조용한 캘린더 권한 갱신이 실패하면 자동 등록을 끈다", () => {
-  const next = disableCalendarSync({
-    calendarSync: true,
-    calendarEventIds: { "안전점검의 날": "evt-1" },
-    schoolName: "현덕초등학교",
-  });
-  assert.equal(next.calendarSync, false);
-  assert.equal(next.calendarEventIds["안전점검의 날"], "evt-1");
-  assert.equal(next.schoolName, "현덕초등학교");
-  assert.equal(CALENDAR_DENIED, "캘린더 권한을 받지 못했어요. 대신 일정 옆 「캘린더에 추가」 버튼을 써 주세요.");
 });
 
 test("점검자 이름, 사용 금지, 처리 순서, 분야, 담당 장소, 처리 방법 수를 맞춘다", () => {
@@ -2619,14 +2247,6 @@ test("법정점검 예정일은 확정된 2000–2100년 날짜만 저장하고 
   assert.equal(legalDateDraft({ focused: false, saved: "2027-01-15", draft: "0027-01-15" }), "2027-01-15");
   assert.equal(legalCalendarDate("0027-01-10"), "");
   assert.equal(legalCalendarDate("2027-01-10"), "2027-01-10");
-  const url = new URL(calendarTemplateUrl({
-    schoolName: "테스트초등학교",
-    itemName: "소방시설 작동점검",
-    date: legalCalendarDate("2027-01-10"),
-    appUrl: "https://battlecruse.github.io/school-safety-app/",
-    authuser: "admin@school.kr",
-  }));
-  assert.equal(url.searchParams.get("dates"), "20270110/20270111");
 
   const calls: Array<() => void> = [];
   const schedule = createLatestSchedule<string>(400, {
@@ -2720,10 +2340,7 @@ test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계
     assert.equal(interactive.prompt, "consent");
     assert.equal(interactive.login_hint, "kim@school.kr");
   }
-  assert.deepEqual(calendarAuthSteps({ tokenValid: true, allowPrompt: true }), ["reuse"]);
-  assert.deepEqual(calendarAuthSteps({ tokenValid: false, allowPrompt: false }), ["silent"]);
-  assert.deepEqual(calendarAuthSteps({ tokenValid: false, allowPrompt: true }), ["silent", "consent"]);
-  assert.equal(LOGIN_SCOPES.includes(CALENDAR_EVENTS_SCOPE), false);
+  assert.equal(LOGIN_SCOPES.some((scope) => scope.includes("calendar")), false);
   assert.equal(SILENT_AUTH_MS <= 5000, true);
   const now = Date.parse("2026-12-14T00:00:00Z");
   const stored = {
@@ -2733,23 +2350,14 @@ test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계
     calendarExpiry: now + 10 * 60_000,
   };
   assert.equal(usableStoredAccess(stored, now).accessToken, "drive-token");
-  assert.equal(usableStoredAccess(stored, now).calendarToken, "cal-token");
-  assert.equal(usableStoredAccess({ ...stored, expiry: now + 30_000 }, now).accessToken, "");
+  assert.equal(usableStoredAccess({ accessToken: stored.accessToken, expiry: now + 30_000 }, now).accessToken, "");
   assert.equal(parseStoredAccess("not-json").accessToken, "");
   const raw = JSON.stringify(stored);
-  assert.equal(parseStoredAccess(raw).calendarToken, "cal-token");
-  assert.equal(mergeStoredAccess({ accessToken: "", expiry: 0, calendarToken: "", calendarExpiry: 0 }, stored, now).accessToken, "drive-token");
-  assert.equal(mergeStoredAccess({ accessToken: "", expiry: 0, calendarToken: "", calendarExpiry: 0 }, stored, now).calendarToken, "cal-token");
-  const memoryOnly = mergeStoredAccess({ accessToken: "memory", expiry: now + 10 * 60_000, calendarToken: "", calendarExpiry: 0 }, stored, now);
+  assert.equal(parseStoredAccess(raw).accessToken, "drive-token");
+  assert.equal("calendarToken" in parseStoredAccess(raw), false);
+  assert.equal(mergeStoredAccess({ accessToken: "", expiry: 0 }, { accessToken: stored.accessToken, expiry: stored.expiry }, now).accessToken, "drive-token");
+  const memoryOnly = mergeStoredAccess({ accessToken: "memory", expiry: now + 10 * 60_000 }, { accessToken: stored.accessToken, expiry: stored.expiry }, now);
   assert.equal(memoryOnly.accessToken, "memory");
-  assert.equal(memoryOnly.calendarToken, "");
-  const replaced = mergeStoredAccess(
-    { accessToken: "", expiry: 0, calendarToken: "cal-old", calendarExpiry: now + 10 * 60_000 },
-    stored,
-    now,
-  );
-  assert.equal(replaced.accessToken, "drive-token");
-  assert.equal(replaced.calendarToken, "cal-token");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: true, loginHint: "" }), "enter");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: false, loginHint: "kim@school.kr" }), "silent");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: false, loginHint: "" }), "welcome");

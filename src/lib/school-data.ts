@@ -1,7 +1,6 @@
 import { isPlaceGuideId, suggestGuideArea } from "@/data/inspectionGuide";
 import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { faultFieldName } from "./fault-field";
-import { parseEventIds } from "./calendar";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
@@ -129,9 +128,24 @@ const SETTING_HELP: Record<string, string> = {
   미리보기방식: "셀이미지는 시트 안 비공개 그림입니다. 이 앱은 링크 사진만 지원합니다.",
   연도표시: "school=학년도(3월), cal=연도(1월).",
   본인확인: "phone4=연락처 뒤 4자리, pin=담당자별 PIN.",
-  캘린더자동등록: "Y면 저장할 때 관리자 캘린더에 일정을 반영합니다. 기본은 꺼짐.",
-  캘린더일정ID: "앱이 만든 캘린더 일정 번호. 비우면 항목 표시로 다시 찾습니다.",
+  캘린더자동등록: "예전 값입니다. 앱은 사용하지 않습니다.",
+  캘린더일정ID: "예전 값입니다. 앱은 사용하지 않습니다.",
 };
+
+function parseEventIds(raw: string): Record<string, string> {
+  if (!raw.trim()) return {};
+  try {
+    const data = JSON.parse(raw) as unknown;
+    if (!data || typeof data !== "object" || Array.isArray(data)) return {};
+    const ids: Record<string, string> = {};
+    Object.entries(data).forEach(([key, value]) => {
+      if (key && typeof value === "string" && value.trim()) ids[key] = value.trim();
+    });
+    return ids;
+  } catch {
+    return {};
+  }
+}
 
 export type Api = { token: string; fetchImpl?: Fetcher };
 
