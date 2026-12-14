@@ -266,7 +266,9 @@ function rowRoom(row: HTMLTableRowElement, root: HTMLElement, pageCss: number, s
   const room = pageStart > 0 ? Math.max(240, pageCss - used) : pageCss;
   const nextCut = starts.find((cut) => cut > top + 1) ?? pageStart + room;
   const line = Math.max(12, ...[...row.cells].map((cell) => lineBox(cell)));
-  return { ...chunkHeights(Math.max(line, nextCut - top), Math.max(240, pageCss - headerReserve(row)), line), line };
+  const pageBody = Math.max(240, pageCss - headerReserve(row));
+  const left = Math.max(line, nextCut - top);
+  return { ...chunkHeights(left, pageBody, line), line, pageBody, left };
 }
 
 function continuationRow(row: HTMLTableRowElement, placeAt: number, placeName: string) {
@@ -307,7 +309,15 @@ function tallestText(row: HTMLTableRowElement, flowing: boolean[]) {
   return best;
 }
 
-export function splitOneRow(row: HTMLTableRowElement, first: number, later: number) {
+function joinPiece(prev: string, extra: string) {
+  const head = prev.replace(/\s+$/g, "");
+  const tail = extra.replace(/^\s+/g, "");
+  if (!head) return tail;
+  if (!tail) return head;
+  return `${head} ${tail}`;
+}
+
+export function splitOneRow(row: HTMLTableRowElement, first: number, later: number, bounds?: { pageBody?: number; left?: number }) {
   const cells = [...row.cells];
   if (!cells.length) return;
   const placeAt = placeColumn(row);
@@ -385,6 +395,40 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
       }
     }
   }
+  const pageBody = bounds?.pageBody ?? later;
+  const left = bounds?.left ?? first;
+  for (let index = 0; index < rows.length; index += 1) {
+    const current = rows[index];
+    if (!current?.isConnected) continue;
+    const limit = index === 0 && current.offsetHeight <= left ? left : pageBody;
+    while (rows[index + 1]?.isConnected) {
+      const next = rows[index + 1];
+      if (!next) break;
+      const snapshot = flowing.map((on, cell) => ({
+        on,
+        current: current.cells[cell]?.textContent || "",
+        next: next.cells[cell]?.textContent || "",
+      }));
+      let moved = false;
+      snapshot.forEach((item, cell) => {
+        if (!item.on || !item.next.trim()) return;
+        const target = current.cells[cell];
+        if (!target) return;
+        target.textContent = joinPiece(item.current, item.next);
+        moved = true;
+      });
+      if (!moved || current.offsetHeight > limit) {
+        snapshot.forEach((item, cell) => {
+          if (!item.on) return;
+          if (current.cells[cell]) current.cells[cell].textContent = item.current;
+          if (next.cells[cell]) next.cells[cell].textContent = item.next;
+        });
+        break;
+      }
+      next.remove();
+      rows.splice(index + 1, 1);
+    }
+  }
   rows.slice(1).forEach((extra) => {
     if (flowing.every((on, index) => !on || !(extra.cells[index]?.textContent || "").trim())) extra.remove();
   });
@@ -415,12 +459,12 @@ export function splitTallRows(root: HTMLElement, pageCss: number) {
     const tall = sheetRows(root).find((row) => {
       if (stuck.has(row)) return false;
       const room = rowRoom(row, root, pageCss, starts, blocks);
-      return row.offsetHeight > room.later + 8;
+      return row.offsetHeight > room.pageBody + 1;
     });
     if (!tall) return;
     const before = tall.offsetHeight;
     const room = rowRoom(tall, root, pageCss, starts, blocks);
-    splitOneRow(tall, room.first, room.later);
+    splitOneRow(tall, room.first, room.later, { pageBody: room.pageBody, left: room.left });
     if (!tall.isConnected || tall.offsetHeight > before - 1) stuck.add(tall);
   }
 }

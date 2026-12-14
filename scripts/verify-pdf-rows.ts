@@ -148,3 +148,104 @@ test("마지막 줄의 짧은 단어를 옮겨도 높이가 그대로면 그 줄
     await browser.close();
   }
 });
+
+test("한 페이지에 들어가는 짧은 꼬리는 같은 행 조각에 합친다", async () => {
+  const source = await bundleSource();
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  try {
+    const bits = ["바닥", "마감", "들뜸", "미끄럼", "학생", "안전"];
+    const words = (target: number) => {
+      let text = "";
+      let index = 0;
+      while (text.length < target) text += `${bits[index++ % bits.length]} `;
+      return text.trim();
+    };
+    const memo = words(1315);
+    const fix = words(297);
+    const findsCss = `${css}
+      table.finds td{font-size:7.5pt}
+      th{background:#e4edf5;font-weight:700;text-align:center;padding-top:7px}
+    `;
+    await page.setContent(`<!doctype html><style>${findsCss}</style><div class="report-pdf-sheet"><table class="finds">${cols}${head}<tr data-pdf-block data-pdf-table="finds"><td class="num">1</td><td>정문</td><td>바닥</td><td>점검 항목</td><td class="num">◯</td><td>이상 없음</td><td class="nw">자체</td><td>해당 없음</td><td>완료</td><td></td></tr></table></div>`);
+    await page.evaluate(source);
+    const shortSame = await page.evaluate(() => {
+      const root = document.querySelector(".report-pdf-sheet") as HTMLElement;
+      const before = root.innerHTML;
+      (globalThis as unknown as { splitTallRows: (node: HTMLElement, pageCss: number) => void }).splitTallRows(root, 794 * (285 / 210));
+      return root.innerHTML === before;
+    });
+    assert.equal(shortSame, true);
+    await page.setContent(`<!doctype html><style>${findsCss}</style><div class="report-pdf-sheet"><table class="finds">${cols}${head}<tr class="x" data-pdf-block data-pdf-table="finds"><td class="num">8</td><td>본관 2층 화장실</td><td>바닥</td><td>점검 항목 확인</td><td class="num">✕</td><td>${memo}</td><td class="nw">자체수리</td><td>${fix}</td><td>완료</td><td class="pics">없음</td></tr></table></div>`);
+    await page.evaluate(source);
+    const result = await page.evaluate(() => {
+      const root = document.querySelector(".report-pdf-sheet") as HTMLElement;
+      const pageCss = 794 * (285 / 210);
+      (globalThis as unknown as { splitTallRows: (node: HTMLElement, pageCss: number) => void }).splitTallRows(root, pageCss);
+      const head = root.querySelector("tr[data-pdf-block='head']");
+      const headH = head?.getBoundingClientRect().height || 0;
+      const reserve = headH < 8 ? 40 : Math.min(72, Math.max(24, headH + 2));
+      const pageBody = Math.max(240, pageCss - reserve);
+      const body = [...root.querySelectorAll("tr[data-pdf-block]")].filter((row) => (row as HTMLElement).dataset.pdfBlock !== "head") as HTMLTableRowElement[];
+      const rows = body.map((row) => ({
+        name: row.cells[1]?.textContent || "",
+        h: row.offsetHeight,
+        memo: row.cells[5]?.textContent || "",
+        fix: row.cells[7]?.textContent || "",
+      }));
+      let foldable = false;
+      for (let index = 0; index < body.length - 1; index += 1) {
+        const current = body[index];
+        const next = body[index + 1];
+        if (!current || !next) continue;
+        const currentPlace = (current.cells[1]?.textContent || "").replace(/\s*\(계속\)\s*$/, "");
+        const nextPlace = (next.cells[1]?.textContent || "").replace(/\s*\(계속\)\s*$/, "");
+        if (currentPlace !== nextPlace) continue;
+        const cells = [5, 7];
+        const snapshot = cells.map((cell) => ({
+          cell,
+          current: current.cells[cell]?.textContent || "",
+          next: next.cells[cell]?.textContent || "",
+        }));
+        for (const item of snapshot) {
+          const extra = item.next.trim();
+          const target = current.cells[item.cell];
+          if (!extra || !target) continue;
+          const prev = item.current.trim();
+          target.textContent = prev ? `${prev} ${extra}` : extra;
+        }
+        if (current.offsetHeight <= pageBody + 1) foldable = true;
+        for (const item of snapshot) {
+          const target = current.cells[item.cell];
+          if (target) target.textContent = item.current;
+        }
+      }
+      return { pageBody, foldable, rows };
+    });
+    assert.equal(result.foldable, false);
+    assert.ok(result.rows.length >= 2);
+    for (const row of result.rows) assert.ok(row.h <= result.pageBody + 1, `${row.name} ${row.h} > ${result.pageBody}`);
+    const gotMemo = wordsOf(result.rows.map((row) => row.memo).join(" "));
+    const gotFix = wordsOf(result.rows.map((row) => row.fix).join(" "));
+    assert.deepEqual(gotMemo, wordsOf(memo));
+    assert.deepEqual(gotFix, wordsOf(fix));
+    for (let index = 0; index < result.rows.length - 1; index += 1) {
+      assert.match(result.rows[index]?.memo || "", /(바닥|마감|들뜸|미끄럼|학생|안전)$/);
+    }
+    let used = 0;
+    let pageNo = 0;
+    const onPage = new Map<string, number>();
+    for (const row of result.rows) {
+      if (used > 0 && used + row.h > result.pageBody + 1) {
+        pageNo += 1;
+        used = 0;
+      }
+      used += row.h;
+      const key = `${pageNo}:${row.name.replace(/\s*\(계속\)\s*$/, "")}`;
+      onPage.set(key, (onPage.get(key) || 0) + 1);
+    }
+    for (const [key, count] of onPage) assert.equal(count, 1, key);
+  } finally {
+    await browser.close();
+  }
+});
