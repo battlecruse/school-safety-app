@@ -280,7 +280,25 @@ function continuationRow(row: HTMLTableRowElement, placeAt: number, placeName: s
   return copy;
 }
 
-function moveWord(from: HTMLTableCellElement, to: HTMLTableCellElement, edge: "start" | "end") {
+function glueText(left: string, right: string, original: string) {
+  const head = left.replace(/\s+$/g, "");
+  const tail = right.replace(/^\s+/g, "");
+  if (!head) return tail;
+  if (!tail) return head;
+  let search = 0;
+  while (search < original.length) {
+    const at = original.indexOf(head, search);
+    if (at < 0) break;
+    const after = at + head.length;
+    if (original.startsWith(tail, after)) return `${head}${tail}`;
+    const gap = /^\s+/.exec(original.slice(after));
+    if (gap && original.startsWith(tail, after + gap[0].length)) return `${head} ${tail}`;
+    search = at + 1;
+  }
+  return `${head} ${tail}`;
+}
+
+function moveWord(from: HTMLTableCellElement, to: HTMLTableCellElement, edge: "start" | "end", original: string) {
   const src = from.textContent || "";
   const match = edge === "start" ? /^\s*\S+/.exec(src) : /(\s*\S+)\s*$/.exec(src);
   if (!match || match.index === undefined) return false;
@@ -288,7 +306,7 @@ function moveWord(from: HTMLTableCellElement, to: HTMLTableCellElement, edge: "s
   if (!word) return false;
   from.textContent = edge === "start" ? src.slice(match[0].length).trimStart() : src.slice(0, match.index).trimEnd();
   const prev = to.textContent || "";
-  to.textContent = edge === "start" ? (prev ? `${prev} ${word}` : word) : (prev ? `${word} ${prev}` : word);
+  to.textContent = edge === "start" ? glueText(prev, word, original) : glueText(word, prev, original);
   return true;
 }
 
@@ -309,12 +327,22 @@ function tallestText(row: HTMLTableRowElement, flowing: boolean[]) {
   return best;
 }
 
-function joinPiece(prev: string, extra: string) {
+function joinPiece(prev: string, extra: string, original: string, from: number) {
+  const text = glueText(prev, extra, original);
   const head = prev.replace(/\s+$/g, "");
   const tail = extra.replace(/^\s+/g, "");
-  if (!head) return tail;
-  if (!tail) return head;
-  return `${head} ${tail}`;
+  if (!head || !tail) return { text, next: from };
+  let search = Math.max(0, from);
+  while (search < original.length) {
+    const at = original.indexOf(head, search);
+    if (at < 0) break;
+    const after = at + head.length;
+    if (original.startsWith(tail, after)) return { text, next: after + tail.length };
+    const gap = /^\s+/.exec(original.slice(after));
+    if (gap && original.startsWith(tail, after + gap[0].length)) return { text, next: after + gap[0].length + tail.length };
+    search = at + 1;
+  }
+  return { text, next: from };
 }
 
 export function splitOneRow(row: HTMLTableRowElement, first: number, later: number, bounds?: { pageBody?: number; left?: number }) {
@@ -367,7 +395,7 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
       if (!from || !to) break;
       const before = current.offsetHeight;
       const snapshot = { from: from.textContent || "", to: to.textContent || "" };
-      if (!moveWord(from, to, "end")) break;
+      if (!moveWord(from, to, "end", source[cellIndex] || "")) break;
       if (shrinkStep(before, current.offsetHeight) === "undo") {
         from.textContent = snapshot.from;
         to.textContent = snapshot.to;
@@ -387,7 +415,7 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
       const to = current.cells[cellIndex];
       if (!from || !to) break;
       const snapshot = { from: from.textContent || "", to: to.textContent || "" };
-      if (!moveWord(from, to, "start")) break;
+      if (!moveWord(from, to, "start", source[cellIndex] || "")) break;
       if (current.offsetHeight > budget) {
         from.textContent = snapshot.from;
         to.textContent = snapshot.to;
@@ -397,6 +425,7 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
   }
   const pageBody = bounds?.pageBody ?? later;
   const left = bounds?.left ?? first;
+  const originAt = source.map(() => 0);
   for (let index = 0; index < rows.length; index += 1) {
     const current = rows[index];
     if (!current?.isConnected) continue;
@@ -409,12 +438,15 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
         current: current.cells[cell]?.textContent || "",
         next: next.cells[cell]?.textContent || "",
       }));
+      const joined = source.map(() => 0);
       let moved = false;
       snapshot.forEach((item, cell) => {
         if (!item.on || !item.next.trim()) return;
         const target = current.cells[cell];
         if (!target) return;
-        target.textContent = joinPiece(item.current, item.next);
+        const piece = joinPiece(item.current, item.next, source[cell] || "", originAt[cell] || 0);
+        target.textContent = piece.text;
+        joined[cell] = piece.next;
         moved = true;
       });
       if (!moved || current.offsetHeight > limit) {
@@ -425,6 +457,9 @@ export function splitOneRow(row: HTMLTableRowElement, first: number, later: numb
         });
         break;
       }
+      joined.forEach((nextAt, cell) => {
+        if (snapshot[cell]?.on) originAt[cell] = nextAt;
+      });
       next.remove();
       rows.splice(index + 1, 1);
     }

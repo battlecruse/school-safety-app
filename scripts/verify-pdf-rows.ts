@@ -249,3 +249,27 @@ test("한 페이지에 들어가는 짧은 꼬리는 같은 행 조각에 합친
     await browser.close();
   }
 });
+
+test("공백 없이 잘린 꼬리를 다시 붙일 때 띄어쓰기를 넣지 않는다", async () => {
+  const source = await bundleSource();
+  const browser = await chromium.launch({ headless: true });
+  const page = await browser.newPage();
+  try {
+    const token = `가${"나".repeat(180)}다`;
+    const tightCss = `${css} td{overflow-wrap:anywhere;word-break:break-all}`;
+    await page.setContent(`<!doctype html><style>${tightCss}</style><div class="report-pdf-sheet"><table class="finds">${cols}${head}<tr data-pdf-block data-pdf-table="finds"><td class="num">1</td><td>주소</td><td>바닥</td><td>점검 항목</td><td class="num">✕</td><td>${token}</td><td class="nw">자체</td><td>확인</td><td>완료</td><td></td></tr></table></div>`);
+    await page.evaluate(source);
+    const result = await page.evaluate(() => {
+      const row = document.querySelector("tr[data-pdf-block]:not([data-pdf-block='head'])") as HTMLTableRowElement;
+      const full = row.offsetHeight;
+      (globalThis as unknown as { splitOneRow: (row: HTMLTableRowElement, first: number, later: number, bounds?: { pageBody?: number; left?: number }) => void }).splitOneRow(row, 160, 160, { pageBody: 4000, left: 4000 });
+      const rows = [...document.querySelectorAll("tr[data-pdf-block]")].filter((item) => (item as HTMLElement).dataset.pdfBlock !== "head") as HTMLTableRowElement[];
+      return { full, memos: rows.map((item) => item.cells[5]?.textContent || "") };
+    });
+    assert.ok(result.full > 160, `전체 높이 ${result.full}`);
+    assert.equal(result.memos.join(""), token);
+    for (const memo of result.memos) assert.equal(memo.includes(" "), false);
+  } finally {
+    await browser.close();
+  }
+});
