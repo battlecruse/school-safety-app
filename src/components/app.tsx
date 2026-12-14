@@ -4,8 +4,10 @@ import { useCallback, useEffect, useRef, useState, type ReactNode } from "react"
 import {
   abandonTokenRequest,
   beginConsent,
+  browserDisconnectPlan,
   calendarAccessToken,
   clearCalendarAccess,
+  clearLoginHint,
   clearToken,
   CONNECTION_KEY,
   calendarSyncActive,
@@ -1032,16 +1034,27 @@ function useSchoolApp(): AppModel {
     },
     disconnect: async () => {
       if (!(await askConfirm({ title: "연결을 끊을까요?", body: "이 브라우저에서만 연결을 끊어요. 드라이브의 기록은 지우지 않아요.", ok: "연결 끊기", danger: true }))) return;
+      const leaving = browserDisconnectPlan();
+      adminRef.current = false;
+      if (leaving.clearTokens) clearToken();
+      if (leaving.clearLoginHint) {
+        try { clearLoginHint(localStorage); } catch { /* 힌트를 지우지 못해도 연결은 끊습니다. */ }
+      }
       if (bag.current.demo) {
         leaveDemo();
         return;
       }
-      writeConnection(null);
+      if (leaving.clearConnection) writeConnection(null);
       bag.current.connection = null;
+      bag.current.user = null;
       setConnection(null);
-      clearAdminUntil();
+      setUser(null);
+      if (leaving.clearAdminSession) clearAdminUntil();
       setAdminMode(false);
-      setPhase(bag.current.user ? "choose" : "welcome");
+      setTab("home");
+      setError(null);
+      setNotice(null);
+      setPhase(leaving.phase);
     },
     createSchool,
     openFound,

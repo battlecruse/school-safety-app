@@ -49,6 +49,23 @@ export function writeLoginHint(storage: { setItem(key: string, value: string): v
   storage.setItem(LOGIN_HINT_KEY, hint);
 }
 
+export function clearLoginHint(storage: { removeItem(key: string): void }) {
+  storage.removeItem(LOGIN_HINT_KEY);
+}
+
+/** 이 브라우저의 학교 연결만 끊습니다. 드라이브 기록과 캘린더 일정은 건드리지 않습니다. */
+export function browserDisconnectPlan() {
+  return {
+    phase: "welcome" as const,
+    clearConnection: true,
+    clearTokens: true,
+    clearAdminSession: true,
+    clearLoginHint: true,
+    keepDriveRecords: true,
+    keepCalendarEvents: true,
+  };
+}
+
 export type StoredAccess = {
   accessToken: string;
   expiry: number;

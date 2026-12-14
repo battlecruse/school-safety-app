@@ -488,12 +488,16 @@ function pct(locations: Location[], records: Fault[], checkDay: number, mine: st
 }
 
 function NameGate({ onPick }: { onPick: () => void }) {
+  const app = useApp();
   return (
     <section className="rounded-2xl bg-card p-6 text-center shadow-sm">
       <p className="text-3xl"><Shield size={32} strokeWidth={2} className="mx-auto" aria-hidden /></p>
       <h2 className="mt-2 text-lg font-semibold">안녕하세요, 선생님</h2>
       <p className="mt-2 text-sm text-muted-foreground">이름과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요.</p>
       <Button className="mt-4" onClick={onPick}>내 점검 시작하기</Button>
+      <p className="note">
+        <button className="linkb" type="button" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</button>
+      </p>
     </section>
   );
 }
@@ -634,6 +638,11 @@ function Home({
         <button className="manb" type="button" onClick={onManual}><BookOpen size={18} strokeWidth={2} aria-hidden /> 사용설명서</button>
         <button className="manb" type="button" onClick={onGuide}><ClipboardList size={18} strokeWidth={2} aria-hidden /> 점검 안내</button>
       </div>
+      {app.adminMode ? null : (
+        <p className="note" style={{ textAlign: "center" }}>
+          <button className="linkb" type="button" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</button>
+        </p>
+      )}
     </div>
   );
 }
@@ -2174,6 +2183,11 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <p className="note">{APP_NAME}</p>
         <p className="note">버전 {shortVersion()}</p>
         {DEVELOPER_NAME.trim() ? <p className="note">만든 사람 · {DEVELOPER_NAME.trim()}</p> : null}
+      </section>
+      <section className="card">
+        <h4>이 브라우저</h4>
+        <p className="note">이 브라우저에서만 학교 연결을 끊어요. 드라이브의 기록과 캘린더 일정은 지우지 않아요.</p>
+        <Button className="mt-3" variant="outline" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</Button>
       </section>
       </details>
       <Modal open={confirmClean} title="사진을 휴지통으로 옮길까요?" onClose={() => setConfirmClean(false)}>

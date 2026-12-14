@@ -27,7 +27,10 @@ import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, shrinkStep, spli
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
 import {
+  browserDisconnectPlan,
   calendarAuthSteps,
+  clearLoginHint,
+  CONNECTION_KEY,
   calendarSyncActive,
   demoUserForQuery,
   DRIVE_FILE_SCOPE,
@@ -2500,6 +2503,41 @@ test("화면 이동은 관리자 세션을 지우지 않는다", () => {
     assert.match(slice, /clearAdminUntil/);
   }
   assert.match(appSource, /adminRestored/);
+  const disconnectAt = appSource.indexOf("disconnect: async");
+  const disconnectSlice = appSource.slice(disconnectAt, disconnectAt + 1600);
+  assert.match(disconnectSlice, /browserDisconnectPlan/);
+  assert.match(disconnectSlice, /clearToken/);
+  assert.match(disconnectSlice, /writeConnection\(null\)/);
+  assert.match(disconnectSlice, /clearAdminUntil/);
+  assert.equal(disconnectSlice.includes("reconcileCalendar"), false);
+  assert.equal(disconnectSlice.includes("trashOld"), false);
+  assert.equal(facility.includes("이 브라우저에서 학교 연결 끊기"), true);
+  assert.equal(facility.includes("app.disconnect()"), true);
+  const entry = readFileSync(new URL("../src/components/entry-views.tsx", import.meta.url), "utf8");
+  assert.equal(entry.includes("이 브라우저에서 학교 연결 끊기"), true);
+  const plan = browserDisconnectPlan();
+  assert.equal(plan.phase, "welcome");
+  assert.equal(plan.clearConnection, true);
+  assert.equal(plan.clearTokens, true);
+  assert.equal(plan.clearAdminSession, true);
+  assert.equal(plan.keepDriveRecords, true);
+  assert.equal(plan.keepCalendarEvents, true);
+  const store = new Map<string, string>([
+    [CONNECTION_KEY, "{\"spreadsheetId\":\"sheet\"}"],
+    [TOKEN_STORE_KEY, "{\"accessToken\":\"tok\"}"],
+    [LOGIN_HINT_KEY, "teacher@school.test"],
+  ]);
+  const storage = {
+    getItem: (key: string) => store.get(key) ?? null,
+    setItem: (key: string, value: string) => { store.set(key, value); },
+    removeItem: (key: string) => { store.delete(key); },
+  };
+  if (plan.clearLoginHint) clearLoginHint(storage);
+  if (plan.clearConnection) storage.removeItem(CONNECTION_KEY);
+  if (plan.clearTokens) storage.removeItem(TOKEN_STORE_KEY);
+  assert.equal(storage.getItem(CONNECTION_KEY), null);
+  assert.equal(storage.getItem(TOKEN_STORE_KEY), null);
+  assert.equal(storage.getItem(LOGIN_HINT_KEY), null);
 });
 
 test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 칸을 바꾼다", () => {

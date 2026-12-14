@@ -127,6 +127,11 @@ export function ChooseView() {
             관리자 넘겨받기
           </Button>
         )}
+        {app.found.length ? (
+          <button className="hit44 w-full text-sm text-muted-foreground" type="button" onClick={() => void app.disconnect()}>
+            이 브라우저에서 학교 연결 끊기
+          </button>
+        ) : null}
       </div>
     </div>
   );
