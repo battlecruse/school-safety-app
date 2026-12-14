@@ -5,7 +5,7 @@ import { adminSessionActive, canOpenAdminTab, isSchoolOwner } from "../src/lib/a
 import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, isCalendarAuthError, monthlyRule, nextCheckDate, reconcileCalendar, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_EVENTS_SCOPE, CALENDAR_FAIL, calendarTemplateUrl, disableCalendarSync, googleCalendarClient, isCalendarAuthError, isCalendarAuthFailure, monthlyRule, nextCheckDate, reconcileCalendar, withCalendarEventIds, type CalendarApi, type CalendarBody } from "../src/lib/calendar";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -2167,6 +2167,38 @@ test("저장된 일정은 종일로 옮기고 410이면 새로 만들며 목록�
   };
   await assert.rejects(reconcileCalendar(denied, [item], { "소방시설 작동점검": "old" }));
   assert.equal(isCalendarAuthError(new Error("calendar-auth")), true);
+  assert.equal(isCalendarAuthFailure(401), true);
+  assert.equal(isCalendarAuthFailure(403, "insufficientPermissions"), true);
+  assert.equal(isCalendarAuthFailure(403, "rateLimitExceeded"), false);
+  assert.equal(isCalendarAuthFailure(403, ""), false);
+  const kept = withCalendarEventIds({ schoolName: "테스트초", checkDay: 4, calendarEventIds: { "안전점검의 날": "old" } }, { "안전점검의 날": "new" });
+  assert.equal(kept.schoolName, "테스트초");
+  assert.equal(kept.checkDay, 4);
+  assert.equal(kept.calendarEventIds["안전점검의 날"], "new");
+  const patchedIds: string[] = [];
+  const mixedFetch = async (input: string, init?: RequestInit) => {
+    const method = init?.method || "GET";
+    if (method === "GET") return new Response(JSON.stringify({ items: [] }), { status: 200 });
+    if (method === "PATCH" && input.includes("rate-id")) {
+      patchedIds.push("rate-id");
+      return new Response(JSON.stringify({ error: { errors: [{ reason: "rateLimitExceeded" }] } }), { status: 403 });
+    }
+    if (method === "PATCH" && input.includes("ok-id")) {
+      patchedIds.push("ok-id");
+      const body = JSON.parse(String(init?.body)) as CalendarBody;
+      assert.equal(body.start.date, "2027-01-20");
+      return new Response(JSON.stringify({ id: "ok-id" }), { status: 200 });
+    }
+    return new Response("{}", { status: 500 });
+  };
+  const partial = await reconcileCalendar(googleCalendarClient("tok", mixedFetch), [
+    { key: "소방시설 작동점검", summary: "[테스트초] 소방시설 작동점검", date: "2027-01-15", description: "설명" },
+    { key: "가스시설 안전점검", summary: "[테스트초] 가스시설 안전점검", date: "2027-01-20", description: "설명" },
+  ], { "소방시설 작동점검": "rate-id", "가스시설 안전점검": "ok-id" });
+  assert.deepEqual(patchedIds, ["rate-id", "ok-id"]);
+  assert.equal(partial.ids["소방시설 작동점검"], "rate-id");
+  assert.equal(partial.ids["가스시설 안전점검"], "ok-id");
+  assert.equal(partial.error, CALENDAR_FAIL);
 });
 
 test("캘린더에서 이미 없는 일정 410은 지운 것으로 본다", async () => {
@@ -2707,7 +2739,17 @@ test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계
   const raw = JSON.stringify(stored);
   assert.equal(parseStoredAccess(raw).calendarToken, "cal-token");
   assert.equal(mergeStoredAccess({ accessToken: "", expiry: 0, calendarToken: "", calendarExpiry: 0 }, stored, now).accessToken, "drive-token");
-  assert.equal(mergeStoredAccess({ accessToken: "memory", expiry: now + 10 * 60_000, calendarToken: "", calendarExpiry: 0 }, stored, now).accessToken, "memory");
+  assert.equal(mergeStoredAccess({ accessToken: "", expiry: 0, calendarToken: "", calendarExpiry: 0 }, stored, now).calendarToken, "cal-token");
+  const memoryOnly = mergeStoredAccess({ accessToken: "memory", expiry: now + 10 * 60_000, calendarToken: "", calendarExpiry: 0 }, stored, now);
+  assert.equal(memoryOnly.accessToken, "memory");
+  assert.equal(memoryOnly.calendarToken, "");
+  const replaced = mergeStoredAccess(
+    { accessToken: "", expiry: 0, calendarToken: "cal-old", calendarExpiry: now + 10 * 60_000 },
+    stored,
+    now,
+  );
+  assert.equal(replaced.accessToken, "drive-token");
+  assert.equal(replaced.calendarToken, "cal-token");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: true, loginHint: "" }), "enter");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: false, loginHint: "kim@school.kr" }), "silent");
   assert.equal(sessionEntryPlan({ online: true, demo: false, hasConnection: true, blockedQuery: false, tokenValid: false, loginHint: "" }), "welcome");

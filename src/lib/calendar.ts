@@ -151,6 +151,10 @@ export function parseEventIds(raw: string): Record<string, string> {
   }
 }
 
+export function withCalendarEventIds<T extends { calendarEventIds?: Record<string, string> }>(settings: T, ids: Record<string, string>): T {
+  return { ...settings, calendarEventIds: ids };
+}
+
 export function sameEventIds(left: Record<string, string>, right: Record<string, string>) {
   const keys = new Set([...Object.keys(left), ...Object.keys(right)]);
   for (const key of keys) {
@@ -173,6 +177,27 @@ const CALENDAR_LIST_MS = 5000;
 
 export function isCalendarAuthError(error: unknown) {
   return error instanceof Error && error.message === "calendar-auth";
+}
+
+/** 401과 권한 부족만 토큰을 다시 받을 이유로 봅니다. 호출 제한이나 한 일정의 403은 그 일정만 실패합니다. */
+export function isCalendarAuthFailure(status: number, reason = "") {
+  if (status === 401) return true;
+  if (status !== 403) return false;
+  const text = reason.toLowerCase();
+  if (!text || text.includes("rate") || text.includes("quota") || text.includes("service_disabled")) return false;
+  return text.includes("insufficient") || text.includes("scope") || text.includes("auth");
+}
+
+async function calendarError(res: Response): Promise<never> {
+  let reason = "";
+  try {
+    const data = (await res.json()) as { error?: { status?: string; errors?: { reason?: string }[] } };
+    reason = [data.error?.status || "", ...(data.error?.errors || []).map((item) => item.reason || "")].filter(Boolean).join(" ");
+  } catch {
+    reason = "";
+  }
+  if (isCalendarAuthFailure(res.status, reason)) throw new Error("calendar-auth");
+  throw new Error("calendar");
 }
 
 function listWithin(work: Promise<CalendarEventRef[]>, ms: number) {
@@ -300,8 +325,7 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
 
 async function readId(res: Response, fallback = "") {
   if (res.status === 404 || res.status === 410) return null;
-  if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
-  if (!res.ok) throw new Error("calendar");
+  if (!res.ok) await calendarError(res);
   if (res.status === 204) return fallback;
   const data = (await res.json()) as { id?: string };
   return data.id || fallback;
@@ -329,8 +353,7 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
     async remove(id) {
       const res = await call(`${CALENDAR_BASE}/${encodeURIComponent(id)}`, { method: "DELETE", headers });
       if (res.status === 404 || res.status === 410 || res.status === 204 || res.ok) return;
-      if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
-      throw new Error("calendar");
+      await calendarError(res);
     },
     async findByKey(key) {
       const url = new URL(CALENDAR_BASE);
@@ -339,8 +362,7 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
       url.searchParams.set("maxResults", "2");
       const res = await call(url.toString(), { headers });
       if (res.status === 404 || res.status === 410) return null;
-      if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
-      if (!res.ok) throw new Error("calendar");
+      if (!res.ok) await calendarError(res);
       const data = (await res.json()) as { items?: { id?: string }[] };
       return data.items?.find((item) => item.id)?.id || null;
     },
@@ -354,8 +376,7 @@ export function googleCalendarClient(token: string, fetchImpl: Fetcher = fetch):
         if (pageToken) url.searchParams.set("pageToken", pageToken);
         const res = await call(url.toString(), { headers });
         if (res.status === 404 || res.status === 410) return found;
-        if (res.status === 401 || res.status === 403) throw new Error("calendar-auth");
-        if (!res.ok) throw new Error("calendar");
+        if (!res.ok) await calendarError(res);
         const data = (await res.json()) as {
           items?: { id?: string; summary?: string; extendedProperties?: { private?: { key?: string; school?: string } } }[];
           nextPageToken?: string;

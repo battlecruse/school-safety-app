@@ -31,7 +31,7 @@ import {
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, sameEventIds } from "@/lib/calendar";
+import { buildCalendarItems, CALENDAR_DENIED, CALENDAR_FAIL, calendarStatusLine, googleCalendarClient, isCalendarAuthError, reconcileCalendar, sameEventIds, withCalendarEventIds } from "@/lib/calendar";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto } from "@/lib/photo";
@@ -289,6 +289,7 @@ function useSchoolApp(): AppModel {
   const busyRef = useRef(false);
   const legalQueue = useRef<LegalItem[] | null>(null);
   const calendarJob = useRef(0);
+  const settingsEpoch = useRef(0);
   const legalPump = useRef(false);
   const phaseRef = useRef(phase);
   useEffect(() => {
@@ -875,7 +876,10 @@ function useSchoolApp(): AppModel {
     if (patch.checklists) setChecklists(patch.checklists);
     if (patch.legal) setLegal(patch.legal);
     if (patch.menu) setMenu(patch.menu);
-    if (patch.settings) setSettings(patch.settings);
+    if (patch.settings) {
+      settingsEpoch.current += 1;
+      setSettings(patch.settings);
+    }
     if (patch.records && bag.current.demo) writeDemoRecords(patch.records);
     if (patch.checklists && bag.current.demo) writeDemoChecklists(patch.checklists);
   }, []);
@@ -930,12 +934,21 @@ function useSchoolApp(): AppModel {
         result = await run(next);
       }
       if (!currentJob()) return;
-      const latest = bag.current.settings || settings;
-      if (!sameEventIds(result.ids, latest.calendarEventIds || {})) {
-        const next = { ...latest, calendarEventIds: result.ids };
+      const base = bag.current.settings || settings;
+      if (!sameEventIds(result.ids, base.calendarEventIds || {})) {
+        const next = withCalendarEventIds(base, result.ids);
         await persist({ settings: next });
+        const epoch = settingsEpoch.current;
         if (bag.current.connection && currentJob()) {
           await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, next);
+        }
+        const newer = bag.current.settings;
+        if (currentJob() && newer && settingsEpoch.current !== epoch) {
+          const repaired = withCalendarEventIds(newer, result.ids);
+          await persist({ settings: repaired });
+          if (bag.current.connection && currentJob()) {
+            await saveSettings({ token: await apiToken(false) }, bag.current.connection.spreadsheetId, repaired);
+          }
         }
       }
       if (currentJob()) setCalendarNote({ text: result.error || calendarStatusLine(result.updated), error: Boolean(result.error) });

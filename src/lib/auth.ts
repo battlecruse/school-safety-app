@@ -100,17 +100,14 @@ export function usableStoredAccess(stored: StoredAccess, now = Date.now(), skew 
   };
 }
 
-/** 메모리에 유효한 토큰이 있으면 그대로 두고, 비어 있을 때만 저장된 토큰을 채웁니다. */
+/** 한 저장소의 토큰 쌍만 고릅니다. 액세스 토큰과 캘린더 토큰을 서로 다른 저장소에서 섞지 않습니다. */
 export function mergeStoredAccess(current: StoredAccess, incoming: StoredAccess, now = Date.now(), skew = 60_000): StoredAccess {
-  const usable = usableStoredAccess(incoming, now, skew);
-  const keepAccess = Boolean(current.accessToken && current.expiry > now + skew);
-  const keepCalendar = Boolean(current.calendarToken && current.calendarExpiry > now + skew);
-  return {
-    accessToken: keepAccess ? current.accessToken : usable.accessToken,
-    expiry: keepAccess ? current.expiry : usable.expiry,
-    calendarToken: keepCalendar ? current.calendarToken : usable.calendarToken,
-    calendarExpiry: keepCalendar ? current.calendarExpiry : usable.calendarExpiry,
-  };
+  const here = usableStoredAccess(current, now, skew);
+  const there = usableStoredAccess(incoming, now, skew);
+  if (here.accessToken) return here;
+  if (there.accessToken) return there;
+  if (here.calendarToken) return here;
+  return there;
 }
 
 /** 조용한 복원 중 401은 동의 화면으로 넘기지 않습니다. 사용자가 로그인 버튼을 눌렀을 때만 다시 받습니다. */
