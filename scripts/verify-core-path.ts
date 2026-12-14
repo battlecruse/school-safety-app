@@ -2320,23 +2320,32 @@ test("캘린더 403은 메시지와 상세의 권한 부족만 다시 받고, �
     },
     async patch(id) {
       calls.push(`patch:${id}`);
+      if (id === "gone-id") return null;
       return id;
     },
     async remove(id) {
       calls.push(`remove:${id}`);
     },
     async findByKey() {
+      calls.push("find");
       return null;
     },
     async listAppEvents() {
       throw new Error("calendar");
     },
-  }, [fire, gas], { "소방시설 작동점검": "kept-id", "없어진 점검": "stale-id" });
+  }, [fire, gas, { key: "전기시설 안전점검", summary: "[테스트초] 전기시설 안전점검", date: "2027-01-22", description: "설명" }], {
+    "소방시설 작동점검": "kept-id",
+    "전기시설 안전점검": "gone-id",
+    "없어진 점검": "stale-id",
+  }, { schoolId: "sheet-a", schoolName: "테스트초" });
   assert.equal(listed.error, CALENDAR_FAIL);
   assert.ok(calls.includes("patch:kept-id"));
-  assert.ok(calls.includes("insert:가스시설 안전점검"));
+  assert.equal(calls.includes("insert:가스시설 안전점검"), false);
+  assert.equal(calls.includes("find"), false);
+  assert.ok(calls.includes("insert:전기시설 안전점검"));
   assert.ok(calls.includes("remove:stale-id"));
-  assert.equal(listed.ids["가스시설 안전점검"], "created-id");
+  assert.equal(listed.ids["가스시설 안전점검"], undefined);
+  assert.equal(listed.ids["전기시설 안전점검"], "created-id");
   assert.equal(listed.ids["없어진 점검"], undefined);
   const timeoutCalls: string[] = [];
   const timed = await reconcileCalendar({

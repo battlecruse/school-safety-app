@@ -322,6 +322,7 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
   }
   let listed: CalendarEventRef[] = [];
   let listTimedOut = false;
+  let listFailed = false;
   try {
     listed = await listedPromise;
   } catch (listError) {
@@ -329,6 +330,7 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
     if (listError instanceof Error && listError.message === "calendar-list") {
       listTimedOut = true;
     } else {
+      listFailed = true;
       error = CALENDAR_FAIL;
     }
   }
@@ -359,7 +361,7 @@ export async function reconcileCalendar(api: CalendarApi, items: CalendarItem[],
           if (!patched) id = "";
         }
       }
-      if (listTimedOut && !id && !missing.has(item.key)) {
+      if ((listTimedOut || listFailed) && !id && !missing.has(item.key)) {
         error = CALENDAR_FAIL;
         continue;
       }
