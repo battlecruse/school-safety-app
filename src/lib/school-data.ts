@@ -7,6 +7,7 @@ import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-cop
 import {
   driveCreate,
   GoogleApiError,
+  needsDriveConsent,
   driveGet,
   driveList,
   drivePermission,
@@ -428,19 +429,29 @@ function parseLegal(rows: string[][]): LegalItem[] {
     }));
 }
 
+async function settle<T>(work: Promise<T>): Promise<{ ok: true; value: T } | { ok: false; error: unknown }> {
+  try {
+    return { ok: true, value: await work };
+  } catch (error) {
+    return { ok: false, error };
+  }
+}
+
 export async function loadSchool(api: Api, spreadsheetId: string): Promise<SchoolSnapshot> {
-  const [got, checklists] = await Promise.all([
-    sheetsValuesGet(f(api), api.token, spreadsheetId, [
+  const [main, lists] = await Promise.all([
+    settle(sheetsValuesGet(f(api), api.token, spreadsheetId, [
       rangeFor(SHEET_SETTINGS, "A:C"),
       rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
       rangeFor(SHEET_MENU, "A:D"),
       rangeFor(SHEET_PEOPLE, "A:G"),
       rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
       rangeFor(SHEET_LEGAL, "A:H"),
-    ]),
-    loadChecklists(api, spreadsheetId),
+    ])),
+    settle(loadChecklists(api, spreadsheetId)),
   ]);
-  const ranges = got.valueRanges ?? [];
+  if (!main.ok) throw main.error;
+  if (!lists.ok) throw lists.error;
+  const ranges = main.value.valueRanges ?? [];
   return {
     settings: parseSettings(ranges[0]?.values ?? []),
     locations: parseLocations(ranges[1]?.values ?? []),
@@ -448,7 +459,7 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
     people: parsePeople(ranges[3]?.values ?? []),
     records: parseRecords(ranges[4]?.values ?? []),
     legal: parseLegal(ranges[5]?.values ?? []),
-    checklists,
+    checklists: lists.value,
   };
 }
 
@@ -460,6 +471,13 @@ export function checklistTabMissing(error: unknown) {
 /** 잠깐의 시트 오류다. 학교 목록에서 빼지 않고 그대로 보여 준다. */
 export function sheetOutage(error: unknown) {
   return error instanceof GoogleApiError && (error.status === 429 || error.status >= 500);
+}
+
+/** 로그인·권한 오류는 학교 하나를 빼지 않고 그대로 올립니다. */
+export function keepDiscoverError(error: unknown) {
+  if (sheetOutage(error) || needsDriveConsent(error)) return true;
+  if (error instanceof GoogleApiError && error.status === 401) return true;
+  return error instanceof Error && /(로그인|권한)/.test(error.message);
 }
 
 export function locationGuideArea(stored: string, building: string, place: string) {
@@ -537,7 +555,7 @@ async function discoverSchool(api: Api, file: { id: string; parents?: string[] }
       adminEmail: settings.adminEmail,
     };
   } catch (error) {
-    if (sheetOutage(error)) throw error;
+    if (keepDiscoverError(error)) throw error;
     return null;
   }
 }

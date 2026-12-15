@@ -84,7 +84,19 @@ async function parseJson<T>(res: Response): Promise<T> {
 }
 
 let refreshAccessToken: (() => Promise<string>) | null = null;
+let refreshFlight: Promise<string> | null = null;
 let waitForRetry = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+function refreshShared() {
+  if (!refreshAccessToken) throw new Error("로그인 요청을 멈췄습니다.");
+  if (!refreshFlight) {
+    const run = refreshAccessToken().finally(() => {
+      if (refreshFlight === run) refreshFlight = null;
+    });
+    refreshFlight = run;
+  }
+  return refreshFlight;
+}
 
 export function setApiTokenRefresher(refresher: (() => Promise<string>) | null) {
   refreshAccessToken = refresher;
@@ -109,7 +121,7 @@ async function withRetry<T>(token: string, run: (current: string) => Promise<T>)
       if (!(error instanceof GoogleApiError)) throw error;
       if (error.status === 401 && !refreshed && refreshAccessToken) {
         refreshed = true;
-        current = await refreshAccessToken();
+        current = await refreshShared();
         attempt -= 1;
         continue;
       }

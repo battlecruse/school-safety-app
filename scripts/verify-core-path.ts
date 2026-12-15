@@ -62,6 +62,7 @@ import {
   findSchools,
   loadChecklists,
   loadSchool,
+  keepDiscoverError,
   locationGuideArea,
   sheetOutage,
   rememberStaff,
@@ -2275,6 +2276,45 @@ test("학교 찾기는 설정 칸만 읽고 점검 기록은 다시 받지 않�
   assert.ok(ranges.length > 0);
   assert.ok(ranges.every((range) => range.includes("설정")));
   assert.equal(ranges.some((range) => range.includes("점검기록") || range.includes("체크리스트")), false);
+  assert.equal(keepDiscoverError(new GoogleApiError(401, "expired")), true);
+  assert.equal(keepDiscoverError(new Error("로그인 요청을 멈췄습니다.")), true);
+  assert.equal(keepDiscoverError(new Error("학교안전점검 시트가 아닙니다.")), false);
+  await assert.rejects(
+    () => loadSchool({
+      token: "expired",
+      fetchImpl: async (input) => {
+        const url = String(input);
+        if (url.includes("체크리스트")) return json(400, { error: { message: "checklist bad" } });
+        await new Promise((resolve) => setTimeout(resolve, 20));
+        return json(401, { error: { message: "expired" } });
+      },
+    }, "sheet-race"),
+    (error: unknown) => error instanceof GoogleApiError && error.status === 401,
+  );
+  let refreshed = 0;
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => { release = resolve; });
+  setApiTokenRefresher(async () => {
+    refreshed += 1;
+    await gate;
+    return "second";
+  });
+  try {
+    const expired: Fetcher = async (_url, init) => {
+      const auth = new Headers(init?.headers).get("Authorization");
+      if (auth === "Bearer second") return json(200, { id: "fresh", name: "n", parents: [], mimeType: "text/plain" });
+      return json(401, { error: { message: "expired" } });
+    };
+    const both = Promise.all([driveGet(expired, "first", "a"), driveGet(expired, "first", "b")]);
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(refreshed, 1);
+    release();
+    const loaded = await both;
+    assert.equal(loaded[0]?.id, "fresh");
+    assert.equal(loaded[1]?.id, "fresh");
+  } finally {
+    setApiTokenRefresher(null);
+  }
 });
 
 test("법정점검 예정일은 확정된 2000–2100년 날짜만 저장하고 마지막 값만 쓴다", () => {

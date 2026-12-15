@@ -363,13 +363,20 @@ export function clearToken() {
   }
 }
 
+let silentRefresh: Promise<string> | null = null;
+
 /** Drop the cached token without revoking it, then ask Google for a new one without the consent screen. */
 export function refreshTokenSilently() {
+  if (silentRefresh) return silentRefresh;
   accessToken = "";
   expiry = 0;
   driveScopeGranted = false;
   persistTokens();
-  return getToken(false);
+  const run = getToken(false).finally(() => {
+    if (silentRefresh === run) silentRefresh = null;
+  });
+  silentRefresh = run;
+  return run;
 }
 
 /** Drop any cached token and ask again with the consent screen, so an unchecked Drive box can be granted. */
