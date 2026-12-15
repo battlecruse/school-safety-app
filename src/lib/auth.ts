@@ -340,10 +340,7 @@ export async function ensureGoogle() {
           );
           return;
         }
-        accessToken = response.access_token;
-        expiry = Date.now() + (response.expires_in ?? 3600) * 1000;
-        driveScopeGranted = status === "ok";
-        persistTokens();
+        acceptAccessToken(response.access_token, response.expires_in ?? 3600, status === "ok");
         current.resolve(accessToken);
       },
     });
@@ -363,20 +360,100 @@ export function clearToken() {
   }
 }
 
-let silentRefresh: Promise<string> | null = null;
+type SilentFlight = {
+  id: number;
+  promise: Promise<string>;
+  resolve: (token: string) => void;
+  settled: boolean;
+};
+
+let silentFlight: SilentFlight | null = null;
+
+function tokenStillValid() {
+  return Boolean(accessToken && Date.now() < expiry - 60_000);
+}
+
+/** 진행 중인 조용한 갱신을 그대로 쓸지, 이미 받은 토큰을 쓸지, 새로 받을지 정합니다. */
+export function silentRefreshPlan(input: {
+  flightOpen: boolean;
+  flightId: number;
+  activeId: number;
+  tokenValid: boolean;
+}): "share" | "useStored" | "start" {
+  if (input.flightOpen && input.flightId === input.activeId) return "share";
+  if (input.flightOpen && input.tokenValid && input.flightId !== input.activeId) return "useStored";
+  return "start";
+}
+
+/** 더 새로운 로그인이 토큰을 저장했으면 오래된 갱신 실패 대신 그 토큰을 씁니다. */
+export function supersededRefreshResult(input: { flightId: number; activeId: number; tokenValid: boolean }): "token" | "error" {
+  if (input.flightId !== input.activeId && input.tokenValid) return "token";
+  return "error";
+}
+
+function releaseSupersededSilent() {
+  const flight = silentFlight;
+  if (!flight || flight.settled) return;
+  if (supersededRefreshResult({ flightId: flight.id, activeId: tokenRequest, tokenValid: tokenStillValid() }) !== "token") return;
+  flight.settled = true;
+  silentFlight = null;
+  flight.resolve(accessToken);
+}
+
+function acceptAccessToken(token: string, expiresIn: number, driveOk: boolean) {
+  accessToken = token;
+  expiry = Date.now() + expiresIn * 1000;
+  driveScopeGranted = driveOk;
+  persistTokens();
+  releaseSupersededSilent();
+}
 
 /** Drop the cached token without revoking it, then ask Google for a new one without the consent screen. */
 export function refreshTokenSilently() {
-  if (silentRefresh) return silentRefresh;
+  restoreStoredAccess();
+  const plan = silentRefreshPlan({
+    flightOpen: Boolean(silentFlight && !silentFlight.settled),
+    flightId: silentFlight?.id ?? 0,
+    activeId: tokenRequest,
+    tokenValid: tokenStillValid(),
+  });
+  if (plan === "share" && silentFlight) return silentFlight.promise;
+  if (plan === "useStored") return Promise.resolve(accessToken);
   accessToken = "";
   expiry = 0;
   driveScopeGranted = false;
   persistTokens();
-  const run = getToken(false).finally(() => {
-    if (silentRefresh === run) silentRefresh = null;
+  let resolveFlight: (token: string) => void = () => {};
+  let rejectFlight: (error: Error) => void = () => {};
+  const promise = new Promise<string>((resolve, reject) => {
+    resolveFlight = resolve;
+    rejectFlight = reject;
   });
-  silentRefresh = run;
-  return run;
+  const flight: SilentFlight = { id: 0, promise, resolve: resolveFlight, settled: false };
+  silentFlight = flight;
+  void getToken(false).then(
+    (token) => {
+      if (flight.settled) return;
+      flight.settled = true;
+      if (silentFlight === flight) silentFlight = null;
+      resolveFlight(token);
+    },
+    (error: unknown) => {
+      if (flight.settled) return;
+      restoreStoredAccess();
+      const outcome = supersededRefreshResult({
+        flightId: flight.id,
+        activeId: tokenRequest,
+        tokenValid: tokenStillValid(),
+      });
+      flight.settled = true;
+      if (silentFlight === flight) silentFlight = null;
+      if (outcome === "token") resolveFlight(accessToken);
+      else rejectFlight(error instanceof Error ? error : new Error("로그인 실패"));
+    },
+  );
+  flight.id = tokenRequest;
+  return promise;
 }
 
 /** Drop any cached token and ask again with the consent screen, so an unchecked Drive box can be granted. */
@@ -424,10 +501,7 @@ function requestFreshToken(plan: Extract<TokenRequestPlan, { action: "request" }
               );
               return;
             }
-            accessToken = response.access_token;
-            expiry = Date.now() + (response.expires_in ?? 3600) * 1000;
-            driveScopeGranted = status === "ok";
-            persistTokens();
+            acceptAccessToken(response.access_token, response.expires_in ?? 3600, status === "ok");
             current.resolve(accessToken);
           },
         });

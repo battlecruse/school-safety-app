@@ -7,7 +7,6 @@ import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-cop
 import {
   driveCreate,
   GoogleApiError,
-  needsDriveConsent,
   driveGet,
   driveList,
   drivePermission,
@@ -473,11 +472,12 @@ export function sheetOutage(error: unknown) {
   return error instanceof GoogleApiError && (error.status === 429 || error.status >= 500);
 }
 
-/** 로그인·권한 오류는 학교 하나를 빼지 않고 그대로 올립니다. */
+/** 이 파일만 학교 시트가 아닐 때 목록에서 빼니다. 로그인·시간 초과는 그대로 올립니다. */
 export function keepDiscoverError(error: unknown) {
-  if (sheetOutage(error) || needsDriveConsent(error)) return true;
-  if (error instanceof GoogleApiError && error.status === 401) return true;
-  return error instanceof Error && /(로그인|권한)/.test(error.message);
+  if (error instanceof Error && error.message.startsWith("학교안전점검 시트가 아닙니다")) return false;
+  if (error instanceof GoogleApiError && (error.status === 400 || error.status === 404)) return false;
+  if (error instanceof GoogleApiError && error.status === 403 && !error.insufficientScope) return false;
+  return true;
 }
 
 export function locationGuideArea(stored: string, building: string, place: string) {

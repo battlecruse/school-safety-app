@@ -37,6 +37,8 @@ import {
   readLoginHint,
   retryInteractiveOn401,
   sessionEntryPlan,
+  silentRefreshPlan,
+  supersededRefreshResult,
   shouldApplyTokenResult,
   SILENT_AUTH_MS,
   tokenRequestPlan,
@@ -2278,7 +2280,15 @@ test("학교 찾기는 설정 칸만 읽고 점검 기록은 다시 받지 않�
   assert.equal(ranges.some((range) => range.includes("점검기록") || range.includes("체크리스트")), false);
   assert.equal(keepDiscoverError(new GoogleApiError(401, "expired")), true);
   assert.equal(keepDiscoverError(new Error("로그인 요청을 멈췄습니다.")), true);
+  assert.equal(keepDiscoverError(new Error("시간 안에 응답하지 못했습니다.")), true);
+  assert.equal(keepDiscoverError(new Error("interaction_required")), true);
+  assert.equal(keepDiscoverError(new GoogleApiError(404, "missing")), false);
   assert.equal(keepDiscoverError(new Error("학교안전점검 시트가 아닙니다.")), false);
+  assert.equal(silentRefreshPlan({ flightOpen: true, flightId: 2, activeId: 2, tokenValid: false }), "share");
+  assert.equal(silentRefreshPlan({ flightOpen: true, flightId: 2, activeId: 3, tokenValid: true }), "useStored");
+  assert.equal(silentRefreshPlan({ flightOpen: true, flightId: 2, activeId: 3, tokenValid: false }), "start");
+  assert.equal(supersededRefreshResult({ flightId: 2, activeId: 3, tokenValid: true }), "token");
+  assert.equal(supersededRefreshResult({ flightId: 2, activeId: 2, tokenValid: true }), "error");
   await assert.rejects(
     () => loadSchool({
       token: "expired",
