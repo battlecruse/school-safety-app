@@ -21,7 +21,7 @@ import { monthSnapshot, reminderText } from "../src/lib/month-result";
 import { buildGian, buildMonthResult, findingAction, findingSpot, gianHtml, officerLabel, openBreakdown, photoHeading, placeFixNote, sheetPreviewHtml, suggestPlan, summaryHtml, termLabel } from "../src/lib/result-report";
 import { readDemoChecklists, writeDemoChecklists } from "../src/lib/demo-store";
 import { mergeLocations } from "../src/lib/place-edit";
-import { commitStack, historyRecord, type AppScreen } from "../src/lib/screen-history";
+import { backWouldLeaveApp, commitStack, historyRecord, screenAfterDismiss, type AppScreen } from "../src/lib/screen-history";
 import { chunkHeights, layoutPages, pageBreaks, repeatedHeader, shrinkStep, splitFittedText, splitPassLimit, takeFit } from "../src/lib/pdf";
 import { buildReport, nextEvidenceDate } from "../src/lib/report";
 import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, explainGoogleError, GoogleApiError, needsDriveConsent, retryDelay, setApiTokenRefresher, setRetryWait, type Fetcher } from "../src/lib/google-rest";
@@ -47,6 +47,7 @@ import {
   EMAIL_SCOPE,
   isSchoolGoogleAccount,
   listingFailureAction,
+  loginBusyLabel,
   LOGIN_SCOPES,
   profileFromUserInfo,
   nextLoginScreen,
@@ -2219,6 +2220,61 @@ test("화면 기록은 같은 화면을 다시 쌓지 않고 완료는 지금 �
   assert.equal(recorded.__NA, true);
   assert.deepEqual(recorded.__PRIVATE_NEXTJS_INTERNALS_TREE, { tree: "page" });
   assert.equal(recorded.safety[0]?.tab, "home");
+  const asking = { ...home, confirm: true };
+  const dismissed = screenAfterDismiss([home, asking], (screen) => screen.confirm);
+  assert.equal(dismissed.dismissed, true);
+  assert.equal(dismissed.stack.length, 1);
+  assert.equal(dismissed.stack[0]?.confirm, false);
+  assert.equal(screenAfterDismiss([asking], (screen) => screen.confirm).dismissed, false);
+  assert.equal(backWouldLeaveApp({ stackLength: 2, historyLength: 1, currentHasSafety: true }), true);
+  assert.equal(backWouldLeaveApp({ stackLength: 2, historyLength: 2, currentHasSafety: false }), true);
+  assert.equal(backWouldLeaveApp({ stackLength: 2, historyLength: 2, currentHasSafety: true }), false);
+  const confirm = readFileSync(new URL("../src/components/confirm.tsx", import.meta.url), "utf8");
+  const closeAt = confirm.indexOf("const close");
+  const closeSlice = confirm.slice(closeAt, closeAt + 280);
+  assert.match(closeSlice, /setAsk\(null\)/);
+  assert.match(closeSlice, /dismissTop/);
+  assert.equal(closeSlice.includes("goBack"), false);
+  assert.equal(closeSlice.includes("history.back"), false);
+  const facility = readFileSync(new URL("../src/components/facility.tsx", import.meta.url), "utf8");
+  const repairAt = facility.indexOf("처리 중으로 바꾸기");
+  const repairSlice = facility.slice(Math.max(0, repairAt - 280), repairAt);
+  assert.equal(repairSlice.includes("onClose"), false);
+  assert.match(repairSlice, /status: "수리중"/);
+  const welcome = readFileSync(new URL("../src/components/entry-views.tsx", import.meta.url), "utf8");
+  assert.match(welcome, /role="status"/);
+  assert.match(welcome, /\{app\.busy\}/);
+  assert.equal(loginBusyLabel("auth"), "구글에 로그인하는 중");
+  assert.equal(loginBusyLabel("open"), "학교 데이터를 불러오는 중");
+  assert.equal(loginBusyLabel("search"), "드라이브에서 학교 데이터를 찾는 중");
+  const appSource = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
+  assert.match(appSource, /loginBusyLabel\("open"\)/);
+  assert.match(appSource, /loginBusyLabel\("search"\)/);
+});
+
+test("학교 찾기는 설정 칸만 읽고 점검 기록은 다시 받지 않는다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "빠른초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const ranges: string[] = [];
+  const found = await findSchools({
+    token: "test-token",
+    fetchImpl: async (input, init) => {
+      const url = new URL(String(input), "https://sheets.googleapis.com");
+      if (url.pathname.includes("values:batchGet")) ranges.push(...url.searchParams.getAll("ranges"));
+      return fetchImpl(input, init);
+    },
+  });
+  const mine = found.filter((school) => school.connection.spreadsheetId === connection.spreadsheetId);
+  assert.equal(mine.length, 1);
+  assert.equal(mine[0]?.schoolName, "빠른초등학교");
+  assert.equal(mine[0]?.connection.photoFolderId, connection.photoFolderId);
+  assert.ok(ranges.length > 0);
+  assert.ok(ranges.every((range) => range.includes("설정")));
+  assert.equal(ranges.some((range) => range.includes("점검기록") || range.includes("체크리스트")), false);
 });
 
 test("법정점검 예정일은 확정된 2000–2100년 날짜만 저장하고 마지막 값만 쓴다", () => {

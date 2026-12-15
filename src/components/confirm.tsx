@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { alignHistory, commitScreen, goBack, subscribeScreen } from "@/lib/screen-history";
+import { alignHistory, commitScreen, dismissTop, subscribeScreen } from "@/lib/screen-history";
 
 type Ask = {
   title: string;
@@ -46,8 +46,10 @@ export function ConfirmHost() {
   }, [ask]);
   if (!ask) return null;
   const close = (yes: boolean) => {
-    ask.resolve(yes);
-    if (!goBack((screen) => screen.confirm)) setAsk(null);
+    const resolve = ask.resolve;
+    setAsk(null);
+    dismissTop((screen) => screen.confirm);
+    resolve(yes);
   };
   return (
     <div className="sheet-bg" onClick={() => close(false)}>

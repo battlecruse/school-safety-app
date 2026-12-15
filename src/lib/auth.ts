@@ -5,6 +5,13 @@ export const EMAIL_SCOPE = "https://www.googleapis.com/auth/userinfo.email";
 export const PROFILE_SCOPE = "https://www.googleapis.com/auth/userinfo.profile";
 export const DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file";
 
+/** 로그인 버튼이 잠시 멈춘 동안 보여줄 단계입니다. */
+export function loginBusyLabel(step: "auth" | "open" | "search") {
+  if (step === "open") return "학교 데이터를 불러오는 중";
+  if (step === "search") return "드라이브에서 학교 데이터를 찾는 중";
+  return "구글에 로그인하는 중";
+}
+
 /** 로그인에 요청하는 범위입니다. */
 export const LOGIN_SCOPES = [EMAIL_SCOPE, PROFILE_SCOPE, DRIVE_FILE_SCOPE];
 const SCOPES = LOGIN_SCOPES.join(" ");

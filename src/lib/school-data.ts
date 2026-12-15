@@ -429,13 +429,16 @@ function parseLegal(rows: string[][]): LegalItem[] {
 }
 
 export async function loadSchool(api: Api, spreadsheetId: string): Promise<SchoolSnapshot> {
-  const got = await sheetsValuesGet(f(api), api.token, spreadsheetId, [
-    rangeFor(SHEET_SETTINGS, "A:C"),
-    rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
-    rangeFor(SHEET_MENU, "A:D"),
-    rangeFor(SHEET_PEOPLE, "A:G"),
-    rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
-    rangeFor(SHEET_LEGAL, "A:H"),
+  const [got, checklists] = await Promise.all([
+    sheetsValuesGet(f(api), api.token, spreadsheetId, [
+      rangeFor(SHEET_SETTINGS, "A:C"),
+      rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
+      rangeFor(SHEET_MENU, "A:D"),
+      rangeFor(SHEET_PEOPLE, "A:G"),
+      rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
+      rangeFor(SHEET_LEGAL, "A:H"),
+    ]),
+    loadChecklists(api, spreadsheetId),
   ]);
   const ranges = got.valueRanges ?? [];
   return {
@@ -445,7 +448,7 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
     people: parsePeople(ranges[3]?.values ?? []),
     records: parseRecords(ranges[4]?.values ?? []),
     legal: parseLegal(ranges[5]?.values ?? []),
-    checklists: await loadChecklists(api, spreadsheetId),
+    checklists,
   };
 }
 
@@ -517,29 +520,32 @@ export async function canAccess(api: Api, fileId: string) {
   }
 }
 
+async function discoverSchool(api: Api, file: { id: string; parents?: string[] }): Promise<FoundSchool | null> {
+  try {
+    const got = await sheetsValuesGet(f(api), api.token, file.id, [rangeFor(SHEET_SETTINGS, "A:C")]);
+    const settings = parseSettings(got.valueRanges?.[0]?.values ?? []);
+    const rootFolderId = file.parents?.[0] ?? "";
+    let photoFolderId = settings.photoFolderId;
+    if (!photoFolderId && rootFolderId) {
+      const photos = await driveList(f(api), api.token, photoQuery(rootFolderId));
+      photoFolderId = photos.files?.[0]?.id || "";
+    }
+    if (!photoFolderId) return null;
+    return {
+      connection: { spreadsheetId: file.id, rootFolderId, photoFolderId },
+      schoolName: settings.schoolName,
+      adminEmail: settings.adminEmail,
+    };
+  } catch (error) {
+    if (sheetOutage(error)) throw error;
+    return null;
+  }
+}
+
 export async function findSchools(api: Api): Promise<FoundSchool[]> {
   const listed = await driveList(f(api), api.token, sheetQuery());
-  const found: FoundSchool[] = [];
-  for (const file of listed.files ?? []) {
-    try {
-      const snapshot = await loadSchool(api, file.id);
-      const rootFolderId = file.parents?.[0] ?? "";
-      let photoFolderId = snapshot.settings.photoFolderId;
-      if (rootFolderId) {
-        const photos = await driveList(f(api), api.token, photoQuery(rootFolderId));
-        photoFolderId = photos.files?.[0]?.id || photoFolderId;
-      }
-      if (!photoFolderId) continue;
-      found.push({
-        connection: { spreadsheetId: file.id, rootFolderId, photoFolderId },
-        schoolName: snapshot.settings.schoolName,
-        adminEmail: snapshot.settings.adminEmail,
-      });
-    } catch (error) {
-      if (sheetOutage(error)) throw error;
-    }
-  }
-  return found;
+  const cards = await Promise.all((listed.files ?? []).map((file) => discoverSchool(api, file)));
+  return cards.filter((card): card is FoundSchool => card !== null);
 }
 
 async function readGrid(api: Api, spreadsheetId: string, title: string, columns: string) {

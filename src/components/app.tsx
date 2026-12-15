@@ -20,6 +20,7 @@ import {
   sessionEntryPlan,
   SILENT_AUTH_MS,
   listingFailureAction,
+  loginBusyLabel,
   nextLoginScreen,
   pickDriveFile,
 } from "@/lib/auth";
@@ -617,7 +618,7 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const login = useCallback(async () => {
-    await guard("구글에 로그인하는 중", async () => {
+    await guard(loginBusyLabel("auth"), async () => {
       const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(true);
       const profile = await fetchProfile(token);
       rememberSignedInEmail(profile.email);
@@ -625,6 +626,7 @@ function useSchoolApp(): AppModel {
       setUser(profile);
       const saved = readConnection();
       if (saved && bag.current.linkKind == null) {
+        setBusy(loginBusyLabel("open"));
         try {
           await openSnapshot(saved, profile, true);
           setPhase("ready");
@@ -634,7 +636,7 @@ function useSchoolApp(): AppModel {
           /* 이 연결을 열 수 없으면 학교를 다시 찾습니다 */
         }
       }
-      setBusy("드라이브에서 학교 데이터를 찾는 중");
+      setBusy(loginBusyLabel("search"));
       let schools: FoundSchool[] = [];
       const freshAdmin = bag.current.linkKind == null && !readConnection();
       try {

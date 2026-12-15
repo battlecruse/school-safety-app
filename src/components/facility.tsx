@@ -1023,7 +1023,7 @@ function FaultDetail({
       <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.saveFixNote(row.id, fixNote, plan)}>이 내용 저장</button>
       {app.adminMode ? <MethodPick row={row} /> : null}
       {row.status !== "수리중" ? (
-        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, fixNote, plan, stamp: "" }).then(onClose)}>
+        <Button className="mt-2 w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.updateFault(row.id, { status: "수리중", note, fixNote, plan, stamp: "" })}>
           처리 중으로 바꾸기
         </Button>
       ) : null}

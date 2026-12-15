@@ -50,6 +50,7 @@ export function DriveScopeView() {
       <Button className="mt-8 w-full" size="lg" onClick={() => void app.login()} disabled={Boolean(app.busy)}>
         다시 권한 주기
       </Button>
+      {app.busy ? <p className="mt-3 text-center text-sm font-medium text-primary" role="status">{app.busy}</p> : null}
     </div>
   );
 }
@@ -68,6 +69,7 @@ export function WelcomeView() {
         <Button className="w-full" size="lg" onClick={() => void app.login()} disabled={Boolean(app.busy)}>
           구글로 로그인
         </Button>
+        {app.busy ? <p className="text-center text-sm font-medium text-primary" role="status">{app.busy}</p> : null}
         <Button className="w-full" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
           체험하기
         </Button>

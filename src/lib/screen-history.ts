@@ -100,12 +100,41 @@ export function commitScreen(partial: Partial<AppScreen>) {
   queueMicrotask(flushScreen);
 }
 
+/** 뒤로 가면 이 앱을 벗어나 about:blank 같은 빈 문서로 나갈 수 있는 상태입니다. */
+export function backWouldLeaveApp(input: { stackLength: number; historyLength: number; currentHasSafety: boolean }) {
+  return input.stackLength < 2 || input.historyLength < 2 || !input.currentHasSafety;
+}
+
+/** 맨 위 화면만 지운 기록입니다. 브라우저 뒤로 가기는 쓰지 않습니다. */
+export function screenAfterDismiss(stack: AppScreen[], matches?: (screen: AppScreen) => boolean) {
+  const top = stack[stack.length - 1];
+  if (!top || stack.length < 2 || (matches && !matches(top))) return { stack, dismissed: false };
+  return { stack: stack.slice(0, -1), dismissed: true };
+}
+
 export function goBack(matches?: (screen: AppScreen) => boolean) {
-  if (applying) return false;
+  if (applying || typeof history === "undefined") return false;
   const top = stack[stack.length - 1];
   if (!top || stack.length < 2) return false;
   if (matches && !matches(top)) return false;
+  const state = history.state as { safety?: AppScreen[] } | null;
+  if (backWouldLeaveApp({
+    stackLength: stack.length,
+    historyLength: history.length,
+    currentHasSafety: Boolean(state?.safety?.length),
+  })) return false;
   history.back();
+  return true;
+}
+
+/** 확인 창처럼 맨 위 화면을 닫습니다. 페이지를 떠나지 않도록 현재 기록을 바꿉니다. */
+export function dismissTop(matches?: (screen: AppScreen) => boolean) {
+  if (applying) return false;
+  const next = screenAfterDismiss(stack, matches);
+  if (!next.dismissed) return false;
+  stack = next.stack;
+  draft = stack[stack.length - 1] || draft;
+  writeHistory("replace");
   return true;
 }
 
