@@ -39,6 +39,7 @@ import {
   sessionEntryPlan,
   silentRefreshPlan,
   supersededRefreshResult,
+  deadlineAbandonsRequest,
   shouldApplyTokenResult,
   SILENT_AUTH_MS,
   tokenRequestPlan,
@@ -2289,6 +2290,9 @@ test("학교 찾기는 설정 칸만 읽고 점검 기록은 다시 받지 않�
   assert.equal(silentRefreshPlan({ flightOpen: true, flightId: 2, activeId: 3, tokenValid: false }), "start");
   assert.equal(supersededRefreshResult({ flightId: 2, activeId: 3, tokenValid: true }), "token");
   assert.equal(supersededRefreshResult({ flightId: 2, activeId: 2, tokenValid: true }), "error");
+  assert.equal(deadlineAbandonsRequest({ timedOutId: 2, activeId: 2, pendingId: 2 }), true);
+  assert.equal(deadlineAbandonsRequest({ timedOutId: 2, activeId: 3, pendingId: 3 }), false);
+  assert.equal(deadlineAbandonsRequest({ timedOutId: 2, activeId: 2, pendingId: null }), false);
   await assert.rejects(
     () => loadSchool({
       token: "expired",

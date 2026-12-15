@@ -118,6 +118,11 @@ export function shouldApplyTokenResult(requestId: number, activeId: number) {
   return requestId === activeId;
 }
 
+/** 조용한 갱신의 시간 제한은 그 요청이 아직 살아 있을 때만 끊습니다. */
+export function deadlineAbandonsRequest(input: { timedOutId: number; activeId: number; pendingId: number | null }) {
+  return input.pendingId === input.timedOutId && input.timedOutId === input.activeId;
+}
+
 /** 조용한 요청이 팝업 차단 등으로 끝나지 않아도 ms 안에 끊습니다. */
 export function withDeadline<T>(work: Promise<T>, ms: number, onTimeout?: () => void): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -220,7 +225,12 @@ export function hasFreshAccessToken() {
   return Boolean(accessToken && Date.now() < expiry - 60_000);
 }
 
-export function abandonTokenRequest() {
+export function abandonTokenRequest(requestId?: number) {
+  if (requestId !== undefined && !deadlineAbandonsRequest({
+    timedOutId: requestId,
+    activeId: tokenRequest,
+    pendingId: pending?.id ?? null,
+  })) return;
   tokenRequest += 1;
   const current = pending;
   pending = null;
@@ -525,7 +535,8 @@ export function getToken(interactive: boolean) {
   if (plan.action === "reuse") return Promise.resolve(accessToken);
   const request = requestFreshToken(plan);
   if (interactive) return request;
-  return withDeadline(request, SILENT_AUTH_MS, abandonTokenRequest);
+  const id = tokenRequest;
+  return withDeadline(request, SILENT_AUTH_MS, () => abandonTokenRequest(id));
 }
 
 export function profileFromUserInfo(data: { email?: string; name?: string; picture?: string; hd?: string }): User {
