@@ -608,7 +608,7 @@ function Home({
             </button>
             <button className="act primary" type="button" onClick={onReport}>
               <span className="ic"><AlertTriangle size={22} strokeWidth={2} aria-hidden /></span>
-              <span className="tx"><b>고장 알리기</b><small>사진 한 장이면 끝 · 30초</small></span>
+              <span className="tx"><b>고장 알리기</b><small>사진과 위치를 남기면 관리자에게 전달돼요</small></span>
               <span className="go">›</span>
             </button>
             <button className="act" type="button" onClick={onMine}>

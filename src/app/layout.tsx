@@ -21,7 +21,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  themeColor: "#3B5BFD",
+  themeColor: "#1F4B7A",
   width: "device-width",
   initialScale: 1,
   colorScheme: "light dark",
@@ -29,14 +29,11 @@ export const viewport: Viewport = {
 
 export default function RootLayout({ children }: { children: ReactNode }) {
   const regular = withBase("/fonts/pretendard-400.woff2");
-  const semi = withBase("/fonts/pretendard-600.woff2");
   const bold = withBase("/fonts/pretendard-700.woff2");
-  const noto = withBase("/fonts/noto-sans-kr-400.woff2");
-  const notoBold = withBase("/fonts/noto-sans-kr-700.woff2");
   return (
     <html lang="ko" className="h-full">
       <head>
-        <style>{`@font-face{font-family:Pretendard;src:url("${regular}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:Pretendard;src:url("${semi}") format("woff2");font-weight:600;font-style:normal;font-display:swap}@font-face{font-family:Pretendard;src:url("${bold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${noto}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:"Noto Sans KR";src:url("${notoBold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}`}</style>
+        <style>{`@font-face{font-family:Pretendard;src:url("${regular}") format("woff2");font-weight:400;font-style:normal;font-display:swap}@font-face{font-family:Pretendard;src:url("${bold}") format("woff2");font-weight:700;font-style:normal;font-display:swap}`}</style>
       </head>
       <body className="min-h-full bg-background text-foreground antialiased">
         <Script src={withBase("/config.js")} strategy="beforeInteractive" />

@@ -19,8 +19,8 @@ type DraftRow = { mark: CheckMark | ""; memo: string; spot: string; photos: Phot
 
 const MARKS: { id: CheckMark; label: string; name: string }[] = [
   { id: "O", label: "◯", name: "이상 없음" },
-  { id: "T", label: "△", name: "보통, 관리자 확인" },
-  { id: "X", label: "✕", name: "결함, 이상 있음" },
+  { id: "T", label: "△", name: "확인 필요" },
+  { id: "X", label: "✕", name: "결함 있음" },
 ];
 
 function draftKey(locId: string, ym: string, test: boolean) {
