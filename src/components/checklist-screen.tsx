@@ -10,6 +10,7 @@ import { clipFixNote } from "@/lib/types";
 import { compressPhoto } from "@/lib/photo";
 import { qualityOf, useApp } from "./context";
 import { askConfirm } from "./confirm";
+import { StoredPhoto } from "./stored-photo";
 import { Field, TextArea } from "./ui";
 
 type PhotoDraft = { id: string; url: string; file?: Blob };
@@ -24,10 +25,6 @@ const MARKS: { id: CheckMark; label: string; name: string }[] = [
 
 function draftKey(locId: string, ym: string, test: boolean) {
   return `safety.checklist.${locId}.${ym}${test ? ".test" : ""}`;
-}
-
-function showSrc(url: string) {
-  return guidePhotoSrc(url);
 }
 
 export function ChecklistScreen({
@@ -255,7 +252,7 @@ export function ChecklistScreen({
                     {row.photos.length ? (
                       <div className="ck-thumbs">
                         {row.photos.map((photo, index) => (
-                          <img key={`${photo.url}-${index}`} src={showSrc(photo.url)} alt="" />
+                          <StoredPhoto key={`${photo.id || photo.url}-${index}`} id={photo.id} url={photo.url} alt="" />
                         ))}
                       </div>
                     ) : null}

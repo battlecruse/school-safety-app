@@ -3,6 +3,7 @@ import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { faultFieldName } from "./fault-field";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
+import { photoReaderEmails, sharePhotoReaders } from "./photo-access";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
   driveCreate,
@@ -529,6 +530,77 @@ export async function saveChecklists(api: Api, spreadsheetId: string, rows: Chec
   await putChangedRows(api, spreadsheetId, SHEET_CHECKS, CHECK_COL, CHECK_HEADERS, rows.map(checkRow), (row) => row[0] || "");
 }
 
+export const STALE_MESSAGE = "다른 사람이 먼저 내용을 바꿨습니다. 최신 내용으로 다시 불러왔으니 확인한 뒤 저장해 주세요.";
+
+export class ChecklistConflictError extends Error {
+  constructor() {
+    super(STALE_MESSAGE);
+    this.name = "ChecklistConflictError";
+  }
+}
+
+export function checklistSlotKey(row: { locId: string; ym: string; test?: boolean }) {
+  return `${row.locId}\n${row.ym}\n${row.test ? "1" : "0"}`;
+}
+
+export function checklistFingerprint(row: Checklist) {
+  return JSON.stringify(checkRow(row));
+}
+
+/** 이번 장소·달만 쓸지, 그 칸이 열린 뒤에 바뀌어 멈추지 정합니다. */
+export function checklistWriteDecision(
+  baseline: Checklist | null,
+  fresh: Checklist[],
+  entry: Checklist,
+): { action: "write"; row: Checklist } | { action: "conflict" } {
+  const key = checklistSlotKey(entry);
+  if (baseline && checklistSlotKey(baseline) !== key) return { action: "conflict" };
+  const slot = fresh.filter((row) => checklistSlotKey(row) === key);
+  if (!baseline) {
+    if (slot.length) return { action: "conflict" };
+    return { action: "write", row: entry };
+  }
+  const same = slot.find((row) => row.id === baseline.id) || fresh.find((row) => row.id === baseline.id);
+  if (!same || checklistSlotKey(same) !== key) return { action: "conflict" };
+  if (checklistFingerprint(same) !== checklistFingerprint(baseline)) return { action: "conflict" };
+  if (slot.some((row) => row.id !== baseline.id)) return { action: "conflict" };
+  return { action: "write", row: { ...entry, id: same.id } };
+}
+
+/** 저장 직전에 시트를 다시 읽고, 같은 장소·달이 바뀌었으면 아무것도 쓰지 않습니다. */
+export async function assertChecklistCurrent(
+  api: Api,
+  spreadsheetId: string,
+  slot: { locId: string; ym: string; test?: boolean },
+  baseline: Checklist | null,
+) {
+  const fresh = await loadChecklists(api, spreadsheetId);
+  const entry: Checklist = baseline ?? {
+    id: "pending",
+    locId: slot.locId,
+    ym: slot.ym,
+    checker: "",
+    answers: [],
+    fixNote: "",
+    submittedAt: "",
+    status: "임시",
+    test: Boolean(slot.test),
+  };
+  if (checklistWriteDecision(baseline, fresh, { ...entry, locId: slot.locId, ym: slot.ym, test: Boolean(slot.test) }).action === "conflict") {
+    throw new ChecklistConflictError();
+  }
+}
+
+/** 이번 장소·달 한 줄만 시트에 반영합니다. 다른 장소·달은 건드리지 않습니다. */
+export async function saveChecklistEntry(api: Api, spreadsheetId: string, entry: Checklist, baseline: Checklist | null) {
+  await ensureChecklistSheet(api, spreadsheetId);
+  const fresh = await loadChecklists(api, spreadsheetId);
+  const decision = checklistWriteDecision(baseline, fresh, entry);
+  if (decision.action === "conflict") throw new ChecklistConflictError();
+  await putChangedRows(api, spreadsheetId, SHEET_CHECKS, CHECK_COL, CHECK_HEADERS, [checkRow(decision.row)], (row) => row[0] || "");
+  return decision.row;
+}
+
 export async function canAccess(api: Api, fileId: string) {
   try {
     await driveGet(f(api), api.token, fileId);
@@ -833,7 +905,7 @@ export async function createSchoolBundle(
   }
 }
 
-export async function uploadPhoto(api: Api, photoFolderId: string, bytes: Blob, filename: string) {
+export async function uploadPhoto(api: Api, photoFolderId: string, bytes: Blob, filename: string, readers: string[] = []) {
   const created = await driveUpload(
     f(api),
     api.token,
@@ -845,7 +917,7 @@ export async function uploadPhoto(api: Api, photoFolderId: string, bytes: Blob, 
     },
     bytes,
   );
-  await drivePermission(f(api), api.token, created.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
+  await sharePhotoReaders(api, created.id, readers);
   return { id: created.id, url: publicPhotoUrl(created.id) };
 }
 
@@ -928,7 +1000,6 @@ export async function uploadDriveFile(api: Api, folderId: string, bytes: Blob, f
     },
     typed,
   );
-  await drivePermission(f(api), api.token, created.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
   return { id: created.id, url: `https://drive.google.com/file/d/${created.id}/view` };
 }
 
@@ -1028,11 +1099,17 @@ export async function copySchool(
     },
     ...old.people.filter((row) => row.email !== admin.email.toLowerCase()),
   ]);
+  const readers = photoReaderEmails({
+    adminEmail: old.settings.adminEmail,
+    extraEmails: [admin.email],
+    people: old.people,
+    uploaderEmail: admin.email,
+  });
   const migrated = await copySchoolFiles(
     api,
     { spreadsheetId: oldSpreadsheetId, rootFolderId: sourceRootId, snapshot: old },
     connection,
-    options,
+    { ...options, readers },
   );
   await saveRecords(api, connection.spreadsheetId, migrated.records);
   await saveLegal(api, connection.spreadsheetId, migrated.legal);
@@ -1059,11 +1136,15 @@ export async function copySchool(
 export async function recopySchoolFiles(api: Api, connection: Connection, options?: CopyOptions): Promise<HandoverResult> {
   const current = await loadSchool(api, connection.spreadsheetId);
   const sourceFile = await driveGet(f(api), api.token, connection.spreadsheetId).catch(() => null);
+  const readers = photoReaderEmails({
+    adminEmail: current.settings.adminEmail,
+    people: current.people,
+  });
   const migrated = await copySchoolFiles(
     api,
     { spreadsheetId: "", rootFolderId: "", snapshot: current },
     { ...connection, rootFolderId: connection.rootFolderId || sourceFile?.parents?.[0] || "" },
-    options,
+    { ...options, readers },
   );
   await saveRecords(api, connection.spreadsheetId, migrated.records);
   await saveLegal(api, connection.spreadsheetId, migrated.legal);

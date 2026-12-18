@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import { createPortal } from "react-dom";
-import { guidePhotoSrc } from "@/data/inspectionGuide";
 import { checklistBoard, checklistReminder, type BoardPlace } from "@/lib/checklist";
 import { useApp } from "./context";
 import { HintSheetLite } from "./hint-lite";
+import { StoredPhoto } from "./stored-photo";
 
 export function ChecklistBoard({ ym, label }: { ym: string; label: string }) {
   const app = useApp();
@@ -71,7 +71,7 @@ export function ChecklistBoard({ ym, label }: { ym: string; label: string }) {
             {cell.answer?.memo ? <p>메모: {cell.answer.memo}</p> : null}
             {cell.answer?.photos.length ? (
               <div className="ck-thumbs">
-                {cell.answer.photos.map((photo) => <img key={photo.id || photo.url} src={guidePhotoSrc(photo.url)} alt="" />)}
+                {cell.answer.photos.map((photo) => <StoredPhoto key={photo.id || photo.url} id={photo.id} url={photo.url} alt="" />)}
               </div>
             ) : null}
             <HintSheetLite item={cell.item} />

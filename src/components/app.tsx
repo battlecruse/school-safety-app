@@ -29,7 +29,8 @@ import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
 import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
 import { nextEvidenceDate } from "@/lib/report";
-import { compressPhoto } from "@/lib/photo";
+import { compressPhoto, sheetPreviewBlob } from "@/lib/photo";
+import { blobToBase64, loadPhotoPreview, photoReaderEmails, savePhotoPreview } from "@/lib/photo-access";
 import { driveDownload, explainGoogleError, GoogleApiError, needsDriveConsent, setApiTokenRefresher } from "@/lib/google-rest";
 import { keepSubmittedDraft, planChecklistFaults, sameChecklistMonth, spreadFixNote } from "@/lib/checklist";
 import { readHandoverResume, writeHandoverResume } from "@/lib/photo-copy";
@@ -53,9 +54,12 @@ import {
   lookupReportFolderName,
   saveReportPdf,
   savePeople,
+  assertChecklistCurrent,
   blankLocation,
-  saveChecklists,
+  ChecklistConflictError,
+  saveChecklistEntry,
   saveRecords,
+  STALE_MESSAGE,
   saveSettings,
   shareWithDomain,
   shareWithEmails,
@@ -157,9 +161,31 @@ function photoName(place: string, index: number) {
   return `${safe}-${localDay(new Date().toISOString())}-${index + 1}.jpg`;
 }
 
-setApiTokenRefresher(() => refreshTokenSilently());
+async function publishInspectionPhoto(
+  token: string,
+  current: { settings: Settings | null; people: Person[]; user: User | null; connection: Connection | null },
+  folderId: string,
+  file: Blob,
+  filename: string,
+) {
+  const readers = photoReaderEmails({
+    adminEmail: current.settings?.adminEmail || "",
+    people: current.people,
+    uploaderEmail: current.user?.email || "",
+  });
+  const uploaded = await uploadPhoto({ token }, folderId, file, filename, readers);
+  const sheetId = current.connection?.spreadsheetId;
+  if (sheetId) {
+    const preview = await sheetPreviewBlob(file).catch(() => null);
+    if (preview) {
+      const data = await blobToBase64(preview);
+      await savePhotoPreview({ token }, sheetId, uploaded.id, data).catch(() => undefined);
+    }
+  }
+  return uploaded;
+}
 
-const STALE_MESSAGE = "다른 사람이 먼저 내용을 바꿨습니다. 최신 내용으로 다시 불러왔으니 확인한 뒤 저장해 주세요.";
+setApiTokenRefresher(() => refreshTokenSilently());
 
 function dataStamp(snapshot: Pick<SchoolSnapshot, "settings" | "locations" | "people" | "records" | "legal" | "checklists">) {
   return JSON.stringify({
@@ -1161,7 +1187,13 @@ function useSchoolApp(): AppModel {
       if (bag.current.demo || !fileId) return null;
       try {
         const token = await apiToken(false);
-        return await driveDownload(fetch, token, fileId);
+        try {
+          return await driveDownload(fetch, token, fileId);
+        } catch {
+          const sheetId = bag.current.connection?.spreadsheetId;
+          if (!sheetId) return null;
+          return await loadPhotoPreview({ token }, sheetId, fileId);
+        }
       } catch {
         return null;
       }
@@ -1278,7 +1310,7 @@ function useSchoolApp(): AppModel {
               const token = await apiToken(false);
               const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
               const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
-              const uploaded = await uploadPhoto({ token }, folder, draft.photo, photoName(draft.location, index));
+              const uploaded = await publishInspectionPhoto(token, current, folder, draft.photo, photoName(draft.location, index));
               beforeId = uploaded.id;
               beforeUrl = uploaded.url;
             }
@@ -1341,7 +1373,7 @@ function useSchoolApp(): AppModel {
             const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
             const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
             const row = current.records.find((item) => item.id === id);
-            const uploaded = await uploadPhoto({ token }, folder, patch.after, photoName(row?.location || "조치", 0));
+            const uploaded = await publishInspectionPhoto(token, current, folder, patch.after, photoName(row?.location || "조치", 0));
             afterId = uploaded.id;
             afterUrl = uploaded.url;
           }
@@ -1423,6 +1455,17 @@ function useSchoolApp(): AppModel {
         const loc = current.locations.find((item) => item.id === input.locId);
         if (!loc) throw new Error("장소를 찾지 못했습니다.");
         const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const testing = Boolean(current.settings?.testMode);
+        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
+        if (!keepSubmittedDraft(prev, input.submit) && !current.demo && current.connection) {
+          const token = await apiToken(false);
+          try {
+            await assertChecklistCurrent({ token }, current.connection.spreadsheetId, { locId: input.locId, ym: input.ym, test: testing }, prev ?? null);
+          } catch (error) {
+            if (error instanceof ChecklistConflictError) await pullLatest(token);
+            throw error;
+          }
+        }
         const answers = [];
         for (const row of input.answers) {
           const photos = [...row.photos];
@@ -1436,14 +1479,12 @@ function useSchoolApp(): AppModel {
               const token = await apiToken(false);
               const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
               const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
-              const uploaded = await uploadPhoto({ token }, folder, file, photoName(`${loc.place}-${row.itemId}`, index));
+              const uploaded = await publishInspectionPhoto(token, current, folder, file, photoName(`${loc.place}-${row.itemId}`, index));
               photos.push({ id: uploaded.id, url: uploaded.url });
             }
           }
           answers.push({ itemId: row.itemId, mark: row.mark, memo: row.memo.slice(0, 80), spot: (row.spot || "").slice(0, 40), photos });
         }
-        const testing = Boolean(current.settings?.testMode);
-        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
         if (keepSubmittedDraft(prev, input.submit)) {
           setNotice("임시 저장했어요. 이미 낸 점검은 그대로 두고, 다시 제출하면 바뀝니다.");
           saved = answers;
@@ -1518,16 +1559,32 @@ function useSchoolApp(): AppModel {
           }
           records = spreadFixNote(records, loc.id, input.ym, nextCheck.fixNote, "fill", testing);
         }
-        const checklistsNext = [...current.checklists.filter((row) => row.id !== nextCheck.id), nextCheck];
         const changedRecords = records.filter((row) => {
           const old = current.records.find((item) => item.id === row.id);
           return !old || old.status !== row.status || old.fixNote !== row.fixNote || old.memo !== row.memo || old.beforeId !== row.beforeId || old.beforeUrl !== row.beforeUrl;
         });
-        await persist({ checklists: checklistsNext, records });
+        let storedCheck = nextCheck;
         if (!current.demo && current.connection) {
           const token = await apiToken(false);
-          await saveChecklists({ token }, current.connection.spreadsheetId, checklistsNext);
-          if (changedRecords.length) await saveRecords({ token }, current.connection.spreadsheetId, changedRecords);
+          try {
+            storedCheck = await saveChecklistEntry({ token }, current.connection.spreadsheetId, nextCheck, prev ?? null);
+          } catch (error) {
+            if (error instanceof ChecklistConflictError) await pullLatest(token);
+            throw error;
+          }
+          if (changedRecords.length) {
+            try {
+              await saveRecords({ token }, current.connection.spreadsheetId, changedRecords);
+            } catch (error) {
+              await pullLatest(token).catch(() => undefined);
+              throw error;
+            }
+          }
+        }
+        const storedLists = [...current.checklists.filter((row) => row.id !== storedCheck.id), storedCheck];
+        await persist({ checklists: storedLists, records });
+        if (!current.demo && current.connection) {
+          const token = await apiToken(false);
           await pullLatest(token);
         }
         setNotice(input.submit ? "점검을 제출했어요." : "임시 저장했어요. 이어서 할 수 있어요.");

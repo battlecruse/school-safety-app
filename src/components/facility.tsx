@@ -26,6 +26,7 @@ import { skipIds } from "@/lib/checklist";
 import { assignedPlaceIds, bannedPlaceNames, checklistMark, dutyGroups, faultsForStatusView, methodChipCounts, sortFaultQueue, type FaultStatusView } from "@/lib/duty";
 import { fieldChartCounts } from "@/lib/fault-field";
 import { ChecklistBoard } from "./checklist-board";
+import { StoredPhoto } from "./stored-photo";
 import { GuideSheet } from "./guide-sheet";
 import { ManualSheet } from "./manual-sheet";
 import { Report, bootWizard, emptyWizard, type Wizard } from "./report-wizard";
@@ -898,7 +899,7 @@ function OpenList({
           const days = r.due ? Math.round((Date.parse(r.due) - Date.parse(today)) / 86400000) : null;
           return (
             <button key={r.id} type="button" className={`oc${r.urgent ? " urgent" : ""}`} onClick={() => setOpenId(r.id)}>
-              {r.beforeUrl ? <img className="th" src={r.beforeUrl} alt="" /> : <span className="th"><FieldMark field={r.field} /></span>}
+              {r.beforeUrl ? <StoredPhoto className="th" id={r.beforeId} url={r.beforeUrl} alt="" /> : <span className="th"><FieldMark field={r.field} /></span>}
               <span className="bd">
                 <span className="t">{r.etc || r.item}</span>
                 <span className="m">{r.location} · 담당 {r.owner || "-"} · 알림 {formatWhen(r.at)} · {r.checker}{r.locId ? null : <span className="chip">직접 입력</span>}</span>
@@ -977,12 +978,12 @@ function FaultDetail({
       </div>
       <div className="pair">
         <figure>
-          <div className="ph">{row.beforeUrl ? <img src={row.beforeUrl} alt="조치 전" /> : "사진 없음"}</div>
+          <div className="ph">{row.beforeUrl ? <StoredPhoto id={row.beforeId} url={row.beforeUrl} alt="조치 전" /> : "사진 없음"}</div>
           조치 전
         </figure>
         <figure>
           <label className="ph">
-            {thumb ? <img src={thumb} alt="조치 후" /> : "조치 후 사진 찍기"}
+            {thumb ? <StoredPhoto id={thumb === row.afterUrl ? row.afterId : ""} url={thumb} alt="조치 후" /> : "조치 후 사진 찍기"}
             <input
               className="sr-only"
               type="file"
@@ -2130,7 +2131,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       </section>
       <section className="card">
         <h4>선생님 초대</h4>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">선생님은 점검 시트만 한 번 고릅니다. 사진은 각자 드라이브의 안전점검사진 폴더에 올라가고, 관리자 시트에 주소가 남습니다.</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">선생님은 점검 시트만 한 번 고릅니다. 사진은 각자 드라이브의 안전점검사진 폴더에 올라가고, 올린 사람과 관리자만 볼 수 있습니다. 예전에 올린 사진은 그대로 보입니다.</p>
         {link ? (
           <>
             <Input className="mt-2" readOnly value={link} aria-label="초대 주소" />
