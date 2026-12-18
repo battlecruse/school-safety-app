@@ -92,7 +92,8 @@ function previewTabMissing(error: unknown) {
   return error instanceof GoogleApiError && error.status === 400 && /Unable to parse range/i.test(error.message);
 }
 
-const PREVIEW_CACHE_MS = 30_000;
+/** 한 화면의 사진이 칸 전체를 반복해서 받지 않게 잠깐만 같이 씁니다. 다른 사람이 넣은 미리보기를 오래 가리지 않습니다. */
+const PREVIEW_SNAPSHOT_MS = 2000;
 const previewCache = new Map<string, { at: number; rows: Map<string, string> }>();
 const previewLoads = new Map<string, Promise<Map<string, string>>>();
 
@@ -100,7 +101,6 @@ function rememberPreview(spreadsheetId: string, fileId: string, data: string) {
   const hit = previewCache.get(spreadsheetId);
   if (!hit) return;
   hit.rows.set(fileId, data);
-  hit.at = Date.now();
 }
 
 async function sheetTitles(api: Api, spreadsheetId: string) {
@@ -146,9 +146,7 @@ async function loadPreviewRows(api: Api, spreadsheetId: string) {
   }
 }
 
-export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
-  const hit = previewCache.get(spreadsheetId);
-  if (hit && Date.now() - hit.at < PREVIEW_CACHE_MS) return hit.rows;
+function reloadPreviewRows(api: Api, spreadsheetId: string) {
   const pending = previewLoads.get(spreadsheetId);
   if (pending) return pending;
   const load = loadPreviewRows(api, spreadsheetId)
@@ -161,6 +159,12 @@ export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
     });
   previewLoads.set(spreadsheetId, load);
   return load;
+}
+
+export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
+  const hit = previewCache.get(spreadsheetId);
+  if (hit && Date.now() - hit.at < PREVIEW_SNAPSHOT_MS) return hit.rows;
+  return reloadPreviewRows(api, spreadsheetId);
 }
 
 /** 한 파일의 축소본만 고칩니다. 다른 파일 칸은 다시 쓰지 않습니다. */

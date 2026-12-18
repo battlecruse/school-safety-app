@@ -2699,6 +2699,20 @@ test("새 사진은 링크 공개 없이 관리자만 읽고 축소본으로도 
   const otherKept = await loadPhotoPreview(api, connection.spreadsheetId, "other-photo");
   assert.equal(otherKept ? await otherKept.text() : "", "other");
   assert.equal(await loadPhotoPreview(api, connection.spreadsheetId, "없는사진"), null);
+  const previewSheet = books.get(connection.spreadsheetId)?.get("사진보기");
+  assert.ok(previewSheet);
+  previewSheet.push(["later-photo", btoa("later")]);
+  assert.equal(await loadPhotoPreview(api, connection.spreadsheetId, "later-photo"), null);
+  const now = Date.now;
+  Date.now = () => now() + 3000;
+  try {
+    const later = await loadPhotoPreview(api, connection.spreadsheetId, "later-photo");
+    assert.equal(later ? await later.text() : "", "later");
+    const still = await loadPhotoPreview(api, connection.spreadsheetId, uploaded.id);
+    assert.equal(still ? await still.text() : "", "hello-photo-2");
+  } finally {
+    Date.now = now;
+  }
   const plan = previewUpsertPlan([["파일ID", "데이터"], ["keep", "aaa"]], "new", "bbb");
   assert.equal(plan.action, "append");
   assert.deepEqual(plan.values, [["new", "bbb"]]);
