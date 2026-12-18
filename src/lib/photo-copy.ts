@@ -10,7 +10,7 @@ import {
   driveUpload,
   type Fetcher,
 } from "./google-rest";
-import { relocatePhotoPreviews, sharePhotoReaders } from "./photo-access";
+import { ensureCopiedPhotoPreview, relocatePhotoPreviews, sharePhotoReaders } from "./photo-access";
 import {
   APP_MARKER,
   EVIDENCE_FOLDER_NAME,
@@ -518,12 +518,18 @@ export async function copySchoolFiles(
     return item;
   }
 
+  async function keepVisible(job: Job, made: Copied) {
+    if (job.dest !== "photos") return;
+    await ensureCopiedPhotoPreview(api, dest.spreadsheetId, made.id).catch(() => undefined);
+  }
+
   async function one(job: Job) {
     const known = map.copied[job.key];
     if (known?.id) {
       const still = await driveGet(fetchOf(api), api.token, known.id).catch(() => null);
       if (still?.id) {
         if (job.evidenceItem) await folderFor(job);
+        await keepVisible(job, known);
         return known;
       }
       delete map.copied[job.key];
@@ -533,6 +539,7 @@ export async function copySchoolFiles(
     if (existing) {
       map.copied[job.key] = existing;
       mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
+      await keepVisible(job, existing);
       return existing;
     }
     const made = await tryCopy(api, job, folderId);
@@ -541,6 +548,7 @@ export async function copySchoolFiles(
     map.copied[job.key] = made;
     mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
     if (job.evidenceItem) folderByItem.set(job.evidenceItem, folderId);
+    await keepVisible(job, made);
     return made;
   }
 
@@ -582,6 +590,7 @@ export async function copySchoolFiles(
       const made = sourceId ? await tryCopy(api, { ...job, sourceId }, await folderFor(job)) : await one(job);
       if (!made) continue;
       if (sourceId) await sharePhotoReaders(api, made.id, options?.readers || []);
+      await keepVisible(job, made);
       map.copied[job.key] = made;
       mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
       failed.delete(job.key);

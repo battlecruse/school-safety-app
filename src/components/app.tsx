@@ -1456,11 +1456,13 @@ function useSchoolApp(): AppModel {
         if (!loc) throw new Error("장소를 찾지 못했습니다.");
         const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
         const testing = Boolean(current.settings?.testMode);
-        const prev = current.checklists.find((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
+        const slotRows = current.checklists.filter((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
+        const prev = slotRows[0];
+        const knownIds = slotRows.map((row) => row.id);
         if (!keepSubmittedDraft(prev, input.submit) && !current.demo && current.connection) {
           const token = await apiToken(false);
           try {
-            await assertChecklistCurrent({ token }, current.connection.spreadsheetId, { locId: input.locId, ym: input.ym, test: testing }, prev ?? null);
+            await assertChecklistCurrent({ token }, current.connection.spreadsheetId, { locId: input.locId, ym: input.ym, test: testing }, prev ?? null, knownIds);
           } catch (error) {
             if (error instanceof ChecklistConflictError) await pullLatest(token);
             throw error;
@@ -1567,7 +1569,7 @@ function useSchoolApp(): AppModel {
         if (!current.demo && current.connection) {
           const token = await apiToken(false);
           try {
-            storedCheck = await saveChecklistEntry({ token }, current.connection.spreadsheetId, nextCheck, prev ?? null);
+            storedCheck = await saveChecklistEntry({ token }, current.connection.spreadsheetId, nextCheck, prev ?? null, knownIds);
           } catch (error) {
             if (error instanceof ChecklistConflictError) await pullLatest(token);
             throw error;

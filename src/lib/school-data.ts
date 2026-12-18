@@ -547,23 +547,28 @@ export function checklistFingerprint(row: Checklist) {
   return JSON.stringify(checkRow(row));
 }
 
-/** 이번 장소·달만 쓸지, 그 칸이 열린 뒤에 바뀌어 멈추지 정합니다. */
+function sameIdSet(left: string[], right: string[]) {
+  if (left.length !== right.length) return false;
+  const seen = new Set(left);
+  return right.every((id) => seen.has(id));
+}
+
+/** 이번 장소·달만 쓸지, 그 칸이 열린 뒤에 바뀌어 멈추지 정합니다. knownIds는 화면이 불러 둔 같은 칸의 기록ID입니다. */
 export function checklistWriteDecision(
   baseline: Checklist | null,
   fresh: Checklist[],
   entry: Checklist,
+  knownIds: string[] = baseline ? [baseline.id] : [],
 ): { action: "write"; row: Checklist } | { action: "conflict" } {
   const key = checklistSlotKey(entry);
   if (baseline && checklistSlotKey(baseline) !== key) return { action: "conflict" };
   const slot = fresh.filter((row) => checklistSlotKey(row) === key);
-  if (!baseline) {
-    if (slot.length) return { action: "conflict" };
-    return { action: "write", row: entry };
-  }
-  const same = slot.find((row) => row.id === baseline.id) || fresh.find((row) => row.id === baseline.id);
-  if (!same || checklistSlotKey(same) !== key) return { action: "conflict" };
+  const known = [...new Set(knownIds.filter(Boolean))];
+  if (!sameIdSet(slot.map((row) => row.id), known)) return { action: "conflict" };
+  if (!baseline) return { action: "write", row: entry };
+  const same = slot.find((row) => row.id === baseline.id);
+  if (!same) return { action: "conflict" };
   if (checklistFingerprint(same) !== checklistFingerprint(baseline)) return { action: "conflict" };
-  if (slot.some((row) => row.id !== baseline.id)) return { action: "conflict" };
   return { action: "write", row: { ...entry, id: same.id } };
 }
 
@@ -573,6 +578,7 @@ export async function assertChecklistCurrent(
   spreadsheetId: string,
   slot: { locId: string; ym: string; test?: boolean },
   baseline: Checklist | null,
+  knownIds: string[] = baseline ? [baseline.id] : [],
 ) {
   const fresh = await loadChecklists(api, spreadsheetId);
   const entry: Checklist = baseline ?? {
@@ -586,18 +592,34 @@ export async function assertChecklistCurrent(
     status: "임시",
     test: Boolean(slot.test),
   };
-  if (checklistWriteDecision(baseline, fresh, { ...entry, locId: slot.locId, ym: slot.ym, test: Boolean(slot.test) }).action === "conflict") {
+  if (checklistWriteDecision(baseline, fresh, { ...entry, locId: slot.locId, ym: slot.ym, test: Boolean(slot.test) }, knownIds).action === "conflict") {
     throw new ChecklistConflictError();
   }
 }
 
-/** 이번 장소·달 한 줄만 시트에 반영합니다. 다른 장소·달은 건드리지 않습니다. */
-export async function saveChecklistEntry(api: Api, spreadsheetId: string, entry: Checklist, baseline: Checklist | null) {
+/** 이번 장소·달 한 줄만 시트에 반영합니다. 판단과 쓰기는 같은 읽기를 씁니다. 다른 장소·달은 건드리지 않습니다. */
+export async function saveChecklistEntry(
+  api: Api,
+  spreadsheetId: string,
+  entry: Checklist,
+  baseline: Checklist | null,
+  knownIds: string[] = baseline ? [baseline.id] : [],
+) {
   await ensureChecklistSheet(api, spreadsheetId);
-  const fresh = await loadChecklists(api, spreadsheetId);
-  const decision = checklistWriteDecision(baseline, fresh, entry);
+  await ensureHeader(api, spreadsheetId, SHEET_CHECKS, CHECK_COL, CHECK_HEADERS);
+  const grid = await readGrid(api, spreadsheetId, SHEET_CHECKS, `A:${CHECK_COL}`);
+  const decision = checklistWriteDecision(baseline, parseChecklists(grid), entry, knownIds);
   if (decision.action === "conflict") throw new ChecklistConflictError();
-  await putChangedRows(api, spreadsheetId, SHEET_CHECKS, CHECK_COL, CHECK_HEADERS, [checkRow(decision.row)], (row) => row[0] || "");
+  const cells = checkRow(decision.row);
+  let rowNumber = 0;
+  grid.forEach((row, index) => {
+    if (index > 0 && row[0] === decision.row.id && !rowNumber) rowNumber = index + 1;
+  });
+  if (rowNumber) {
+    await sheetsValuesUpdate(f(api), api.token, spreadsheetId, rangeFor(SHEET_CHECKS, `A${rowNumber}:${CHECK_COL}${rowNumber}`), [cells]);
+  } else {
+    await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_CHECKS, `A1:${CHECK_COL}1`), [cells]);
+  }
   return decision.row;
 }
 

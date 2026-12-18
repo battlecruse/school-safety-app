@@ -581,6 +581,8 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   assert.equal(files.get(first.beforeId)?.parents[0], handover.connection.photoFolderId);
   assert.equal(permissions.some((item) => item.fileId === first.beforeId && item.body.type === "anyone"), false);
   assert.ok(permissions.some((item) => item.fileId === first.beforeId && item.body.type === "user" && item.body.emailAddress === "old@school.kr"));
+  const handedPreview = await loadPhotoPreview(api, handover.connection.spreadsheetId, first.beforeId);
+  assert.equal(handedPreview?.size, 4);
   assert.equal(files.get(first.beforeId)?.appProperties.sourceId, photo.id);
   const evidenceCopy = [...files.values()].find((file) => file.appProperties.sourceId === evidence.id && !file.trashed);
   assert.ok(evidenceCopy);
@@ -2622,6 +2624,29 @@ test("점검 저장은 다른 장소의 최신 결과를 되돌리지 않고 같
   const decision = checklistWriteDecision(null, afterMore, check("new-hall", "L9", "새 장소"));
   assert.equal(decision.action, "write");
   assert.equal(checklistWriteDecision(null, afterMore, check("dup", "L2", "덮어쓰기")).action, "conflict");
+  const twin = check("lib-dup", "L2", "도서관 중복");
+  await saveChecklists(api, sheetId, [twin]);
+  const withTwin = await loadChecklists(api, sheetId);
+  const libraryNow = withTwin.find((row) => row.id === "lib");
+  const twinNow = withTwin.find((row) => row.id === "lib-dup");
+  assert.ok(libraryNow && twinNow);
+  await assert.rejects(
+    () => saveChecklistEntry(api, sheetId, { ...libraryNow, checker: "한 줄만 알고 저장" }, libraryNow, [libraryNow.id]),
+    (error: unknown) => error instanceof ChecklistConflictError,
+  );
+  const keptTwin = await loadChecklists(api, sheetId);
+  assert.equal(keptTwin.find((row) => row.id === "lib-dup")?.answers[0]?.memo, "도서관 중복");
+  await saveChecklistEntry(
+    api,
+    sheetId,
+    { ...libraryNow, checker: "둘 다 보고 저장" },
+    libraryNow,
+    [libraryNow.id, twinNow.id],
+  );
+  const afterTwin = await loadChecklists(api, sheetId);
+  assert.equal(afterTwin.find((row) => row.id === "lib")?.checker, "둘 다 보고 저장");
+  assert.equal(afterTwin.find((row) => row.id === "lib-dup")?.answers[0]?.memo, "도서관 중복");
+  assert.equal(afterTwin.find((row) => row.id === "gym")?.answers[0]?.memo, "체육관 제출");
 
   const appSource = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
   const saveSlice = appSource.slice(appSource.indexOf("saveChecklist: async"), appSource.indexOf("trashOld:"));

@@ -1,4 +1,5 @@
 import {
+  driveDownload,
   drivePermission,
   GoogleApiError,
   sheetsBatchUpdate,
@@ -8,6 +9,7 @@ import {
   sheetsValuesUpdate,
   type Fetcher,
 } from "./google-rest";
+import { sheetPreviewBlob } from "./photo";
 import { SHEET_PREVIEWS } from "./types";
 
 type Api = { token: string; fetchImpl?: Fetcher };
@@ -90,23 +92,48 @@ function previewTabMissing(error: unknown) {
   return error instanceof GoogleApiError && error.status === 400 && /Unable to parse range/i.test(error.message);
 }
 
-async function ensurePreviewSheet(api: Api, spreadsheetId: string) {
-  const meta = await sheetsGet(fetchOf(api), api.token, spreadsheetId);
-  const existing = (meta.sheets ?? []).find((sheet) => sheet.properties?.title === SHEET_PREVIEWS);
-  if (existing) return;
-  await sheetsBatchUpdate(fetchOf(api), api.token, spreadsheetId, [
-    { addSheet: { properties: { title: SHEET_PREVIEWS, gridProperties: { frozenRowCount: 1 } } } },
-  ]);
-  await sheetsValuesUpdate(fetchOf(api), api.token, spreadsheetId, rangeFor("A1:B1"), [PREVIEW_HEADERS]);
+const PREVIEW_CACHE_MS = 30_000;
+const previewCache = new Map<string, { at: number; rows: Map<string, string> }>();
+const previewLoads = new Map<string, Promise<Map<string, string>>>();
+
+function rememberPreview(spreadsheetId: string, fileId: string, data: string) {
+  const hit = previewCache.get(spreadsheetId);
+  if (!hit) return;
+  hit.rows.set(fileId, data);
+  hit.at = Date.now();
 }
 
-export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
+async function sheetTitles(api: Api, spreadsheetId: string) {
+  const meta = await sheetsGet(fetchOf(api), api.token, spreadsheetId);
+  return new Set((meta.sheets ?? []).map((sheet) => sheet.properties?.title || ""));
+}
+
+async function ensurePreviewSheet(api: Api, spreadsheetId: string) {
+  const titles = await sheetTitles(api, spreadsheetId);
+  if (!titles.has(SHEET_PREVIEWS)) {
+    try {
+      await sheetsBatchUpdate(fetchOf(api), api.token, spreadsheetId, [
+        { addSheet: { properties: { title: SHEET_PREVIEWS, gridProperties: { frozenRowCount: 1 } } } },
+      ]);
+    } catch {
+      const again = await sheetTitles(api, spreadsheetId);
+      if (!again.has(SHEET_PREVIEWS)) throw new Error("사진보기 칸을 만들지 못했습니다.");
+    }
+  }
+  const header = await sheetsValuesGet(fetchOf(api), api.token, spreadsheetId, [rangeFor("A1:B1")])
+    .then((got) => got.valueRanges?.[0]?.values?.[0] || [])
+    .catch(() => [] as string[]);
+  if (!(header[0] || "").trim()) {
+    await sheetsValuesUpdate(fetchOf(api), api.token, spreadsheetId, rangeFor("A1:B1"), [PREVIEW_HEADERS]);
+  }
+}
+
+async function loadPreviewRows(api: Api, spreadsheetId: string) {
   try {
     const got = await sheetsValuesGet(fetchOf(api), api.token, spreadsheetId, [rangeFor("A:B")]);
     const rows = got.valueRanges?.[0]?.values ?? [];
     const found = new Map<string, string>();
-    rows.forEach((row, index) => {
-      if (index === 0) return;
+    rows.forEach((row) => {
       const id = (row[0] || "").trim();
       const data = (row[1] || "").trim();
       if (!id || id === "파일ID" || !data) return;
@@ -117,6 +144,23 @@ export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
     if (previewTabMissing(error)) return new Map<string, string>();
     throw error;
   }
+}
+
+export async function readPhotoPreviewRows(api: Api, spreadsheetId: string) {
+  const hit = previewCache.get(spreadsheetId);
+  if (hit && Date.now() - hit.at < PREVIEW_CACHE_MS) return hit.rows;
+  const pending = previewLoads.get(spreadsheetId);
+  if (pending) return pending;
+  const load = loadPreviewRows(api, spreadsheetId)
+    .then((rows) => {
+      previewCache.set(spreadsheetId, { at: Date.now(), rows });
+      return rows;
+    })
+    .finally(() => {
+      previewLoads.delete(spreadsheetId);
+    });
+  previewLoads.set(spreadsheetId, load);
+  return load;
 }
 
 /** 한 파일의 축소본만 고칩니다. 다른 파일 칸은 다시 쓰지 않습니다. */
@@ -148,6 +192,19 @@ export async function savePhotoPreview(api: Api, spreadsheetId: string, fileId: 
   const text = data.trim();
   if (!id || !text || text.length > PREVIEW_TEXT_LIMIT) return;
   await upsertPreview(api, spreadsheetId, id, text);
+  rememberPreview(spreadsheetId, id, text);
+}
+
+/** 복사본은 링크 공개가 아닙니다. 미리보기가 없으면 복사한 파일로 하나 만들어 둡니다. */
+export async function ensureCopiedPhotoPreview(api: Api, spreadsheetId: string, fileId: string) {
+  const id = fileId.trim();
+  if (!spreadsheetId || !id) return;
+  const rows = await readPhotoPreviewRows(api, spreadsheetId);
+  if (rows.has(id)) return;
+  const blob = await driveDownload(fetchOf(api), api.token, id);
+  const preview = await sheetPreviewBlob(blob);
+  if (!preview) return;
+  await savePhotoPreview(api, spreadsheetId, id, await blobToBase64(preview));
 }
 
 export async function loadPhotoPreview(api: Api, spreadsheetId: string, fileId: string) {
