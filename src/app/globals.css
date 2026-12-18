@@ -358,6 +358,18 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
   button.chip.on { background: #1e4b7a; color: #fff; }
 }
 
+.hello { font-size: 22px; letter-spacing: -0.03em; }
+.hd-tt b { letter-spacing: -0.03em; }
+.hd.home .hd-tt b { display: flex; align-items: center; gap: 6px; }
+.hd.home .hd-tt b svg { flex: none; }
+.hd.home .hd-tt b > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.hd.home .hd-tt b.long { align-items: flex-start; }
+.hd.home .hd-tt b.long > span { white-space: normal; }
+.act .cnt { position: static; top: auto; right: auto; flex: none; align-self: center; }
+.hb > span { display: inline-flex; align-items: center; gap: 4px; width: auto; min-width: 86px; }
+.hb > span svg { flex: none; }
+.nm > svg { display: inline-block; vertical-align: -3px; margin-right: 4px; }
+
 @media print {
   #qrView { display: block; position: static; inset: auto; width: auto; height: auto; overflow: visible; background: #fff; padding: 0; color: #111; }
   #qrView .qr-grid { display: table; width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: 4mm 8mm; }
@@ -369,8 +381,6 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
 }
 @page { size: A4; margin: 12mm; }
 
-.hello { font-size: 22px; letter-spacing: -0.03em; }
-.hd-tt b { letter-spacing: -0.03em; }
 .sumchip { min-height: 44px; }
 .nav button i { filter: none; opacity: 1; }
 .nav button { font-size: 13px; }

@@ -194,7 +194,7 @@ export function Facility() {
               <div className="hd-top">
                 <div className="hd-tt">
                   <small><span className="yr">{yl}</span> 시설 안전점검</small>
-                  <b className={settings.schoolName.length > 7 ? "long" : ""}><Shield size={22} strokeWidth={2} aria-hidden /> {settings.schoolName} 안전점검</b>
+                  <b className={settings.schoolName.length > 7 ? "long" : ""}><Shield size={22} strokeWidth={2} aria-hidden /><span>{settings.schoolName} 안전점검</span></b>
                 </div>
                 {app.adminMode ? <button className="hd-act icon" type="button" aria-label="QR·링크" onClick={() => setQrOpen(true)}>QR</button> : null}
                 {app.adminMode ? <span className="modebadge">관리자 모드</span> : null}
@@ -626,7 +626,7 @@ function Home({
           ) : null}
         </div>
         <div className="col">
-          <div className="sec-t"><User size={20} strokeWidth={2} aria-hidden /> {mine.length && app.checkerName ? `${app.checkerName} 선생님 담당` : "내 담당 장소"} <small><button className="linkb" type="button" onClick={onSwitch}>{mine.length && app.checkerName ? <><RefreshCw size={16} strokeWidth={2} aria-hidden /> 다른 사람으로 접속</> : "이름 고르기"}</button></small></div>
+          <div className="sec-t"><span className="inl"><User size={20} strokeWidth={2} aria-hidden /> {mine.length && app.checkerName ? `${app.checkerName} 선생님 담당` : "내 담당 장소"}</span> <small><button className="linkb" type="button" onClick={onSwitch}>{mine.length && app.checkerName ? <><RefreshCw size={16} strokeWidth={2} aria-hidden /> 다른 사람으로 접속</> : "이름 고르기"}</button></small></div>
           <div className="card" style={{ padding: "4px 14px" }}>
             {mine.length ? mine.slice(0, 6).map((loc) => <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />) : <div className="empty" style={{ padding: "18px 6px" }}><div className="art"><FolderOpen size={22} strokeWidth={2} aria-hidden /></div>이름을 고르면 내 담당 장소만 먼저 보여 드려요.</div>}
           </div>
@@ -718,7 +718,7 @@ function CheckList({ onPick, onOk, onBad }: { onPick: () => void; onOk: (id: str
           <div className="note" style={{ textAlign: "center" }}>이번 주기 내 장소 점검을 모두 마쳤어요.</div>
         )}
       </section>
-      <div className="sec-t"><MapPin size={18} strokeWidth={2} aria-hidden /> 내 담당 장소</div>
+      <div className="sec-t"><span className="inl"><MapPin size={18} strokeWidth={2} aria-hidden /> 내 담당 장소</span></div>
       <div className="card" style={{ padding: "4px 14px" }}>
         {mine.map((loc) => (
           <PlaceRow key={loc.id} loc={loc} onOk={onOk} onBad={onBad} />
@@ -1273,7 +1273,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
           const note = placeFixNote(app.records, app.checklists, row.locId, ym);
           return (
           <div key={row.locId} className="row">
-            <div className="nm">{banned ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{row.name}<small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small>{note ? <PlaceNote text={note} /> : null}</div>
+            <div className="nm"><span className="inl">{banned ? <AlertTriangle size={16} strokeWidth={2} aria-hidden /> : null}{row.name}</span><small>담당 {row.owner}{fault ? ` · ${status}${fault.doneNote ? ` · ${fault.doneNote}` : ""}` : ""}</small>{note ? <PlaceNote text={note} /> : null}</div>
             {row.result === "이상없음" ? <span className="pill ok">이상 없음</span> : row.result === "이상발견" ? <span className="pill bad">{row.openFaults ? "미조치" : "조치 완료"}</span> : <span className="pill gray">미점검</span>}
           </div>
           );
@@ -1296,7 +1296,7 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         )) : <div className="empty" style={{ padding: 12 }}>이 달 고장 기록이 없어요.</div>}
       </div>
       <details className="fold"><summary>체크리스트 한눈에 <ChevronDown size={18} /></summary><ChecklistBoard ym={ym} label={snap.label} /></details>
-      <div className="card" style={{ marginTop: 12 }}><h4><RefreshCw size={18} strokeWidth={2} aria-hidden /> 반복 발생 <small>최근 6개월 · 2회 이상</small></h4>
+      <div className="card" style={{ marginTop: 12 }}><h4><span className="inl"><RefreshCw size={18} strokeWidth={2} aria-hidden /> 반복 발생</span> <small>최근 6개월 · 2회 이상</small></h4>
         {repeatRows.length ? repeatRows.map(([name, count]) => (
           <div key={name} className="row"><div className="nm">{name}</div><span className="pill red">{count}회</span></div>
         )) : <div className="empty" style={{ padding: 14 }}><div className="art"><Check size={22} strokeWidth={2} aria-hidden /></div>최근 6개월 동안 반복된 고장이 없어요.</div>}
@@ -1567,7 +1567,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
   return (
     <div>
       <section className="card">
-        <h4><User size={18} strokeWidth={2} aria-hidden /> 담당자 · 공동관리자 <small>{app.people.filter((person) => person.coAdmin).length}명 지정</small></h4>
+        <h4><span className="inl"><User size={18} strokeWidth={2} aria-hidden /> 담당자 · 공동관리자</span> <small>{app.people.filter((person) => person.coAdmin).length}명 지정</small></h4>
         <p className="note">
           ① 선생님 옆 공동관리자를 체크해요. ② 그 선생님은 처음 비밀번호를 관리자에게 받아요. ③ 들어온 뒤 내 PIN으로 바꾸면 본인 PIN으로 들어와요. PIN을 잊었으면 PIN 초기화를 눌러 주세요.
         </p>
@@ -1581,7 +1581,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
       </section>
       <PlaceImport />
       <section className="card">
-        <h4><MapPin size={18} strokeWidth={2} aria-hidden /> 점검 장소 <small>{using}곳 사용 중</small></h4>
+        <h4><span className="inl"><MapPin size={18} strokeWidth={2} aria-hidden /> 점검 장소</span> <small>{using}곳 사용 중</small></h4>
         <div className="srch"><input type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} /></div>
         <div className="tabs sm" style={{ marginTop: 10 }}>
           <button type="button" className={activeTab === "on" ? "on" : ""} onClick={() => setActiveTab("on")}>사용 중 {using}</button>
