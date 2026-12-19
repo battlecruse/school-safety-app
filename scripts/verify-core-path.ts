@@ -2940,7 +2940,7 @@ test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
   ];
   const linked = attachVerifiedLogin(people, {
     loginEmail: "new@gmail.com",
-    personEmail: "teacher@school.kr",
+    rowIndex: 1,
     adminEmail: "admin@school.kr",
   });
   assert.equal(linked.ok, true);
@@ -2955,7 +2955,7 @@ test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
 
   const owner = attachVerifiedLogin(people, {
     loginEmail: "new@gmail.com",
-    personEmail: "admin@school.kr",
+    rowIndex: 0,
     adminEmail: "admin@school.kr",
   });
   assert.equal(owner.ok, false);
@@ -2964,12 +2964,27 @@ test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
 
   const coAdmin = attachVerifiedLogin(people, {
     loginEmail: "new@gmail.com",
-    personEmail: "co@school.kr",
+    rowIndex: 2,
     adminEmail: "admin@school.kr",
   });
   assert.equal(coAdmin.ok, false);
   if (coAdmin.ok) throw new Error("공동관리자 줄이 연결되면 안 됩니다.");
   assert.equal(coAdmin.reason, "protected");
+
+  const nameless = [
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01011112222" },
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01033334444" },
+  ];
+  const emailLess = attachVerifiedLogin(nameless, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 1,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(emailLess.ok, true);
+  if (!emailLess.ok) throw new Error("계정 없는 줄을 연결하지 못했습니다.");
+  assert.equal(emailLess.people[1]?.email, "new@gmail.com");
+  assert.equal(emailLess.people[0]?.email, "");
+  assert.equal(personHasEmail(emailLess.people[0]!, "new@gmail.com"), false);
 });
 
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {

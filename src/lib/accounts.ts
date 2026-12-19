@@ -50,23 +50,23 @@ export type VerifiedLinkResult<T> =
 /** 확인한 로그인 계정은 고른 명단 한 줄에만 붙입니다. 같은 이름의 다른 줄과 관리자 줄은 그대로 둡니다. */
 export function attachVerifiedLogin<T extends { name: string; email: string; altEmail?: string; coAdmin?: boolean }>(
   people: T[],
-  input: { loginEmail: string; personEmail: string; adminEmail: string },
+  input: { loginEmail: string; rowIndex: number; adminEmail: string },
 ): VerifiedLinkResult<T> {
-  const personKey = normalizeEmail(input.personEmail);
   const loginKey = normalizeEmail(input.loginEmail);
-  if (!personKey.includes("@") || !loginKey.includes("@")) return { ok: false, reason: "missing" };
-  const indexes = people.flatMap((person, index) => (normalizeEmail(person.email) === personKey ? [index] : []));
-  if (indexes.length === 0) return { ok: false, reason: "missing" };
-  if (indexes.length !== 1) return { ok: false, reason: "ambiguous" };
-  const index = indexes[0];
+  const index = input.rowIndex;
+  if (!loginKey.includes("@") || !Number.isInteger(index) || index < 0 || index >= people.length) return { ok: false, reason: "missing" };
   const target = people[index];
+  if (!target) return { ok: false, reason: "missing" };
   if (!canAttachLoginEmail(target, input.adminEmail)) return { ok: false, reason: "protected" };
   const takenIndex = people.findIndex((person) => personHasEmail(person, loginKey));
   if (takenIndex >= 0 && takenIndex !== index) return { ok: false, reason: "taken" };
   if (personHasEmail(target, loginKey)) return { ok: true, people };
+  const linked = normalizeEmail(target.email).includes("@")
+    ? withAltEmail(target, loginKey)
+    : { ...target, email: loginKey };
   return {
     ok: true,
-    people: people.map((person, row) => (row === index ? withAltEmail(person, loginKey) : person)),
+    people: people.map((person, row) => (row === index ? linked : person)),
   };
 }
 

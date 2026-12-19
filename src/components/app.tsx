@@ -1188,13 +1188,13 @@ function useSchoolApp(): AppModel {
         setNotice(`${key} 계정을 ${target.name} 선생님에게 연결했습니다. 이 계정으로 로그인해도 같은 실명으로 점검합니다.`);
       });
     },
-    linkVerifiedLogin: async (personEmail) => {
+    linkVerifiedLogin: async (rowIndex) => {
       return guard("계정을 연결하는 중", async () => {
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 로그인해 주세요.");
         const linked = attachVerifiedLogin(bag.current.people, {
           loginEmail: profile.email,
-          personEmail,
+          rowIndex,
           adminEmail: bag.current.settings?.adminEmail || "",
         });
         if (!linked.ok) {

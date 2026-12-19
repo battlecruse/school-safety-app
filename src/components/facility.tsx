@@ -263,7 +263,7 @@ export function Facility() {
           <button className="ml-2 underline" onClick={app.clearError}>닫기</button>
         </p>
       ) : null}
-        {app.needsRealName ? (
+        {app.needsRealName && !app.checkerName ? (
           <section className="card">
             <h2 className="text-lg font-semibold">{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명을 적어 주세요" : "이름을 확인해 주세요"}</h2>
             <p className="note">{app.people.some((person) => personHasEmail(person, app.user?.email || ""))
@@ -576,7 +576,7 @@ function AltAccountCard() {
 function NamePick({ onDone }: { onDone: () => void }) {
   const app = useApp();
   const [name, setName] = useState(app.checkerName);
-  const [pickedEmail, setPickedEmail] = useState("");
+  const [pickedIndex, setPickedIndex] = useState(-1);
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
   const [realName, setRealName] = useState("");
@@ -585,26 +585,22 @@ function NamePick({ onDone }: { onDone: () => void }) {
   const linked = Boolean(app.user?.email && app.people.some((person) => personHasEmail(person, app.user?.email || "")));
   const pointToRoster = (typed: string) => {
     const real = typed.replace(/\s+/g, " ").trim();
-    const hits = people.filter((person) => person.name === real);
+    const hits = people.flatMap((person, index) => (person.name === real ? [index] : []));
     if (!hits.length) return false;
     if (hits.length === 1) {
-      setName(hits[0].name);
-      setPickedEmail(hits[0].email);
+      setName(people[hits[0]].name);
+      setPickedIndex(hits[0]);
       setMsg("명단에 같은 이름이 있습니다. 위에서 이름을 고르고 연락처 뒤 4자리나 PIN으로 확인해 주세요.");
     } else {
-      setMsg("같은 이름이 여러 명입니다. 위에서 이메일까지 보고 내 이름을 고른 뒤 확인해 주세요.");
+      setMsg("같은 이름이 여러 명입니다. 위에서 계정이나 연락처까지 보고 내 이름을 고른 뒤 확인해 주세요.");
     }
     return true;
   };
-  const finishVerified = async (person: Person) => {
+  const finishVerified = async (person: Person, rowIndex: number) => {
     const signedIn = app.user?.email || "";
     const alreadyLinked = Boolean(signedIn && app.people.some((row) => personHasEmail(row, signedIn)));
-    if (signedIn && !alreadyLinked) {
-      if (!canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
-        setMsg("관리자와 공동관리자 계정은 관리자가 초대한 뒤에 연결됩니다.");
-        return;
-      }
-      const linkedNow = await app.linkVerifiedLogin(person.email);
+    if (signedIn && !alreadyLinked && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
+      const linkedNow = await app.linkVerifiedLogin(rowIndex);
       if (!linkedNow) {
         setMsg("계정을 연결하지 못했습니다.");
         return;
@@ -640,9 +636,9 @@ function NamePick({ onDone }: { onDone: () => void }) {
     <div>
       <p className="text-muted-foreground">{app.needsRealName ? "명단에 있으면 이름을 고르고 확인해 주세요. 명단에 없으면 아래에 실명을 적어 주세요." : "한 번 확인하면 이 기기에서 30일 동안 기억해요. 이름은 학교 명단의 실명입니다."}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {people.map((p) => (
-          <button key={`${p.email}|${p.name}`} className={`chip${pickedEmail === p.email && name === p.name ? " on" : ""}`} type="button" onClick={() => { setName(p.name); setPickedEmail(p.email); setMsg(""); }}>
-            {people.filter((row) => row.name === p.name).length > 1 ? `${p.name} · ${p.email || "계정 없음"}` : p.name}
+        {people.map((p, index) => (
+          <button key={`${index}|${p.email}|${p.name}|${p.phone}`} className={`chip${pickedIndex === index ? " on" : ""}`} type="button" onClick={() => { setName(p.name); setPickedIndex(index); setMsg(""); }}>
+            {people.filter((row) => row.name === p.name).length > 1 ? `${p.name} · ${p.email || (p.phone ? `연락처 ${phoneTail(p.phone)}` : "계정 없음")}` : p.name}
           </button>
         ))}
       </div>
@@ -668,15 +664,20 @@ function NamePick({ onDone }: { onDone: () => void }) {
       <Button
         className="mt-3 w-full"
         onClick={() => {
-          const person = people.find((p) => p.email === pickedEmail && p.name === name) || people.find((p) => p.name === name && people.filter((row) => row.name === name).length === 1);
-          if (!person) return setMsg("내 이름을 눌러 주세요");
+          const picked = pickedIndex >= 0 ? pickedIndex : people.findIndex((p) => p.name === name && people.filter((row) => row.name === name).length === 1);
+          const person = picked >= 0 ? people[picked] : undefined;
+          const rowIndex = person ? app.people.indexOf(person) : -1;
+          if (!person || rowIndex < 0) return setMsg("내 이름을 눌러 주세요");
           if (!/^\d{4}$/.test(code)) return setMsg("숫자 4자리를 넣어 주세요");
+          const signedIn = app.user?.email || "";
+          const alreadyLinked = Boolean(signedIn && app.people.some((row) => personHasEmail(row, signedIn)));
           const ok = pinMode ? false : (Boolean(person.phone) && phoneTail(person.phone) === code) || (!person.phone && code === "1234");
           const proven = pinMode ? false : Boolean(person.phone) && phoneTail(person.phone) === code;
           if (!ok && pinMode) {
             void verifyPin(person, code, app.demo ? "demo" : app.connection?.spreadsheetId || "").then((good) => {
               if (!good) setMsg("개인 PIN이 맞지 않아요");
-              else if (person.pinHash) void finishVerified(person);
+              else if (person.pinHash) void finishVerified(person, rowIndex);
+              else if (!alreadyLinked) setMsg("개인 PIN이 없는 이름은 관리자가 PIN을 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
               else {
                 app.setChecker(person.name);
                 onDone();
@@ -686,9 +687,10 @@ function NamePick({ onDone }: { onDone: () => void }) {
           }
           if (!ok) return setMsg(pinMode ? "개인 PIN이 맞지 않아요" : "연락처 뒤 4자리가 맞지 않아요");
           if (proven) {
-            void finishVerified(person);
+            void finishVerified(person, rowIndex);
             return;
           }
+          if (!alreadyLinked) return setMsg("연락처가 없는 이름은 관리자가 연락처를 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
           app.setChecker(person.name);
           onDone();
         }}

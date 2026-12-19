@@ -61,7 +61,7 @@ export type AppModel = {
   createSchool: (schoolName: string, pin: string, office?: string, realName?: string) => Promise<void>;
   saveRealName: (name: string) => Promise<boolean>;
   linkAltAccount: (email: string, personName?: string) => Promise<boolean>;
-  linkVerifiedLogin: (personEmail: string) => Promise<boolean>;
+  linkVerifiedLogin: (rowIndex: number) => Promise<boolean>;
   needsRealName: boolean;
   googleName: string;
   openFound: (school: FoundSchool) => Promise<void>;
