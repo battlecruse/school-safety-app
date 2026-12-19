@@ -43,6 +43,33 @@ export function explainShareFailure(email: string, error: unknown) {
   return `${email}: ${raw}`;
 }
 
+export type VerifiedLinkResult<T> =
+  | { ok: true; people: T[] }
+  | { ok: false; reason: "missing" | "ambiguous" | "protected" | "taken" };
+
+/** 확인한 로그인 계정은 고른 명단 한 줄에만 붙입니다. 같은 이름의 다른 줄과 관리자 줄은 그대로 둡니다. */
+export function attachVerifiedLogin<T extends { name: string; email: string; altEmail?: string; coAdmin?: boolean }>(
+  people: T[],
+  input: { loginEmail: string; personEmail: string; adminEmail: string },
+): VerifiedLinkResult<T> {
+  const personKey = normalizeEmail(input.personEmail);
+  const loginKey = normalizeEmail(input.loginEmail);
+  if (!personKey.includes("@") || !loginKey.includes("@")) return { ok: false, reason: "missing" };
+  const indexes = people.flatMap((person, index) => (normalizeEmail(person.email) === personKey ? [index] : []));
+  if (indexes.length === 0) return { ok: false, reason: "missing" };
+  if (indexes.length !== 1) return { ok: false, reason: "ambiguous" };
+  const index = indexes[0];
+  const target = people[index];
+  if (!canAttachLoginEmail(target, input.adminEmail)) return { ok: false, reason: "protected" };
+  const takenIndex = people.findIndex((person) => personHasEmail(person, loginKey));
+  if (takenIndex >= 0 && takenIndex !== index) return { ok: false, reason: "taken" };
+  if (personHasEmail(target, loginKey)) return { ok: true, people };
+  return {
+    ok: true,
+    people: people.map((person, row) => (row === index ? withAltEmail(person, loginKey) : person)),
+  };
+}
+
 /** 이름 고르기로 계정을 이어도 되는 사람인지 봅니다. 관리자와 공동관리자는 관리자가 초대한 계정만 씁니다. */
 export function canAttachLoginEmail(
   person: { email?: string; altEmail?: string; coAdmin?: boolean },

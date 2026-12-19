@@ -84,11 +84,22 @@ export function resolveSchoolIdentity(input: {
     return { name: sheet, source: "sheet", needsRealName: Boolean(input.personalAccount && sameAsGoogle && !confirmed), googleName };
   }
   if (saved && isUsableRealName(saved)) {
-    const rosterHit = input.people.some((person) => cleanRealName(person.name) === saved);
-    if (rosterHit) return { name: "", source: "none", needsRealName: true, googleName };
+    if (blocksUnlinkedRosterName(input.people, input.email, saved)) return { name: "", source: "none", needsRealName: true, googleName };
     return { name: saved, source: "saved", needsRealName: false, googleName };
   }
   return { name: "", source: googleName ? "google" : "none", needsRealName: true, googleName };
+}
+
+/** 명단에 없는 계정이 명단 실명을 적어도, 연락처나 PIN 확인 전에는 그 이름으로 들어가지 않습니다. */
+export function blocksUnlinkedRosterName(
+  people: { name: string; email: string; altEmail?: string }[],
+  loginEmail: string,
+  typedName: string,
+) {
+  const real = cleanRealName(typedName);
+  if (!loginEmail.trim().toLowerCase().includes("@") || !isUsableRealName(real)) return false;
+  if (staffNameForEmail(people, loginEmail)) return false;
+  return people.some((person) => cleanRealName(person.name) === real);
 }
 
 /** 공식 기록에 쓸 이름. 실명이 없으면 빈 문자열입니다. */

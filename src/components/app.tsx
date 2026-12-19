@@ -25,12 +25,13 @@ import {
   nextLoginScreen,
   pickDriveFile,
 } from "@/lib/auth";
-import { canAttachLoginEmail, explainShareFailure, findPersonByEmail, personEmails, personHasEmail, withAltEmail } from "@/lib/accounts";
+import { attachVerifiedLogin, canAttachLoginEmail, explainShareFailure, findPersonByEmail, personEmails, personHasEmail, withAltEmail } from "@/lib/accounts";
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
 import { hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso, validEmail } from "@/lib/format";
 import {
+  blocksUnlinkedRosterName,
   cleanRealName,
   isUsableRealName,
   renameOwnerByEmail,
@@ -1093,9 +1094,7 @@ function useSchoolApp(): AppModel {
         return false;
       }
       const profileNow = bag.current.user;
-      const previousNow = profileNow ? staffNameForEmail(bag.current.people, profileNow.email) : "";
-      const sameNameNow = bag.current.people.filter((person) => person.name === real);
-      if (profileNow && !previousNow && sameNameNow.length > 0) {
+      if (profileNow && blocksUnlinkedRosterName(bag.current.people, profileNow.email, real)) {
         setError("명단에 같은 이름이 있습니다. 이름 고르기에서 연락처 뒤 4자리나 PIN으로 확인한 뒤 이 계정을 연결해 주세요.");
         return false;
       }
@@ -1157,15 +1156,16 @@ function useSchoolApp(): AppModel {
         const admin = adminRef.current || isSchoolOwner(profile.email, bag.current.settings?.adminEmail || "", bag.current.people);
         if (!mine && !admin) throw new Error("이름 고르기에서 연락처나 PIN으로 확인한 뒤에 계정을 연결할 수 있습니다.");
         const targetName = (personName || mine?.name || "").trim();
-        const matches = bag.current.people.filter((person) => person.name === targetName);
+        const matches = bag.current.people.flatMap((person, index) => (person.name === targetName ? [index] : []));
         if (matches.length !== 1) throw new Error(matches.length ? "같은 이름이 여러 명입니다. 관리자가 계정을 연결해 주세요." : "연결할 선생님을 명단에서 찾지 못했습니다.");
-        const target = matches[0];
+        const targetIndex = matches[0];
+        const target = bag.current.people[targetIndex];
         if (!admin && mine && target.email !== mine.email) throw new Error("지금 로그인한 계정의 선생님에게만 다른 계정을 연결할 수 있습니다.");
         if (!admin && !canAttachLoginEmail(target, bag.current.settings?.adminEmail || "")) {
           throw new Error("관리자와 공동관리자 계정은 관리자가 초대한 주소만 연결됩니다.");
         }
         const taken = findPersonByEmail(bag.current.people, key);
-        if (taken && taken.name !== target.name) throw new Error("그 계정은 이미 다른 선생님에게 연결되어 있습니다.");
+        if (taken && taken.email !== target.email) throw new Error("그 계정은 이미 다른 선생님에게 연결되어 있습니다.");
         if (personHasEmail(target, key)) {
           setNotice("이미 이 선생님에게 연결된 계정입니다.");
           return;
@@ -1174,7 +1174,7 @@ function useSchoolApp(): AppModel {
           const token = await apiToken(false);
           await ensureFresh(token);
         }
-        const next = bag.current.people.map((person) => (person.email === target.email && person.name === target.name ? withAltEmail(person, key) : person));
+        const next = bag.current.people.map((person, index) => (index === targetIndex ? withAltEmail(person, key) : person));
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);
@@ -1192,22 +1192,24 @@ function useSchoolApp(): AppModel {
       return guard("계정을 연결하는 중", async () => {
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 로그인해 주세요.");
-        const key = personEmail.trim().toLowerCase();
-        const matches = bag.current.people.filter((person) => person.email.trim().toLowerCase() === key);
-        if (matches.length !== 1) throw new Error("연결할 선생님을 명단에서 한 명으로 찾지 못했습니다.");
-        const target = matches[0];
-        if (!canAttachLoginEmail(target, bag.current.settings?.adminEmail || "")) {
-          setNotice("관리자와 공동관리자의 다른 계정은 관리자가 초대한 뒤에 연결됩니다.");
-          return;
+        const linked = attachVerifiedLogin(bag.current.people, {
+          loginEmail: profile.email,
+          personEmail,
+          adminEmail: bag.current.settings?.adminEmail || "",
+        });
+        if (!linked.ok) {
+          if (linked.reason === "protected") {
+            setNotice("관리자와 공동관리자의 다른 계정은 관리자가 초대한 뒤에 연결됩니다.");
+            return;
+          }
+          if (linked.reason === "taken") throw new Error("이 계정은 이미 다른 선생님에게 연결되어 있습니다.");
+          throw new Error("연결할 선생님을 명단에서 한 명으로 찾지 못했습니다.");
         }
-        const taken = findPersonByEmail(bag.current.people, profile.email);
-        if (taken && taken.email !== target.email) throw new Error("이 계정은 이미 다른 선생님에게 연결되어 있습니다.");
-        if (personHasEmail(target, profile.email)) return;
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await ensureFresh(token);
         }
-        const next = bag.current.people.map((person) => (person.email === target.email && person.name === target.name ? withAltEmail(person, profile.email) : person));
+        const next = linked.people;
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);

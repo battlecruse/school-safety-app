@@ -6,8 +6,8 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
-import { canAttachLoginEmail, explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
-import { cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
+import { attachVerifiedLogin, canAttachLoginEmail, explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
+import { blocksUnlinkedRosterName, cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
 import { runBusyTask } from "../src/lib/busy-guard";
@@ -2858,6 +2858,8 @@ test("구글 닉네임 대신 학교 실명을 고른다", () => {
   });
   assert.equal(savedRoster.name, "");
   assert.equal(savedRoster.needsRealName, true);
+  assert.equal(officialName(savedRoster), "");
+  assert.equal(staffNameForEmail(people, "new@gmail.com"), "");
 
   const workspaceSame = resolveSchoolIdentity({
     email: "nick@gmail.com",
@@ -2892,6 +2894,82 @@ test("구글 닉네임 대신 학교 실명을 고른다", () => {
   );
   assert.equal(otherOwner[0]?.owner, "배틀쿠르즈");
   assert.equal(otherOwner[0]?.ownerEmail, "other@school.kr");
+});
+
+test("확인하지 않은 명단 이름은 그 선생님으로 들어가지 않는다", () => {
+  const people = [
+    { name: "김민지", email: "teacher@gmail.com", coAdmin: false },
+    { name: "김민지", email: "other@school.kr", coAdmin: true },
+    { name: "이하은", email: "lee@happy.school.kr", coAdmin: false },
+  ];
+  assert.equal(blocksUnlinkedRosterName(people, "new@gmail.com", "김민지"), true);
+  assert.equal(blocksUnlinkedRosterName(people, "new@gmail.com", "한새봄"), false);
+  assert.equal(blocksUnlinkedRosterName(people, "teacher@gmail.com", "김민지"), false);
+
+  const savedRoster = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "김민지",
+    personalAccount: true,
+  });
+  assert.equal(savedRoster.name, "");
+  assert.equal(savedRoster.source, "none");
+  assert.equal(savedRoster.needsRealName, true);
+  assert.equal(officialName(savedRoster), "");
+  assert.equal(staffNameForEmail(people, "new@gmail.com"), "");
+
+  const savedNew = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "한새봄",
+    personalAccount: true,
+  });
+  assert.equal(savedNew.name, "한새봄");
+  assert.equal(savedNew.needsRealName, false);
+  assert.equal(officialName(savedNew), "한새봄");
+});
+
+test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
+  const people = [
+    { name: "김민지", email: "admin@school.kr", altEmail: "", coAdmin: false },
+    { name: "김민지", email: "teacher@school.kr", altEmail: "", coAdmin: false },
+    { name: "김민지", email: "co@school.kr", altEmail: "", coAdmin: true },
+    { name: "이하은", email: "lee@happy.school.kr", altEmail: "", coAdmin: false },
+  ];
+  const linked = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    personEmail: "teacher@school.kr",
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) throw new Error("확인한 줄을 연결하지 못했습니다.");
+  assert.equal(linked.people[1]?.altEmail, "new@gmail.com");
+  assert.equal(linked.people[0]?.altEmail, "");
+  assert.equal(linked.people[2]?.altEmail, "");
+  assert.equal(linked.people[3]?.altEmail, "");
+  assert.equal(personHasEmail(linked.people[1]!, "new@gmail.com"), true);
+  assert.equal(personHasEmail(linked.people[0]!, "new@gmail.com"), false);
+  assert.equal(personHasEmail(linked.people[2]!, "new@gmail.com"), false);
+
+  const owner = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    personEmail: "admin@school.kr",
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(owner.ok, false);
+  if (owner.ok) throw new Error("관리자 줄이 연결되면 안 됩니다.");
+  assert.equal(owner.reason, "protected");
+
+  const coAdmin = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    personEmail: "co@school.kr",
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(coAdmin.ok, false);
+  if (coAdmin.ok) throw new Error("공동관리자 줄이 연결되면 안 됩니다.");
+  assert.equal(coAdmin.reason, "protected");
 });
 
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
