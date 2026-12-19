@@ -724,8 +724,82 @@ export async function saveLocations(api: Api, spreadsheetId: string, locations: 
   await putChangedRows(api, spreadsheetId, SHEET_LOCATIONS, LOC_COL, LOC_HEADERS, locations.map(locRow), (row) => row[0] || "");
 }
 
+function peopleEmailKey(row: string[]) {
+  return (row[1] || "").trim().toLowerCase();
+}
+
+function peopleNameKey(row: string[]) {
+  return (row[0] || "").trim().toLowerCase();
+}
+
+function peoplePhoneKey(row: string[]) {
+  return (row[4] || "").replace(/\D/g, "");
+}
+
+/** 계정 없는 줄은 이름만으로 합치지 않고, 연락처가 같거나 같은 이름의 다음 빈 계정 줄에 맞춥니다. */
+function findEmailLessPeopleRow(
+  sheetRows: { row: number; cells: string[] }[],
+  used: Set<number>,
+  cells: string[],
+) {
+  const name = peopleNameKey(cells);
+  const phone = peoplePhoneKey(cells);
+  const candidates = sheetRows.filter((row) => !used.has(row.row) && !peopleEmailKey(row.cells) && peopleNameKey(row.cells) === name);
+  if (phone) return candidates.find((row) => peoplePhoneKey(row.cells) === phone);
+  return candidates.find((row) => !peoplePhoneKey(row.cells));
+}
+
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
-  await putChangedRows(api, spreadsheetId, SHEET_PEOPLE, "H", PEOPLE_HEADERS, people.map(personRow), (row) => (row[1] || row[0] || "").toLowerCase());
+  await ensureHeader(api, spreadsheetId, SHEET_PEOPLE, "H", PEOPLE_HEADERS);
+  const grid = await readGrid(api, spreadsheetId, SHEET_PEOPLE, "A:H");
+  const sheetRows = grid.flatMap((cells, index) => (index === 0 ? [] : [{ row: index + 1, cells }]));
+  const incoming = people.map(personRow);
+  const used = new Set<number>();
+  const matched = new Map<number, { row: number; cells: string[] }>();
+  const sameRoster = incoming.length === sheetRows.length
+    && incoming.every((cells, index) => peopleNameKey(cells) === peopleNameKey(sheetRows[index].cells));
+
+  if (sameRoster) {
+    incoming.forEach((_, index) => {
+      const current = sheetRows[index];
+      used.add(current.row);
+      matched.set(index, current);
+    });
+  } else {
+    incoming.forEach((cells, index) => {
+      if (peopleEmailKey(cells)) return;
+      const hit = findEmailLessPeopleRow(sheetRows, used, cells);
+      if (!hit) return;
+      used.add(hit.row);
+      matched.set(index, hit);
+    });
+    incoming.forEach((cells, index) => {
+      const email = peopleEmailKey(cells);
+      if (!email || matched.has(index)) return;
+      const hit = sheetRows.find((row) => !used.has(row.row) && peopleEmailKey(row.cells) === email);
+      if (!hit) return;
+      used.add(hit.row);
+      matched.set(index, hit);
+    });
+    incoming.forEach((cells, index) => {
+      if (!peopleEmailKey(cells) || matched.has(index)) return;
+      const hit = findEmailLessPeopleRow(sheetRows, used, cells);
+      if (!hit) return;
+      used.add(hit.row);
+      matched.set(index, hit);
+    });
+  }
+
+  const updates: { range: string; values: string[][] }[] = [];
+  const appends: string[][] = [];
+  incoming.forEach((cells, index) => {
+    if (!peopleNameKey(cells) && !peopleEmailKey(cells)) return;
+    const current = matched.get(index);
+    if (!current) appends.push(cells);
+    else if (!sameCells(current.cells, cells)) updates.push({ range: rangeFor(SHEET_PEOPLE, `A${current.row}:H${current.row}`), values: [cells] });
+  });
+  if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
+  if (appends.length) await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_PEOPLE, "A1:H1"), appends);
 }
 
 export async function saveRecords(api: Api, spreadsheetId: string, records: Fault[]) {

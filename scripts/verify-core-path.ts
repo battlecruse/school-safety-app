@@ -3026,6 +3026,77 @@ test("이름 고르기의 네 가지 확인 흐름", () => {
   assert.notEqual(rosterChipLabel(twins, 0), rosterChipLabel(twins, 1));
 });
 
+test("계정 없는 명단 줄은 연결해도 같은 줄에 남는다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "명단초등학교",
+    admin: { email: "roster.admin@gmail.com", name: "박관리" },
+    pin: "1357",
+  });
+  const blank = { fields: "", notify: true, coAdmin: false, pinHash: "", altEmail: "" };
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  const twins = [
+    { ...blank, name: "김민지", email: "", phone: "01011112222" },
+    { ...blank, name: "김민지", email: "", phone: "01033334444" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...loaded.people, ...twins]);
+  const before = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(before.people.filter((person) => person.name === "김민지" && !person.email).length, 2);
+
+  const second = before.people.findIndex((person) => person.name === "김민지" && person.phone === "01033334444");
+  const linkedSecond = attachVerifiedLogin(before.people, {
+    loginEmail: "second@gmail.com",
+    rowIndex: second,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedSecond.ok, true);
+  if (!linkedSecond.ok) throw new Error("둘째 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedSecond.people);
+  const afterSecond = await loadSchool(api, connection.spreadsheetId);
+  const sameName = afterSecond.people.filter((person) => person.name === "김민지");
+  assert.equal(sameName.length, 2);
+  assert.equal(sameName.find((person) => person.phone === "01011112222")?.email, "");
+  assert.equal(sameName.find((person) => person.phone === "01033334444")?.email, "second@gmail.com");
+
+  const first = afterSecond.people.findIndex((person) => person.name === "김민지" && person.phone === "01011112222");
+  const linkedFirst = attachVerifiedLogin(afterSecond.people, {
+    loginEmail: "first@gmail.com",
+    rowIndex: first,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedFirst.ok, true);
+  if (!linkedFirst.ok) throw new Error("첫째 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedFirst.people);
+  const afterFirst = await loadSchool(api, connection.spreadsheetId);
+  const linkedRows = afterFirst.people.filter((person) => person.name === "김민지");
+  assert.equal(linkedRows.length, 2);
+  assert.equal(linkedRows.find((person) => person.phone === "01011112222")?.email, "first@gmail.com");
+  assert.equal(linkedRows.find((person) => person.phone === "01033334444")?.email, "second@gmail.com");
+  assert.equal(afterFirst.people.length, before.people.length);
+
+  const samePhone = [
+    { ...blank, name: "이하나", email: "", phone: "01055556666" },
+    { ...blank, name: "이하나", email: "", phone: "01055556666" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...afterFirst.people, ...samePhone]);
+  const beforeSamePhone = await loadSchool(api, connection.spreadsheetId);
+  const laterTwin = beforeSamePhone.people.reduce((found, person, index) => (person.name === "이하나" && !person.email ? index : found), -1);
+  const linkedLater = attachVerifiedLogin(beforeSamePhone.people, {
+    loginEmail: "later@gmail.com",
+    rowIndex: laterTwin,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedLater.ok, true);
+  if (!linkedLater.ok) throw new Error("같은 연락처의 뒤쪽 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedLater.people);
+  const afterSamePhone = await loadSchool(api, connection.spreadsheetId);
+  const hana = afterSamePhone.people.filter((person) => person.name === "이하나");
+  assert.equal(hana.length, 2);
+  assert.equal(hana[0]?.email, "");
+  assert.equal(hana[1]?.email, "later@gmail.com");
+  assert.equal(afterSamePhone.people.length, beforeSamePhone.people.length);
+});
+
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
   const people = [
     { name: "김민지", email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr" },
