@@ -18,7 +18,7 @@ export function AdminReports({ ym }: { ym: string; onYm?: (ym: string) => void }
   const [evidence, setEvidence] = useState<LegalItem | null>(null);
   if (!settings) return null;
   const yl = yearLabel(settings.yearMode);
-  const author = officerLabel(settings.officerName, settings.officerTitle) || personName(app.user?.name) || personName(app.checkerName) || "담당 교원";
+  const author = officerLabel(settings.officerName, settings.officerTitle) || personName(app.checkerName) || "담당 교원";
   const fontBase = `${window.location.origin}${basePath()}`;
   return (
     <div className="space-y-3">

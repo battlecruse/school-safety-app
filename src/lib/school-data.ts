@@ -3,6 +3,7 @@ import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { faultFieldName } from "./fault-field";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
+import { explainShareFailure, personHasEmail, splitAccountEmails } from "./accounts";
 import { photoReaderEmails, sharePhotoReaders } from "./photo-access";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
@@ -80,7 +81,7 @@ const LOC_HEADERS = [
 ];
 const LOC_COL = "S";
 const MENU_HEADERS = ["분야", "번호", "항목", "사용"];
-const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시"];
+const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시", "다른이메일"];
 const RECORD_HEADERS = [
   "기록ID",
   "등록일시",
@@ -319,6 +320,7 @@ function personRow(person: Person): string[] {
     person.phone,
     person.coAdmin ? "Y" : "",
     person.pinHash,
+    person.altEmail || "",
   ];
 }
 
@@ -333,6 +335,7 @@ function parsePeople(rows: string[][]): Person[] {
       phone: cell(row, 4),
       coAdmin: isYes(cell(row, 5)),
       pinHash: cell(row, 6),
+      altEmail: cell(row, 7).toLowerCase(),
     }));
 }
 
@@ -443,7 +446,7 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
       rangeFor(SHEET_SETTINGS, "A:C"),
       rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
       rangeFor(SHEET_MENU, "A:D"),
-      rangeFor(SHEET_PEOPLE, "A:G"),
+      rangeFor(SHEET_PEOPLE, "A:H"),
       rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
       rangeFor(SHEET_LEGAL, "A:H"),
     ])),
@@ -721,8 +724,108 @@ export async function saveLocations(api: Api, spreadsheetId: string, locations: 
   await putChangedRows(api, spreadsheetId, SHEET_LOCATIONS, LOC_COL, LOC_HEADERS, locations.map(locRow), (row) => row[0] || "");
 }
 
+function peopleEmailKey(row: string[]) {
+  return (row[1] || "").trim().toLowerCase();
+}
+
+function peopleNameKey(row: string[]) {
+  return (row[0] || "").trim().toLowerCase();
+}
+
+function peoplePhoneKey(row: string[]) {
+  return (row[4] || "").replace(/\D/g, "");
+}
+
+function peopleCoAdminKey(row: string[]) {
+  return isYes(row[5] || "");
+}
+
+function peopleAltKey(row: string[]) {
+  return splitAccountEmails(row[7] || "").join(", ");
+}
+
+function samePeopleRole(left: string[], right: string[]) {
+  return peopleNameKey(left) === peopleNameKey(right)
+    && peoplePhoneKey(left) === peoplePhoneKey(right)
+    && peopleCoAdminKey(left) === peopleCoAdminKey(right);
+}
+
+function sameIndexPeopleRow(
+  sheetRows: { row: number; cells: string[] }[],
+  used: Set<number>,
+  index: number,
+  cells: string[],
+) {
+  const current = sheetRows[index];
+  if (!current || used.has(current.row)) return undefined;
+  if (peopleNameKey(current.cells) !== peopleNameKey(cells)) return undefined;
+  const sheetEmail = peopleEmailKey(current.cells);
+  const incomingEmail = peopleEmailKey(cells);
+  if (sheetEmail && incomingEmail && sheetEmail !== incomingEmail) return undefined;
+  return current;
+}
+
+function mergeAltEmails(sheetAlt: string, incomingAlt: string) {
+  const merged = [...splitAccountEmails(sheetAlt), ...splitAccountEmails(incomingAlt)];
+  return [...new Set(merged)].join(", ");
+}
+
+/** 다른 기기가 방금 붙인 계정은, 늦게 도착한 빈 이메일 저장이 지우지 않게 합니다. */
+function keepSheetLogin(incoming: string[], sheet: string[]) {
+  if (peopleEmailKey(incoming) || (!peopleEmailKey(sheet) && !peopleAltKey(sheet))) return incoming;
+  const next = incoming.slice();
+  if (peopleEmailKey(sheet)) next[1] = sheet[1] || "";
+  next[7] = mergeAltEmails(sheet[7] || "", incoming[7] || "");
+  return next;
+}
+
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
-  await putChangedRows(api, spreadsheetId, SHEET_PEOPLE, "G", PEOPLE_HEADERS, people.map(personRow), (row) => (row[1] || row[0] || "").toLowerCase());
+  await ensureHeader(api, spreadsheetId, SHEET_PEOPLE, "H", PEOPLE_HEADERS);
+  const grid = await readGrid(api, spreadsheetId, SHEET_PEOPLE, "A:H");
+  const sheetRows = grid.flatMap((cells, index) => (index === 0 ? [] : [{ row: index + 1, cells }]));
+  const namedRows = sheetRows.filter((row) => peopleNameKey(row.cells));
+  const incoming = people.map(personRow);
+  const used = new Set<number>();
+  const matched = new Map<number, { row: number; cells: string[] }>();
+  const aligned = incoming.length === namedRows.length;
+
+  incoming.forEach((cells, index) => {
+    const email = peopleEmailKey(cells);
+    if (!email) return;
+    const hit = sheetRows.find((row) => !used.has(row.row) && peopleEmailKey(row.cells) === email);
+    if (!hit) return;
+    used.add(hit.row);
+    matched.set(index, hit);
+  });
+  incoming.forEach((cells, index) => {
+    if (!aligned || matched.has(index)) return;
+    const hit = sameIndexPeopleRow(namedRows, used, index, cells);
+    if (!hit) return;
+    used.add(hit.row);
+    matched.set(index, hit);
+  });
+  namedRows.forEach((sheetRow) => {
+    if (used.has(sheetRow.row) || peopleEmailKey(sheetRow.cells)) return;
+    const index = incoming.findIndex((cells, row) => !matched.has(row) && samePeopleRole(cells, sheetRow.cells));
+    if (index < 0) return;
+    used.add(sheetRow.row);
+    matched.set(index, sheetRow);
+  });
+
+  const updates: { range: string; values: string[][] }[] = [];
+  const appends: string[][] = [];
+  incoming.forEach((cells, index) => {
+    if (!peopleNameKey(cells) && !peopleEmailKey(cells)) return;
+    const current = matched.get(index);
+    if (!current) {
+      appends.push(cells);
+      return;
+    }
+    const next = keepSheetLogin(cells, current.cells);
+    if (!sameCells(current.cells, next)) updates.push({ range: rangeFor(SHEET_PEOPLE, `A${current.row}:H${current.row}`), values: [next] });
+  });
+  if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
+  if (appends.length) await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_PEOPLE, "A1:H1"), appends);
 }
 
 export async function saveRecords(api: Api, spreadsheetId: string, records: Fault[]) {
@@ -839,9 +942,9 @@ async function writeMonth(api: Api, spreadsheetId: string) {
 export async function rememberStaff(api: Api, spreadsheetId: string, person: Person) {
   const snapshot = await loadSchool(api, spreadsheetId);
   const email = person.email.toLowerCase();
-  const exists = snapshot.people.some((row) => row.email === email);
+  const exists = snapshot.people.some((row) => personHasEmail(row, email));
   const next = exists
-    ? snapshot.people.map((row) => (row.email === email ? { ...row, name: person.name || row.name, email } : row))
+    ? snapshot.people.map((row) => (personHasEmail(row, email) ? { ...row, name: person.name || row.name } : row))
     : [...snapshot.people, { ...person, email, coAdmin: false, pinHash: "" }];
   await savePeople(api, spreadsheetId, next);
   return next;
@@ -911,7 +1014,7 @@ export async function createSchoolBundle(
       { range: rangeFor(SHEET_SETTINGS, `A1:C${settingsRows(settings).length}`), values: settingsRows(settings) },
       { range: rangeFor(SHEET_LOCATIONS, `A1:${LOC_COL}${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
       { range: rangeFor(SHEET_MENU, `A1:D${menu.length + 1}`), values: [MENU_HEADERS, ...menu.map(menuRow)] },
-      { range: rangeFor(SHEET_PEOPLE, "A1:G2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
+      { range: rangeFor(SHEET_PEOPLE, "A1:H2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
       { range: rangeFor(SHEET_RECORDS, `A1:${RECORD_COL}1`), values: [RECORD_HEADERS] },
       { range: rangeFor(SHEET_MONTH, "A1:I1"), values: [MONTH_HEADERS] },
       { range: rangeFor(SHEET_LEGAL, `A1:H${legal.length + 1}`), values: [LEGAL_HEADERS, ...legal.map(legalRow)] },
@@ -977,7 +1080,7 @@ export async function shareWithEmails(api: Api, connection: Connection, emails: 
         await shareOne(api, id, { type: "user", role: "writer", emailAddress: email }, true);
       } catch (error) {
         const message = error instanceof Error ? error.message : "공유 실패";
-        errors.push(`${email}: ${message}`);
+        errors.push(explainShareFailure(email, error instanceof Error ? error : new Error(message)));
       }
     }
   }
@@ -1119,7 +1222,7 @@ export async function copySchool(
       coAdmin: false,
       pinHash: "",
     },
-    ...old.people.filter((row) => row.email !== admin.email.toLowerCase()),
+    ...old.people.filter((row) => !personHasEmail(row, admin.email)),
   ]);
   const readers = photoReaderEmails({
     adminEmail: old.settings.adminEmail,

@@ -6,6 +6,9 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
+import { attachVerifiedLogin, canAttachLoginEmail, explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
+import { ADMIN_LINK_NOTICE, nameGateVisible, rosterChipLabel, rosterRowAt, unlinkedProofReady } from "../src/lib/name-pick";
+import { blocksUnlinkedRosterName, cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
 import { runBusyTask } from "../src/lib/busy-guard";
@@ -82,6 +85,7 @@ import {
   saveLegal,
   STALE_MESSAGE,
   saveLocations,
+  savePeople,
   ensureChildFolder,
   saveRecords,
   saveReportPdf,
@@ -815,6 +819,9 @@ test("시트가 바쁘거나 로그인이 끊기면 잠깐 기다렸다가 다�
 test("초대받은 선생님은 관리자가 아니고, 새 버전만 업데이트로 알린다", async () => {
   assert.equal(isSchoolOwner("lee@happy.school.kr", "safety.admin@gmail.com"), false);
   assert.equal(isSchoolOwner("Safety.Admin@gmail.com", "safety.admin@gmail.com"), true);
+  assert.equal(isSchoolOwner("kim@hyunduk-e.goept.kr", "safety.admin@gmail.com", [
+    { email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr" },
+  ]), true);
   assert.equal(isSchoolOwner("", ""), false);
   assert.equal(canOpenAdminTab(false), false);
   assert.equal(canOpenAdminTab(true), true);
@@ -2465,6 +2472,15 @@ test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계
     assert.equal(interactive.prompt, "consent");
     assert.equal(interactive.login_hint, "kim@school.kr");
   }
+  const chooser = tokenRequestPlan({ tokenValid: false, interactive: true, loginHint: hint, chooseAccount: true });
+  assert.equal(chooser.action, "request");
+  if (chooser.action === "request") {
+    assert.equal(chooser.prompt, "select_account");
+    assert.equal(chooser.login_hint, "");
+    assert.equal(chooser.hint, "");
+  }
+  const authSource = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
+  assert.equal(/\bhd\s*:/.test(authSource.slice(authSource.indexOf("initTokenClient"), authSource.indexOf("export function clearToken"))), false);
   assert.equal(LOGIN_SCOPES.some((scope) => scope.includes("calendar")), false);
   assert.equal(SILENT_AUTH_MS <= 5000, true);
   const now = Date.parse("2026-12-14T00:00:00Z");
@@ -2664,6 +2680,14 @@ test("새 사진은 링크 공개 없이 관리자만 읽고 축소본으로도 
     ],
     uploaderEmail: "Teacher@School.kr",
   }), ["admin@school.kr", "co@school.kr"]);
+  assert.deepEqual(photoReaderEmails({
+    adminEmail: "safety.admin@gmail.com",
+    people: [
+      { email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr", coAdmin: false },
+      { email: "co@school.kr", altEmail: "co.personal@gmail.com", coAdmin: true },
+    ],
+    uploaderEmail: "teacher@gmail.com",
+  }).sort(), ["co.personal@gmail.com", "co@school.kr", "kim@hyunduk-e.goept.kr", "safety.admin@gmail.com"]);
   assert.equal(photoNeedsDriveFetch("", "guide/1.1.1-1.webp"), false);
   assert.equal(photoNeedsDriveFetch("ph", "data:image/jpeg;base64,aa"), false);
   assert.equal(photoNeedsDriveFetch("file", "https://drive.google.com/thumbnail?id=file&sz=w1280"), true);
@@ -2762,3 +2786,416 @@ test("접근 토큰은 localStorage에 남기지 않고 예전 값은 지운다"
   assert.equal(local.getItem(TOKEN_STORE_KEY), null);
   assert.equal(session.getItem(TOKEN_STORE_KEY), null);
 });
+
+test("구글 닉네임 대신 학교 실명을 고른다", () => {
+  const people = [
+    { name: "김민지", email: "teacher@gmail.com" },
+    { name: "배틀쿠르즈", email: "nick@gmail.com" },
+  ];
+  assert.equal(staffNameForEmail(people, "teacher@gmail.com"), "김민지");
+  assert.equal(isUsableRealName("김민지"), true);
+  assert.equal(isUsableRealName("a"), false);
+  assert.equal(isUsableRealName("nick@gmail.com"), false);
+  assert.equal(cleanRealName("  김 민지  "), "김 민지");
+
+  const fromSheet = resolveSchoolIdentity({
+    email: "teacher@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(fromSheet.name, "김민지");
+  assert.equal(fromSheet.source, "sheet");
+  assert.equal(fromSheet.needsRealName, false);
+  assert.equal(officialName(fromSheet), "김민지");
+
+  const nicknameOnSheet = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(nicknameOnSheet.name, "배틀쿠르즈");
+  assert.equal(nicknameOnSheet.needsRealName, true);
+  assert.equal(officialName(nicknameOnSheet), "");
+
+  const confirmed = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "배틀쿠르즈",
+    personalAccount: true,
+  });
+  assert.equal(confirmed.needsRealName, false);
+
+  const onlyGoogle = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(onlyGoogle.name, "");
+  assert.equal(onlyGoogle.source, "google");
+  assert.equal(onlyGoogle.needsRealName, true);
+
+  const saved = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "이하은",
+    personalAccount: true,
+  });
+  assert.equal(saved.name, "이하은");
+  assert.equal(saved.needsRealName, false);
+  const savedRoster = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "김민지",
+    personalAccount: true,
+  });
+  assert.equal(savedRoster.name, "");
+  assert.equal(savedRoster.needsRealName, true);
+  assert.equal(officialName(savedRoster), "");
+  assert.equal(staffNameForEmail(people, "new@gmail.com"), "");
+
+  const workspaceSame = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: false,
+  });
+  assert.equal(workspaceSame.needsRealName, false);
+
+  const renamed = renameStaffByEmail(people, "nick@gmail.com", "박서준");
+  assert.equal(renamed.find((person) => person.email === "nick@gmail.com")?.name, "박서준");
+  const places = renameOwnerByEmail(
+    [{ owner: "배틀쿠르즈", ownerEmail: "nick@gmail.com", deputy: "", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(places[0]?.owner, "박서준");
+  const deputyPlaces = renameOwnerByEmail(
+    [{ owner: "김민지", ownerEmail: "kim@school.kr", deputy: "배틀쿠르즈", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(deputyPlaces[0]?.deputy, "박서준");
+  const otherOwner = renameOwnerByEmail(
+    [{ owner: "배틀쿠르즈", ownerEmail: "other@school.kr", deputy: "", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(otherOwner[0]?.owner, "배틀쿠르즈");
+  assert.equal(otherOwner[0]?.ownerEmail, "other@school.kr");
+});
+
+test("확인하지 않은 명단 이름은 그 선생님으로 들어가지 않는다", () => {
+  const people = [
+    { name: "김민지", email: "teacher@gmail.com", coAdmin: false },
+    { name: "김민지", email: "other@school.kr", coAdmin: true },
+    { name: "이하은", email: "lee@happy.school.kr", coAdmin: false },
+  ];
+  assert.equal(blocksUnlinkedRosterName(people, "new@gmail.com", "김민지"), true);
+  assert.equal(blocksUnlinkedRosterName(people, "new@gmail.com", "한새봄"), false);
+  assert.equal(blocksUnlinkedRosterName(people, "teacher@gmail.com", "김민지"), false);
+
+  const savedRoster = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "김민지",
+    personalAccount: true,
+  });
+  assert.equal(savedRoster.name, "");
+  assert.equal(savedRoster.source, "none");
+  assert.equal(savedRoster.needsRealName, true);
+  assert.equal(officialName(savedRoster), "");
+  assert.equal(staffNameForEmail(people, "new@gmail.com"), "");
+
+  const savedNew = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "한새봄",
+    personalAccount: true,
+  });
+  assert.equal(savedNew.name, "한새봄");
+  assert.equal(savedNew.needsRealName, false);
+  assert.equal(officialName(savedNew), "한새봄");
+});
+
+test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
+  const people = [
+    { name: "김민지", email: "admin@school.kr", altEmail: "", coAdmin: false },
+    { name: "김민지", email: "teacher@school.kr", altEmail: "", coAdmin: false },
+    { name: "김민지", email: "co@school.kr", altEmail: "", coAdmin: true },
+    { name: "이하은", email: "lee@happy.school.kr", altEmail: "", coAdmin: false },
+  ];
+  const linked = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 1,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) throw new Error("확인한 줄을 연결하지 못했습니다.");
+  assert.equal(linked.people[1]?.altEmail, "new@gmail.com");
+  assert.equal(linked.people[0]?.altEmail, "");
+  assert.equal(linked.people[2]?.altEmail, "");
+  assert.equal(linked.people[3]?.altEmail, "");
+  assert.equal(personHasEmail(linked.people[1]!, "new@gmail.com"), true);
+  assert.equal(personHasEmail(linked.people[0]!, "new@gmail.com"), false);
+  assert.equal(personHasEmail(linked.people[2]!, "new@gmail.com"), false);
+
+  const owner = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 0,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(owner.ok, false);
+  if (owner.ok) throw new Error("관리자 줄이 연결되면 안 됩니다.");
+  assert.equal(owner.reason, "protected");
+
+  const coAdmin = attachVerifiedLogin(people, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 2,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(coAdmin.ok, false);
+  if (coAdmin.ok) throw new Error("공동관리자 줄이 연결되면 안 됩니다.");
+  assert.equal(coAdmin.reason, "protected");
+
+  const nameless = [
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01011112222" },
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01033334444" },
+  ];
+  const emailLess = attachVerifiedLogin(nameless, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 1,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(emailLess.ok, true);
+  if (!emailLess.ok) throw new Error("계정 없는 줄을 연결하지 못했습니다.");
+  assert.equal(emailLess.people[1]?.email, "new@gmail.com");
+  assert.equal(emailLess.people[0]?.email, "");
+  assert.equal(personHasEmail(emailLess.people[0]!, "new@gmail.com"), false);
+});
+
+test("이름 고르기의 네 가지 확인 흐름", () => {
+  assert.equal(canAttachLoginEmail({ email: "admin@school.kr", coAdmin: false }, "admin@school.kr"), false);
+  assert.equal(nameGateVisible(true, ""), true);
+  assert.equal(nameGateVisible(true, "김민지"), false);
+  assert.match(ADMIN_LINK_NOTICE, /초대한 뒤/);
+
+  const emailLess = [
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01011112222" },
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01033334444" },
+  ];
+  const linked = attachVerifiedLogin(emailLess, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 1,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) throw new Error("계정 없는 줄을 연결하지 못했습니다.");
+  assert.equal(linked.people[1]?.email, "new@gmail.com");
+  assert.equal(linked.people[0]?.email, "");
+
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "" }, false), false);
+  assert.equal(unlinkedProofReady({ phone: "01011112222", pinHash: "" }, false), true);
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "" }, true), false);
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "hash" }, true), true);
+  assert.equal(nameGateVisible(true, ""), true);
+  assert.equal(nameGateVisible(true, "이광영"), false);
+
+  const twins = [
+    { name: "김민지", email: "", phone: "01011112222" },
+    { name: "김민지", email: "", phone: "01033334444" },
+  ];
+  assert.equal(rosterRowAt(twins, 0)?.phone, "01011112222");
+  assert.equal(rosterRowAt(twins, 1)?.phone, "01033334444");
+  assert.equal(rosterChipLabel(twins, 0), "김민지 · 연락처 2222");
+  assert.equal(rosterChipLabel(twins, 1), "김민지 · 연락처 4444");
+  assert.notEqual(rosterChipLabel(twins, 0), rosterChipLabel(twins, 1));
+});
+
+test("계정 없는 명단 줄은 연결해도 같은 줄에 남는다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "명단초등학교",
+    admin: { email: "roster.admin@gmail.com", name: "박관리" },
+    pin: "1357",
+  });
+  const blank = { fields: "", notify: true, coAdmin: false, pinHash: "", altEmail: "" };
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  const twins = [
+    { ...blank, name: "김민지", email: "", phone: "01011112222" },
+    { ...blank, name: "김민지", email: "", phone: "01033334444" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...loaded.people, ...twins]);
+  const before = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(before.people.filter((person) => person.name === "김민지" && !person.email).length, 2);
+
+  const second = before.people.findIndex((person) => person.name === "김민지" && person.phone === "01033334444");
+  const linkedSecond = attachVerifiedLogin(before.people, {
+    loginEmail: "second@gmail.com",
+    rowIndex: second,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedSecond.ok, true);
+  if (!linkedSecond.ok) throw new Error("둘째 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedSecond.people);
+  const afterSecond = await loadSchool(api, connection.spreadsheetId);
+  const sameName = afterSecond.people.filter((person) => person.name === "김민지");
+  assert.equal(sameName.length, 2);
+  assert.equal(sameName.find((person) => person.phone === "01011112222")?.email, "");
+  assert.equal(sameName.find((person) => person.phone === "01033334444")?.email, "second@gmail.com");
+
+  const first = afterSecond.people.findIndex((person) => person.name === "김민지" && person.phone === "01011112222");
+  const linkedFirst = attachVerifiedLogin(afterSecond.people, {
+    loginEmail: "first@gmail.com",
+    rowIndex: first,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedFirst.ok, true);
+  if (!linkedFirst.ok) throw new Error("첫째 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedFirst.people);
+  const afterFirst = await loadSchool(api, connection.spreadsheetId);
+  const linkedRows = afterFirst.people.filter((person) => person.name === "김민지");
+  assert.equal(linkedRows.length, 2);
+  assert.equal(linkedRows.find((person) => person.phone === "01011112222")?.email, "first@gmail.com");
+  assert.equal(linkedRows.find((person) => person.phone === "01033334444")?.email, "second@gmail.com");
+  assert.equal(afterFirst.people.length, before.people.length);
+
+  const samePhone = [
+    { ...blank, name: "이하나", email: "", phone: "01055556666" },
+    { ...blank, name: "이하나", email: "", phone: "01055556666" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...afterFirst.people, ...samePhone]);
+  const beforeSamePhone = await loadSchool(api, connection.spreadsheetId);
+  const laterTwin = beforeSamePhone.people.reduce((found, person, index) => (person.name === "이하나" && !person.email ? index : found), -1);
+  const linkedLater = attachVerifiedLogin(beforeSamePhone.people, {
+    loginEmail: "later@gmail.com",
+    rowIndex: laterTwin,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedLater.ok, true);
+  if (!linkedLater.ok) throw new Error("같은 연락처의 뒤쪽 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, linkedLater.people);
+  const afterSamePhone = await loadSchool(api, connection.spreadsheetId);
+  const hana = afterSamePhone.people.filter((person) => person.name === "이하나");
+  assert.equal(hana.length, 2);
+  assert.equal(hana[0]?.email, "");
+  assert.equal(hana[1]?.email, "later@gmail.com");
+  assert.equal(afterSamePhone.people.length, beforeSamePhone.people.length);
+
+  const earlierPhone = [
+    { ...blank, name: "최서연", email: "", phone: "01077778888", coAdmin: false },
+    { ...blank, name: "최서연", email: "", phone: "01077778888", coAdmin: true, pinHash: "other-pin" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...afterSamePhone.people, ...earlierPhone]);
+  const beforeEarlier = await loadSchool(api, connection.spreadsheetId);
+  const earlierTwin = beforeEarlier.people.findIndex((person) => person.name === "최서연" && !person.email);
+  const linkedEarlier = attachVerifiedLogin(beforeEarlier.people, {
+    loginEmail: "earlier@gmail.com",
+    rowIndex: earlierTwin,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedEarlier.ok, true);
+  if (!linkedEarlier.ok) throw new Error("같은 연락처의 앞쪽 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, [
+    { ...blank, name: "한줄더", email: "extra.row@gmail.com", phone: "" },
+    ...linkedEarlier.people,
+  ]);
+  const afterEarlier = await loadSchool(api, connection.spreadsheetId);
+  const seoyeon = afterEarlier.people.filter((person) => person.name === "최서연");
+  assert.equal(seoyeon.length, 2);
+  assert.equal(seoyeon[0]?.email, "earlier@gmail.com");
+  assert.equal(seoyeon[0]?.coAdmin, false);
+  assert.equal(seoyeon[1]?.email, "");
+  assert.equal(seoyeon[1]?.coAdmin, true);
+  assert.equal(seoyeon[1]?.pinHash, "other-pin");
+  assert.equal(afterEarlier.people.some((person) => person.email === "extra.row@gmail.com"), true);
+
+  const withAlt = afterEarlier.people.map((person) => (
+    person.email === "earlier@gmail.com" ? { ...person, altEmail: "kept.alt@gmail.com" } : person
+  ));
+  await savePeople(api, connection.spreadsheetId, withAlt);
+  const stale = withAlt.map((person) => (
+    person.email === "earlier@gmail.com" ? { ...person, email: "", altEmail: "late.alt@gmail.com", pinHash: "kept-pin" } : person
+  ));
+  await savePeople(api, connection.spreadsheetId, stale);
+  const afterStale = await loadSchool(api, connection.spreadsheetId);
+  const kept = afterStale.people.find((person) => person.name === "최서연" && person.pinHash === "kept-pin");
+  assert.equal(kept?.email, "earlier@gmail.com");
+  assert.equal(kept?.altEmail, "kept.alt@gmail.com, late.alt@gmail.com");
+  assert.equal(kept?.coAdmin, false);
+  assert.equal(afterStale.people.find((person) => person.name === "최서연" && person.coAdmin)?.email, "");
+  assert.equal(afterStale.people.filter((person) => person.name === "최서연").length, 2);
+});
+
+test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
+  const people = [
+    { name: "김민지", email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr" },
+  ];
+  assert.equal(staffNameForEmail(people, "kim@hyunduk-e.goept.kr"), "김민지");
+  assert.equal(personHasEmail(people[0], "KIM@HYUNDUK-E.GOEPT.KR"), true);
+  const linked = withAltEmail({ name: "이하은", email: "lee@happy.school.kr" }, "lee.home@gmail.com");
+  assert.equal(linked.altEmail, "lee.home@gmail.com");
+  const schoolLogin = resolveSchoolIdentity({
+    email: "kim@hyunduk-e.goept.kr",
+    googleName: "김민지",
+    people,
+    savedName: "",
+    personalAccount: false,
+  });
+  assert.equal(schoolLogin.name, "김민지");
+  assert.equal(schoolLogin.needsRealName, false);
+  const personalLogin = resolveSchoolIdentity({
+    email: "safety.admin@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(personalLogin.name, "김민지");
+  assert.equal(personalLogin.needsRealName, false);
+  assert.match(explainShareFailure("lee@gmail.com", new Error("shareOutNotAllowed")), /외부 공유/);
+  assert.match(explainShareFailure("lee@gmail.com", new Error("Insufficient Permission")), /Insufficient Permission/);
+  assert.doesNotMatch(explainShareFailure("lee@gmail.com", new Error("Insufficient Permission")), /외부 공유/);
+  assert.equal(canAttachLoginEmail({ email: "safety.admin@gmail.com", coAdmin: false }, "safety.admin@gmail.com"), false);
+  assert.equal(canAttachLoginEmail({ email: "park@happy.school.kr", coAdmin: true }, "safety.admin@gmail.com"), false);
+  assert.equal(canAttachLoginEmail({ email: "lee@happy.school.kr", coAdmin: false }, "safety.admin@gmail.com"), true);
+
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "계정초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  const admin = loaded.people.find((person) => person.email === "safety.admin@gmail.com");
+  assert.ok(admin);
+  await savePeople(api, connection.spreadsheetId, [{ ...admin!, altEmail: "kim@hyunduk-e.goept.kr" }]);
+  const again = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(again.people.find((person) => person.email === "safety.admin@gmail.com")?.altEmail, "kim@hyunduk-e.goept.kr");
+  const joined = await rememberStaff(api, connection.spreadsheetId, {
+    name: "김민지",
+    email: "kim@hyunduk-e.goept.kr",
+    fields: "",
+    notify: true,
+    phone: "",
+    coAdmin: false,
+    pinHash: "",
+  });
+  assert.equal(joined.filter((person) => person.name === "김민지").length, 1);
+  assert.equal(joined.find((person) => person.email === "safety.admin@gmail.com")?.altEmail, "kim@hyunduk-e.goept.kr");
+});
+

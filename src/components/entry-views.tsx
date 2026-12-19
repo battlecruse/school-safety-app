@@ -65,12 +65,15 @@ export function WelcomeView() {
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
         내 장소를 점검하고, 고장을 사진과 함께 신고합니다. 데이터는 학교 관리자의 구글 드라이브에만 저장되고, 이 앱 서버에는 남지 않습니다.
       </p>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">
+        개인 지메일과 학교 구글 계정 모두 로그인할 수 있습니다. 로그인할 때 계정을 고르면 됩니다.
+      </p>
       <div className="mt-8 space-y-3">
         <Button className="w-full" size="lg" onClick={() => void app.login()} disabled={Boolean(app.busy)}>
           구글로 로그인
         </Button>
         {app.busy ? <p className="text-center text-sm font-medium text-primary" role="status">{app.busy}</p> : null}
-        <Button className="w-full border border-border bg-card text-foreground" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
+        <Button className="w-full border border-[var(--ctrl-line)] bg-card text-foreground" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
           체험하기
         </Button>
         <p className="py-2 text-center text-sm text-muted-foreground">초대 링크가 있으면 로그인한 뒤 바로 연결됩니다.</p>
@@ -100,7 +103,7 @@ export function ChooseView() {
   const app = useApp();
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
-      <h1 className="text-xl font-semibold">{app.user?.name} 님</h1>
+      <h1 className="text-xl font-semibold">{app.user?.email || "선생님"} 님</h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">이 브라우저에 연결된 학교 데이터가 없습니다.</p>
       {app.user ? (
         <div className="mt-4">
@@ -124,6 +127,9 @@ export function ChooseView() {
         <Button className="w-full" variant="secondary" onClick={() => app.go("join")}>
           초대받아 참여
         </Button>
+        <Button className="w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.switchAccount()}>
+          다른 계정으로 로그인
+        </Button>
         {app.hasInvite ? null : (
           <Button className="w-full" variant="outline" onClick={() => app.go("handover")}>
             관리자 넘겨받기
@@ -143,6 +149,7 @@ export function SetupView() {
   const app = useApp();
   const [schoolName, setSchoolName] = useState("");
   const [office, setOffice] = useState("");
+  const [realName, setRealName] = useState("");
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const email = app.user?.email || "";
@@ -164,16 +171,20 @@ export function SetupView() {
         className="mt-6 space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!schoolName.trim()) {
+          if (!schoolName.trim() || realName.trim().length < 2) {
             return;
           }
           if (!isPin(pin) || pin !== again) return;
-          void app.createSchool(schoolName.trim(), pin, office.trim());
+          void app.createSchool(schoolName.trim(), pin, office.trim(), realName.trim());
         }}
       >
         <Field label="학교 이름">
           <Input value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="현덕초등학교" required />
         </Field>
+        <Field label="관리자 실명">
+          <Input value={realName} maxLength={40} onChange={(event) => setRealName(event.target.value)} placeholder="예: 김민지" required />
+        </Field>
+        <p className="text-xs leading-5 text-muted-foreground">구글 계정 이름{app.user?.name ? ` (${app.user.name})` : ""}은 쓰지 않습니다. 학교 서류에 쓸 실명을 적어 주세요.</p>
         <Field label="관할 교육지원청">
           <Input value={office} maxLength={60} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(event) => setOffice(event.target.value)} />
         </Field>
@@ -200,7 +211,7 @@ export function SetupView() {
         </Field>
         {pin && again && pin !== again ? <p className="text-sm text-destructive">비밀번호가 서로 다릅니다.</p> : null}
         <p className="text-xs leading-5 text-muted-foreground">이 번호는 관리자 비밀번호예요. 공동관리자 처음 비밀번호는 관리자에게 받으세요.</p>
-        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !schoolName.trim() || !isPin(pin) || pin !== again}>
+        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !schoolName.trim() || realName.trim().length < 2 || !isPin(pin) || pin !== again}>
           드라이브에 만들기
         </Button>
       </form>
@@ -217,8 +228,8 @@ export function JoinView() {
       </button>
       <h1 className="mt-3 text-xl font-semibold">초대받아 참여</h1>
       <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
-        <li>관리자가 내 구글 계정을 편집자로 초대합니다. 개인 구글 계정 관리자는 학교 전체 공유 대신 계정으로 초대합니다.</li>
-        <li>점검 시트를 한 번만 고릅니다. 사진 폴더는 고르지 않습니다.</li>
+        <li>관리자가 내 구글 계정을 편집자로 초대합니다. 개인 지메일과 학교 계정을 둘 다 쓰면 두 주소를 모두 초대합니다.</li>
+        <li>점검 시트를 한 번만 고릅니다. 공유받은 파일은 ‘공유문서함’에서 고를 수 있습니다. 사진 폴더는 고르지 않습니다.</li>
         <li>내가 찍은 사진은 내 드라이브의 안전점검사진 폴더에 저장되고, 관리자 시트에 연결됩니다.</li>
       </ol>
       {app.hasInvite ? <p className="mt-4 text-sm">초대 링크를 확인했습니다. 아래 버튼으로 연결하세요.</p> : null}
@@ -233,6 +244,7 @@ export function HandoverView() {
   const app = useApp();
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
+  const [realName, setRealName] = useState("");
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
       <button className="hit44 text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
@@ -257,10 +269,14 @@ export function HandoverView() {
         className="mt-6 space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!isPin(pin) || pin !== again) return;
-          void app.runHandover(pin);
+          if (!isPin(pin) || pin !== again || realName.trim().length < 2) return;
+          void app.runHandover(pin, realName.trim());
         }}
       >
+        <Field label="새 관리자 실명">
+          <Input value={realName} maxLength={40} onChange={(event) => setRealName(event.target.value)} placeholder="예: 김민지" required />
+        </Field>
+        <p className="text-xs leading-5 text-muted-foreground">구글 계정 이름은 쓰지 않습니다. 학교 서류에 쓸 실명을 적어 주세요.</p>
         <Field label="새 비밀번호 4자리">
           <Input
             inputMode="numeric"
@@ -279,7 +295,7 @@ export function HandoverView() {
             required
           />
         </Field>
-        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !isPin(pin) || pin !== again}>
+        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || realName.trim().length < 2 || !isPin(pin) || pin !== again}>
           내 드라이브로 복사
         </Button>
         {app.connection ? (

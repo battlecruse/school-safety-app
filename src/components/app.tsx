@@ -10,6 +10,7 @@ import {
   CONNECTION_KEY,
   demoUserForQuery,
   fetchProfile,
+  isSchoolGoogleAccount,
   getToken,
   hasDriveScopeGrant,
   hasFreshAccessToken,
@@ -24,10 +25,22 @@ import {
   nextLoginScreen,
   pickDriveFile,
 } from "@/lib/auth";
+import { attachVerifiedLogin, canAttachLoginEmail, explainShareFailure, findPersonByEmail, personEmails, personHasEmail, withAltEmail } from "@/lib/accounts";
 import { adminSessionActive, isSchoolOwner } from "@/lib/access";
 import { APP_VERSION, hasRemoteUpdate } from "@/lib/app-version";
 import { withBase } from "@/lib/base-path";
-import { displayName, hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso } from "@/lib/format";
+import { hashPin, isPin, isStaffPin, localDay, locText, monthKey, nid, nowIso, validEmail } from "@/lib/format";
+import {
+  blocksUnlinkedRosterName,
+  cleanRealName,
+  isUsableRealName,
+  renameOwnerByEmail,
+  renameStaffByEmail,
+  resolveSchoolIdentity,
+  savedRealName,
+  staffNameForEmail,
+  writeSavedRealName,
+} from "@/lib/display-name";
 import { nextEvidenceDate } from "@/lib/report";
 import { compressPhoto, sheetPreviewBlob } from "@/lib/photo";
 import { blobToBase64, loadPhotoPreview, photoReaderEmails, savePhotoPreview } from "@/lib/photo-access";
@@ -353,15 +366,26 @@ function useSchoolApp(): AppModel {
   });
 
   const apply = useCallback((snapshot: SchoolSnapshot, profile: User, next: Connection, isDemo: boolean) => {
-    const matched = snapshot.people.find((p) => p.email && p.email === profile.email.toLowerCase());
-    const derived = matched?.name || snapshot.people.find((p) => p.name && p.email === snapshot.settings.adminEmail)?.name || "";
+    let saved = "";
+    try {
+      saved = savedRealName(localStorage, profile.email);
+    } catch {
+      saved = "";
+    }
+    const identity = resolveSchoolIdentity({
+      email: profile.email,
+      googleName: profile.name,
+      people: snapshot.people,
+      savedName: saved,
+      personalAccount: !isSchoolGoogleAccount(profile),
+    });
     let remembered = "";
     try {
       remembered = savedCheckerName(snapshot.people, localStorage.getItem(CHECKER_KEY), localStorage.getItem(CHECKER_UNTIL_KEY));
     } catch {
       remembered = "";
     }
-    const checker = remembered || derived;
+    const checker = identity.needsRealName ? "" : remembered || identity.name;
     bag.current = {
       ...bag.current,
       user: profile,
@@ -556,13 +580,25 @@ function useSchoolApp(): AppModel {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
         const staffPreview = params.get("as") === "staff";
         const emptyPreview = params.get("as") === "empty";
+        const guestPreview = params.get("as") === "guest";
         const demoAdmin = demoUserForQuery(built.user, params);
         const demoUser = emptyPreview
-          ? { email: "gwangyoung@example.com", name: "이광영" }
+          ? { email: "gwangyoung@example.com", name: "이광영", hd: "happy.school.kr" }
           : staffPreview
-            ? { email: "lee@happy.school.kr", name: "이하은" }
-            : demoAdmin;
-        apply(built.snapshot, demoUser, DEMO_CONNECTION, true);
+            ? { email: "lee@happy.school.kr", name: "이하은", hd: "happy.school.kr" }
+            : guestPreview
+              ? { email: "new.teacher@gmail.com", name: "배틀쿠르즈", hd: "" }
+              : demoAdmin;
+        const nick = params.get("demoGoogleName")?.trim() || "";
+        const namedUser = nick ? { ...demoUser, name: nick } : demoUser;
+        const snapshot = nick && params.get("demoNickSheet") === "1"
+          ? {
+              ...built.snapshot,
+              people: built.snapshot.people.map((person) => (person.email === namedUser.email ? { ...person, name: nick } : person)),
+              locations: built.snapshot.locations.map((loc) => (loc.ownerEmail === namedUser.email ? { ...loc, owner: nick } : loc)),
+            }
+          : built.snapshot;
+        apply(snapshot, namedUser, DEMO_CONNECTION, true);
         const view = staffPreview ? null : params.get("view");
         if (view === "setup") setPhase("setup");
         else if (view === "welcome") setPhase("welcome");
@@ -645,7 +681,7 @@ function useSchoolApp(): AppModel {
 
   const login = useCallback(async () => {
     await guard(loginBusyLabel("auth"), async () => {
-      const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(true);
+      const token = phaseRef.current === "consent" ? await beginConsent() : await getToken(true, true);
       const profile = await fetchProfile(token);
       rememberSignedInEmail(profile.email);
       bag.current.user = profile;
@@ -692,7 +728,9 @@ function useSchoolApp(): AppModel {
     async (kind: "gmail" | "workspace") => {
       const built = await buildDemo(kind);
       const params = new URLSearchParams(window.location.search);
-      apply(built.snapshot, demoUserForQuery(built.user, params), DEMO_CONNECTION, true);
+      const demoUser = demoUserForQuery(built.user, params);
+      const nick = params.get("demoGoogleName")?.trim() || "";
+      apply(built.snapshot, nick ? { ...demoUser, name: nick } : demoUser, DEMO_CONNECTION, true);
       setPhase("ready");
       setTab("home");
       setNotice(null);
@@ -711,12 +749,15 @@ function useSchoolApp(): AppModel {
   }, []);
 
   const createSchool = useCallback(
-    async (schoolName: string, pin: string, office = "") => {
+    async (schoolName: string, pin: string, office = "", realName = "") => {
       if (!isPin(pin)) return;
       const officeName = office.trim().slice(0, 60);
+      const schoolRealName = cleanRealName(realName);
       await guard("드라이브에 학교 데이터를 만드는 중", async () => {
+        if (!isUsableRealName(schoolRealName)) throw new Error("학교 서류에 쓸 실명을 적어 주세요. 이메일 주소는 이름으로 쓰지 않습니다.");
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+        try { writeSavedRealName(localStorage, profile.email, schoolRealName); } catch { /* 이 기기에 실명을 남기지 못해도 시트에는 적습니다. */ }
         if (bag.current.demo) {
           if (bag.current.settings) {
             const next = { ...bag.current.settings, schoolName, office: officeName, adminEmail: profile.email, pinHash: await hashPin(pin, "demo") };
@@ -730,7 +771,7 @@ function useSchoolApp(): AppModel {
           return;
         }
         const token = await apiToken(true);
-        const created = await createSchoolBundle({ token }, { schoolName, admin: profile, pin, office: officeName });
+        const created = await createSchoolBundle({ token }, { schoolName, admin: { ...profile, name: schoolRealName }, pin, office: officeName });
         await openSnapshot(created, profile, true);
         setPhase("ready");
         setAdminMode(true);
@@ -779,17 +820,29 @@ function useSchoolApp(): AppModel {
         rootFolderId: hint?.rootFolderId || resolved.rootFolderId,
       };
       await openSnapshot(next, profile, true);
-      const peopleNext = await rememberStaff({ token }, sheetId, {
-        name: profile.name,
+      const saved = (() => {
+        try { return savedRealName(localStorage, profile.email); } catch { return ""; }
+      })();
+      const identity = resolveSchoolIdentity({
         email: profile.email,
-        fields: "",
-        notify: true,
-        phone: "",
-        coAdmin: false,
-        pinHash: "",
+        googleName: profile.name,
+        people: bag.current.people,
+        savedName: saved,
+        personalAccount: !isSchoolGoogleAccount(profile),
       });
-      bag.current.people = peopleNext;
-      setPeople(peopleNext);
+      if (!identity.needsRealName && identity.name) {
+        const peopleNext = await rememberStaff({ token }, sheetId, {
+          name: identity.name,
+          email: profile.email,
+          fields: "",
+          notify: true,
+          phone: "",
+          coAdmin: false,
+          pinHash: "",
+        });
+        bag.current.people = peopleNext;
+        setPeople(peopleNext);
+      }
       adminRef.current = false;
       clearAdminUntil();
       setAdminMode(false);
@@ -800,14 +853,17 @@ function useSchoolApp(): AppModel {
   }, [guard, openSnapshot]);
 
   const runHandover = useCallback(
-    async (pin: string) => {
+    async (pin: string, realName = "") => {
       if (!isPin(pin)) return;
+      const schoolRealName = cleanRealName(realName);
       await guard("내 드라이브로 복사하는 중", async () => {
+        if (!isUsableRealName(schoolRealName)) throw new Error("학교 서류에 쓸 실명을 적어 주세요. 이메일 주소는 이름으로 쓰지 않습니다.");
         if (bag.current.linkKind === "join" && !adminRef.current) {
           throw new Error("초대받은 선생님은 점검과 고장 알리기만 할 수 있어요.");
         }
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
+        try { writeSavedRealName(localStorage, profile.email, schoolRealName); } catch { /* 이 기기에 실명을 남기지 못해도 복사는 이어 갑니다. */ }
         setCopyReport(null);
         if (bag.current.demo) {
           for (const step of [12, 37, 80, 120]) {
@@ -832,7 +888,7 @@ function useSchoolApp(): AppModel {
         const saved = readHandoverResume(localStorage, sheetId, profile.email);
         const remember = (connection: Connection, progress: string) =>
           writeHandoverResume(localStorage, { sourceId: sheetId, email: profile.email, connection, progress });
-        const result = await copySchool({ token }, sheetId, profile, pin, {
+        const result = await copySchool({ token }, sheetId, { ...profile, name: schoolRealName }, pin, {
           destination: saved?.connection,
           onDestination: (connection) => remember(connection, saved?.progress || ""),
           onProgress: (text) => {
@@ -858,7 +914,7 @@ function useSchoolApp(): AppModel {
       const profile = bag.current.user;
       if (!profile) throw new Error("먼저 구글로 로그인해 주세요.");
       const adminEmail = bag.current.settings?.adminEmail || "";
-      if (!adminRef.current && !isSchoolOwner(profile.email, adminEmail)) {
+      if (!adminRef.current && !isSchoolOwner(profile.email, adminEmail, bag.current.people)) {
         throw new Error("관리자만 사진을 다시 복사할 수 있어요.");
       }
       setCopyReport(null);
@@ -904,7 +960,7 @@ function useSchoolApp(): AppModel {
     const current = bag.current;
     if (current.demo || !current.connection) return;
     const email = current.user?.email.toLowerCase() || "";
-    const actor = who || (email && email === current.settings?.adminEmail.toLowerCase() ? `소유자 ${email}` : current.checkerName || current.user?.name || "알 수 없음");
+    const actor = who || (email && isSchoolOwner(email, current.settings?.adminEmail || "", current.people) ? `소유자 ${email}` : current.checkerName || "알 수 없음");
     try {
       await appendAdminLog({ token: await apiToken(false) }, current.connection.spreadsheetId, actor, action, detail);
     } catch {
@@ -966,6 +1022,13 @@ function useSchoolApp(): AppModel {
     tab,
     reportBoot,
     checkerName,
+    needsRealName: (() => {
+      if (!user) return false;
+      let saved = "";
+      try { saved = savedRealName(localStorage, user.email); } catch { saved = ""; }
+      return resolveSchoolIdentity({ email: user.email, googleName: user.name, people, savedName: saved, personalAccount: !isSchoolGoogleAccount(user) }).needsRealName;
+    })(),
+    googleName: user?.name || "",
     adminMode,
     installEvent,
     hasInvite: linkKind === "join",
@@ -973,16 +1036,32 @@ function useSchoolApp(): AppModel {
     copyReport,
     clearError: () => setError(null),
     clearNotice: () => setNotice(null),
+    showNotice: (text) => setNotice(text),
     login,
     enterDemo,
     leaveDemo,
     logout: () => {
       clearToken();
+      try { clearLoginHint(localStorage); } catch { /* 힌트를 지우지 못해도 로그아웃은 합니다. */ }
       bag.current.user = null;
       setUser(null);
       clearAdminUntil();
       setAdminMode(false);
       setPhase("welcome");
+    },
+    switchAccount: async () => {
+      if (bag.current.demo) {
+        leaveDemo();
+        return;
+      }
+      clearToken();
+      try { clearLoginHint(localStorage); } catch { /* 힌트를 지우지 못해도 계정 선택은 엽니다. */ }
+      bag.current.user = null;
+      setUser(null);
+      clearAdminUntil();
+      setAdminMode(false);
+      setPhase("welcome");
+      await login();
     },
     disconnect: async () => {
       if (!(await askConfirm({ title: "연결을 끊을까요?", body: "이 브라우저에서만 연결을 끊어요. 드라이브의 기록은 지우지 않아요.", ok: "연결 끊기", danger: true }))) return;
@@ -1009,6 +1088,137 @@ function useSchoolApp(): AppModel {
       setPhase(leaving.phase);
     },
     createSchool,
+    saveRealName: async (name) => {
+      const real = cleanRealName(name);
+      if (!isUsableRealName(real)) {
+        setError("실명을 두 글자 이상 적어 주세요. 이메일 주소는 이름으로 쓰지 않습니다.");
+        return false;
+      }
+      const profileNow = bag.current.user;
+      if (profileNow && blocksUnlinkedRosterName(bag.current.people, profileNow.email, real)) {
+        setError("명단에 같은 이름이 있습니다. 이름 고르기에서 연락처 뒤 4자리나 PIN으로 확인한 뒤 이 계정을 연결해 주세요.");
+        return false;
+      }
+      const ok = await guard("실명을 저장하는 중", async () => {
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 로그인해 주세요.");
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await ensureFresh(token);
+        }
+        const previous = staffNameForEmail(bag.current.people, profile.email);
+        let peopleNext = previous
+          ? renameStaffByEmail(bag.current.people, profile.email, real)
+          : [...bag.current.people, { name: real, email: profile.email.toLowerCase(), fields: "", notify: true, phone: "", coAdmin: false, pinHash: "" }];
+        const renamedPerson = previous ? findPersonByEmail(bag.current.people, profile.email) : undefined;
+        const locationsNext = previous
+          ? renameOwnerByEmail(bag.current.locations, profile.email, previous, real, renamedPerson ? personEmails(renamedPerson) : [])
+          : bag.current.locations;
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          if (previous) {
+            await savePeople({ token }, bag.current.connection.spreadsheetId, peopleNext);
+            await saveLocations({ token }, bag.current.connection.spreadsheetId, locationsNext);
+          } else {
+            peopleNext = await rememberStaff({ token }, bag.current.connection.spreadsheetId, {
+              name: real,
+              email: profile.email,
+              fields: "",
+              notify: true,
+              phone: "",
+              coAdmin: false,
+              pinHash: "",
+            });
+          }
+          await pullLatest(token);
+        }
+        await persist({ people: peopleNext, locations: locationsNext });
+        try { writeSavedRealName(localStorage, profile.email, real); } catch { /* 이 기기에 남기지 못해도 시트 실명은 씁니다. */ }
+        const currentChecker = bag.current.checkerName;
+        if (!currentChecker || currentChecker === previous || currentChecker === real) {
+          bag.current.checkerName = real;
+          setCheckerName(real);
+          try {
+            localStorage.setItem(CHECKER_KEY, real);
+            localStorage.setItem(CHECKER_UNTIL_KEY, String(Date.now() + CHECKER_MEMORY_MS));
+          } catch { /* 기억하지 못해도 이번 점검은 이어 갑니다. */ }
+        }
+        setNotice("실명을 저장했습니다. 점검 기록과 이름 고르기에 이 이름이 쓰입니다.");
+      });
+      return ok;
+    },
+    linkAltAccount: async (email, personName) => {
+      return guard("다른 계정을 연결하는 중", async () => {
+        const key = email.trim().toLowerCase();
+        if (!validEmail(key)) throw new Error("구글 계정 이메일을 적어 주세요.");
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 로그인해 주세요.");
+        const mine = findPersonByEmail(bag.current.people, profile.email);
+        const admin = adminRef.current || isSchoolOwner(profile.email, bag.current.settings?.adminEmail || "", bag.current.people);
+        if (!mine && !admin) throw new Error("이름 고르기에서 연락처나 PIN으로 확인한 뒤에 계정을 연결할 수 있습니다.");
+        const targetName = (personName || mine?.name || "").trim();
+        const matches = bag.current.people.flatMap((person, index) => (person.name === targetName ? [index] : []));
+        if (matches.length !== 1) throw new Error(matches.length ? "같은 이름이 여러 명입니다. 관리자가 계정을 연결해 주세요." : "연결할 선생님을 명단에서 찾지 못했습니다.");
+        const targetIndex = matches[0];
+        const target = bag.current.people[targetIndex];
+        if (!admin && mine && target.email !== mine.email) throw new Error("지금 로그인한 계정의 선생님에게만 다른 계정을 연결할 수 있습니다.");
+        if (!admin && !canAttachLoginEmail(target, bag.current.settings?.adminEmail || "")) {
+          throw new Error("관리자와 공동관리자 계정은 관리자가 초대한 주소만 연결됩니다.");
+        }
+        const taken = findPersonByEmail(bag.current.people, key);
+        if (taken && taken.email !== target.email) throw new Error("그 계정은 이미 다른 선생님에게 연결되어 있습니다.");
+        if (personHasEmail(target, key)) {
+          setNotice("이미 이 선생님에게 연결된 계정입니다.");
+          return;
+        }
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await ensureFresh(token);
+        }
+        const next = bag.current.people.map((person, index) => (index === targetIndex ? withAltEmail(person, key) : person));
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await savePeople({ token }, bag.current.connection.spreadsheetId, next);
+          if (adminRef.current || isSchoolOwner(profile.email, bag.current.settings?.adminEmail || "", bag.current.people)) {
+            const errors = await shareWithEmails({ token }, bag.current.connection, [key]);
+            if (errors.length) setError(errors[0]);
+          }
+          await pullLatest(token);
+        }
+        await persist({ people: next });
+        setNotice(`${key} 계정을 ${target.name} 선생님에게 연결했습니다. 이 계정으로 로그인해도 같은 실명으로 점검합니다.`);
+      });
+    },
+    linkVerifiedLogin: async (rowIndex) => {
+      return guard("계정을 연결하는 중", async () => {
+        const profile = bag.current.user;
+        if (!profile) throw new Error("먼저 로그인해 주세요.");
+        const linked = attachVerifiedLogin(bag.current.people, {
+          loginEmail: profile.email,
+          rowIndex,
+          adminEmail: bag.current.settings?.adminEmail || "",
+        });
+        if (!linked.ok) {
+          if (linked.reason === "protected") {
+            setNotice("관리자와 공동관리자의 다른 계정은 관리자가 초대한 뒤에 연결됩니다.");
+            return;
+          }
+          if (linked.reason === "taken") throw new Error("이 계정은 이미 다른 선생님에게 연결되어 있습니다.");
+          throw new Error("연결할 선생님을 명단에서 한 명으로 찾지 못했습니다.");
+        }
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await ensureFresh(token);
+        }
+        const next = linked.people;
+        if (!bag.current.demo && bag.current.connection) {
+          const token = await apiToken(false);
+          await savePeople({ token }, bag.current.connection.spreadsheetId, next);
+          await pullLatest(token);
+        }
+        await persist({ people: next });
+      });
+    },
     openFound,
     connectJoin,
     runHandover,
@@ -1030,7 +1240,7 @@ function useSchoolApp(): AppModel {
     enterAdmin: () => {
       const email = bag.current.user?.email || "";
       const adminEmail = bag.current.settings?.adminEmail || "";
-      if (!isSchoolOwner(email, adminEmail)) return;
+      if (!isSchoolOwner(email, adminEmail, bag.current.people)) return;
       adminRef.current = true;
       sessionStorage.setItem(ADMIN_UNTIL, String(Date.now() + 8 * 60 * 60 * 1000));
       setAdminMode(true);
@@ -1288,14 +1498,18 @@ function useSchoolApp(): AppModel {
         }
         if (!bag.current.connection) throw new Error("연결된 학교 데이터가 없습니다.");
         const token = await apiToken(false);
-        await shareWithDomain({ token }, bag.current.connection, domain);
-        setNotice(`${domain} 전체와 공유했습니다. 선생님은 링크로 들어와 시트를 한 번 고릅니다.`);
+        try {
+          await shareWithDomain({ token }, bag.current.connection, domain);
+        } catch (error) {
+          throw new Error(explainShareFailure(domain, error).replace(`${domain}: `, ""));
+        }
+        setNotice(`${domain} 전체와 공유했습니다. 개인 지메일 선생님은 계정으로 따로 초대해 주세요. 선생님은 링크로 들어와 시트를 한 번 고릅니다.`);
       });
     },
     saveFaults: async (drafts: FaultDraft[]) => {
       await guard("관리자에게 전달하는 중", async () => {
         const current = bag.current;
-        const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const name = current.checkerName || "점검자";
         const added: Fault[] = [];
         for (let index = 0; index < drafts.length; index += 1) {
           const draft = drafts[index];
@@ -1308,7 +1522,7 @@ function useSchoolApp(): AppModel {
               beforeUrl = await blobToDataUrl(draft.photo);
             } else if (current.connection) {
               const token = await apiToken(false);
-              const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+              const owner = isSchoolOwner(current.user?.email || "", current.settings?.adminEmail || "", current.people);
               const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
               const uploaded = await publishInspectionPhoto(token, current, folder, draft.photo, photoName(draft.location, index));
               beforeId = uploaded.id;
@@ -1370,7 +1584,7 @@ function useSchoolApp(): AppModel {
             afterUrl = await blobToDataUrl(patch.after);
           } else if (current.connection) {
             const token = await apiToken(false);
-            const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+            const owner = isSchoolOwner(current.user?.email || "", current.settings?.adminEmail || "", current.people);
             const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
             const row = current.records.find((item) => item.id === id);
             const uploaded = await publishInspectionPhoto(token, current, folder, patch.after, photoName(row?.location || "조치", 0));
@@ -1409,7 +1623,7 @@ function useSchoolApp(): AppModel {
           next: patch.status,
           note: patch.note,
           checkerName: current.checkerName,
-          userName: current.user?.name || "",
+          userName: current.checkerName || "",
           email: current.user?.email || "",
         });
         if (entry) await noteAdmin(entry.action, entry.detail, entry.who);
@@ -1454,7 +1668,7 @@ function useSchoolApp(): AppModel {
         const current = bag.current;
         const loc = current.locations.find((item) => item.id === input.locId);
         if (!loc) throw new Error("장소를 찾지 못했습니다.");
-        const name = current.checkerName || (current.user ? displayName(current.user) : "점검자");
+        const name = current.checkerName || "점검자";
         const testing = Boolean(current.settings?.testMode);
         const slotRows = current.checklists.filter((row) => row.locId === input.locId && row.ym === input.ym && Boolean(row.test) === testing);
         const prev = slotRows[0];
@@ -1479,7 +1693,7 @@ function useSchoolApp(): AppModel {
               photos.push({ id: nid("ph"), url: await blobToDataUrl(file) });
             } else if (current.connection) {
               const token = await apiToken(false);
-              const owner = current.user?.email.toLowerCase() === current.settings?.adminEmail;
+              const owner = isSchoolOwner(current.user?.email || "", current.settings?.adminEmail || "", current.people);
               const folder = await ensureOwnPhotoFolder({ token }, owner ? current.connection.photoFolderId : "");
               const uploaded = await publishInspectionPhoto(token, current, folder, file, photoName(`${loc.place}-${row.itemId}`, index));
               photos.push({ id: uploaded.id, url: uploaded.url });

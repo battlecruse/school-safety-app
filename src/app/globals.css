@@ -13,7 +13,7 @@
   --muted-foreground: var(--muted);
   --accent: var(--brand-soft);
   --destructive: var(--red);
-  --border: var(--line2);
+  --border: var(--ctrl-line);
   --ring: var(--brand);
   --radius: 1rem;
 }
@@ -414,4 +414,261 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
   .updbar button { background: #1e4b7a; color: #fff; }
   .btn:disabled { background: var(--gray-100); color: var(--text); }
   .docprev, .docprev-stage { background: #10141c; }
+}
+
+/* 대비와 버튼 구분: 라이트·다크 모두 조작 요소가 배경과 분명히 갈라지게 합니다. */
+:root {
+  --ctrl: #ffffff;
+  --ctrl-line: #4d5d6c;
+  --input-bg: #ffffff;
+  --btn-fill: #1f4b7a;
+  --btn-tx: #ffffff;
+  --chip-on: #1f4b7a;
+  --chip-on-tx: #ffffff;
+  --hover-fill: #e7eef6;
+  --focus: #1f4b7a;
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --bg: #0e1218;
+    --card: #1a2130;
+    --text: #f5f7fa;
+    --muted: #d5dce4;
+    --line: #3d4a5e;
+    --line2: #9aa6b8;
+    --gray-50: #0e1218;
+    --gray-100: #3d4b63;
+    --gray-200: #4a5a74;
+    --gray-300: #9aa6b8;
+    --gray-500: #d5dce4;
+    --gray-700: #d5dce4;
+    --gray-900: #f5f7fa;
+    --gray-bg: #3d4b63;
+    --brand: #9ec0e6;
+    --brand-2: #9ec0e6;
+    --brand-soft: #2a3b55;
+    --accent: #9ec0e6;
+    --ctrl: #3d4b63;
+    --ctrl-line: #9aa6b8;
+    --input-bg: #121820;
+    --btn-fill: #245a94;
+    --btn-tx: #ffffff;
+    --chip-on: #245a94;
+    --chip-on-tx: #ffffff;
+    --hover-fill: #4a5c78;
+    --focus: #9ec0e6;
+    --red: #ff8a84;
+    --danger: #c2413a;
+    --primary-foreground: #ffffff;
+  }
+}
+
+.btn:not(.ghost):not(.soft):not(.red):not(:disabled),
+.bg-primary {
+  background: var(--btn-fill);
+  color: var(--btn-tx);
+}
+.btn.ghost, .btn.soft, .mini, .hd-back, .hd-act, .xbtn, .monthbar button, .tabs button, .chip, button.chip {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+.btn.ghost { color: var(--text); }
+.btn.soft { background: var(--brand-soft); color: var(--text); }
+.hd-back, .hd-act, .xbtn, .monthbar button {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+.monthbar button { color: var(--text); }
+.tabs button.on, .chip.on, button.chip.on, .gate .chip.on, .ck-filters button.on {
+  background: var(--chip-on);
+  color: var(--chip-on-tx);
+  border-color: var(--chip-on);
+}
+.seg { background: var(--ctrl); border: 1.5px solid var(--ctrl-line); }
+.seg button { color: var(--text); }
+.seg button.on { background: var(--chip-on); color: var(--chip-on-tx); box-shadow: none; }
+input:not([type="checkbox"]):not([type="radio"]):not([type="file"]):not([type="hidden"]),
+textarea,
+select,
+.fld, .srch input {
+  background: var(--input-bg);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+input::placeholder, textarea::placeholder { color: var(--muted); opacity: 1; }
+.note, .muted, .text-muted-foreground, .hd-tt small, .hello small, .oc .m, .stat small, .card h4 small, .sec-t small {
+  color: var(--muted);
+}
+.pill, .chip { color: var(--text); }
+.pill.gray, .pill.new, .pill.rep { background: var(--ctrl); color: var(--text); border: 1px solid var(--ctrl-line); }
+.modebadge { background: var(--brand-soft); color: var(--text); border: 1px solid var(--ctrl-line); }
+.modal-sheet { border: 1.5px solid var(--ctrl-line); }
+@media (hover: hover) {
+  .btn.ghost:hover, .btn.soft:hover, .mini:hover, .hd-back:hover, .hd-act:hover, .xbtn:hover, .monthbar button:hover, .tabs button:hover, .chip:hover, button.chip:hover {
+    background: var(--hover-fill);
+  }
+  .tabs button.on:hover, .chip.on:hover, button.chip.on:hover { background: var(--chip-on); }
+}
+.btn:focus-visible, .mini:focus-visible, .hd-act:focus-visible, .hd-back:focus-visible, .xbtn:focus-visible, .chip:focus-visible, .tabs button:focus-visible, .monthbar button:focus-visible, input:focus-visible, textarea:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+.btn:active, .mini:active, .hd-act:active, .chip:active { filter: brightness(0.96); }
+
+.hd.home .sumchip,
+.hd.home .yr,
+.hd.home .modebadge {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+.chip.ban, button.chip.ban { border-color: var(--red-tx); }
+.manb, .manl a {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+  border-radius: 999px;
+}
+.me-av {
+  background: var(--btn-fill);
+  color: var(--btn-tx);
+}
+.methodseg {
+  background: var(--ctrl);
+  border: 1.5px solid var(--ctrl-line);
+}
+.methodseg button { color: var(--text); }
+.methodseg button.on {
+  background: var(--chip-on);
+  color: var(--chip-on-tx);
+}
+button.rounded-full {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+button.rounded-full.bg-primary {
+  background: var(--btn-fill);
+  color: var(--btn-tx);
+  border-color: var(--btn-fill);
+}
+.bg-secondary {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1.5px solid var(--ctrl-line);
+}
+@media (hover: hover) {
+  .manb:hover, .manl a:hover, button.rounded-full:hover, .bg-secondary:hover {
+    background: var(--hover-fill);
+  }
+  button.rounded-full.bg-primary:hover { background: var(--btn-fill); }
+}
+
+/* 모든 메뉴가 창 오른쪽 끝의 한 스크롤 칸을 씁니다. 내용은 그 안에서 가운데 둡니다. */
+@media (min-width: 900px) {
+  html, body { height: auto; min-height: 100%; overflow: auto; }
+  .app { height: 100dvh; overflow: hidden; }
+  .stage { min-width: 0; min-height: 0; overflow: hidden; }
+  .stage > .wrap {
+    width: 100%;
+    max-width: none;
+    margin: 0;
+    overflow: auto;
+    padding-left: max(16px, calc((100% - 1080px) / 2));
+    padding-right: max(16px, calc((100% - 1080px) / 2));
+  }
+  .hd { width: 100%; }
+  .hd-in { max-width: 1080px; margin-left: auto; margin-right: auto; }
+  .folds { max-width: 640px; margin-left: auto; margin-right: auto; }
+}
+@media (min-width: 1024px) {
+  .hd-in, .wrap { max-width: none; }
+  .stage > .wrap { max-width: none; width: 100%; }
+}
+
+/* 라이트·다크 모두 글자, 보조 문구, 테두리, 배지가 배경과 분명히 갈라지게 합니다. */
+:root {
+  --border: var(--ctrl-line);
+  --edge: #5c564c;
+  --chart-track: #8a7f72;
+  --chart-ok: #0d6b3c;
+  --chart-bad: #9f1d16;
+  --count-bg: #9f1d16;
+  --count-tx: #ffffff;
+}
+.card, .fold, .act, .act.primary, .oc, .stat, .sheet, .skel-card, .alert, .flow div, .dsum div, .picked {
+  border: 1.5px solid var(--edge);
+}
+.hd.home .sumchip,
+.hd.home .yr,
+.hd.home .modebadge,
+.pill,
+.flow div,
+.dsum div {
+  border: 1.5px solid var(--ctrl-line);
+}
+.mark, .tile, .item, .share button, .gareas button, .ck-filters button, .mini, .btn.ghost, .btn.soft {
+  border: 1.5px solid var(--ctrl-line);
+}
+.mark { color: var(--text); }
+.mark small { color: var(--text); }
+.mark.on.o { border-color: var(--green); color: var(--green-tx); }
+.mark.on.t { border-color: var(--mark-t); color: var(--mark-t); }
+.mark.on.x { border-color: var(--mark-x); color: var(--mark-x); }
+.mark.on small { color: inherit; }
+.hd-tt small, .hello small, .tabs button .n, .tray .chip i, .drop small, .steps span, .nav button i {
+  opacity: 1;
+}
+.steps span { color: var(--muted); font-weight: 700; }
+.steps .on span, .steps .done span { color: var(--text); }
+.cnt, .act .cnt, .nav .cnt, .tile .badge {
+  background: var(--count-bg);
+  color: var(--count-tx);
+}
+.gareas button.on, .ck-filters button.on, .qr-bar .chip.on {
+  background: var(--chip-on);
+  color: var(--chip-on-tx);
+  border-color: var(--chip-on);
+}
+.admbadge {
+  background: var(--ctrl);
+  color: var(--text);
+  border: 1px solid var(--ctrl-line);
+}
+button:disabled, .btn:disabled, .mini:disabled, .btn.ghost:disabled, .btn.soft:disabled {
+  opacity: 1;
+  color: var(--text);
+  border-color: var(--ctrl-line);
+}
+.pill.ok { color: var(--green-tx); background: var(--green-bg); }
+.pill.bad { color: var(--orange-tx); background: var(--orange-bg); }
+.pill.red { color: var(--red-tx); background: var(--red-bg); }
+.pill.urg { color: #fff; background: var(--count-bg); }
+.flow div { color: var(--text); background: var(--ctrl); }
+.flow div b { color: var(--text); }
+.flow div.ok { background: var(--green-bg); color: var(--green-tx); }
+.flow div.ok b { color: var(--green-tx); }
+.hb .b, .pbar { background: var(--chart-track); }
+.hb .b i { background: var(--chart-bad); }
+.pbar i { background: var(--chart-ok); }
+@media (prefers-color-scheme: dark) {
+  :root {
+    --border: var(--ctrl-line);
+    --edge: #8b9bb0;
+    --chart-track: #8b9bb0;
+    --chart-ok: #8ee0b2;
+    --chart-bad: #ffb4ae;
+    --count-bg: #9f1d16;
+    --count-tx: #ffffff;
+  }
+  .mark.on.o { border-color: var(--green-tx); }
+  .tabs button.on, .chip.on, button.chip.on, .gate .chip.on, .ck-filters button.on, .gareas button.on, .seg button.on, .methodseg button.on {
+    border-color: #d5e4f2;
+  }
+  button:disabled, .btn:disabled, .mini:disabled {
+    opacity: 1;
+    color: var(--text);
+  }
 }

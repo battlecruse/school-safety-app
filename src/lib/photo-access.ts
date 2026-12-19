@@ -9,6 +9,7 @@ import {
   sheetsValuesUpdate,
   type Fetcher,
 } from "./google-rest";
+import { personEmails } from "./accounts";
 import { sheetPreviewBlob } from "./photo";
 import { SHEET_PREVIEWS } from "./types";
 
@@ -29,7 +30,7 @@ function rangeFor(a1: string) {
 export function photoReaderEmails(input: {
   adminEmail?: string;
   extraEmails?: string[];
-  people?: { email?: string; coAdmin?: boolean }[];
+  people?: { email?: string; altEmail?: string; coAdmin?: boolean }[];
   uploaderEmail?: string;
 }) {
   const emails = new Set<string>();
@@ -40,7 +41,14 @@ export function photoReaderEmails(input: {
   add(input.adminEmail);
   for (const email of input.extraEmails || []) add(email);
   for (const person of input.people || []) {
-    if (person.coAdmin) add(person.email);
+    if (person.coAdmin) {
+      for (const email of personEmails(person)) add(email);
+    }
+  }
+  const admin = (input.adminEmail || "").trim().toLowerCase();
+  const owner = (input.people || []).find((person) => personEmails(person).includes(admin));
+  if (owner) {
+    for (const email of personEmails(owner)) add(email);
   }
   const uploader = (input.uploaderEmail || "").trim().toLowerCase();
   if (uploader) emails.delete(uploader);

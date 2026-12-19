@@ -85,6 +85,8 @@ export type Person = {
   phone: string;
   coAdmin: boolean;
   pinHash: string;
+  /** 같은 선생님이 쓰는 다른 구글 계정. 쉼표로 여러 개. 예전 시트에는 없을 수 있습니다. */
+  altEmail?: string;
 };
 
 export type Fault = {

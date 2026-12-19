@@ -12,6 +12,9 @@ import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
+import { canAttachLoginEmail, personEmails, personHasEmail } from "@/lib/accounts";
+import { ADMIN_LINK_NOTICE, nameGateVisible, rosterChipLabel, rosterRowAt, unlinkedProofReady } from "@/lib/name-pick";
+import { isSchoolOwner } from "@/lib/access";
 import { FIELDS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
 import { askConfirm } from "./confirm";
@@ -160,7 +163,7 @@ export function Facility() {
   const open = app.records.filter((r) => (r.status === "접수" || r.status === "수리중") && !r.test);
   const hour = new Date().getHours();
   const hi = hour < 11 ? "좋은 아침이에요" : hour < 17 ? "안녕하세요" : "오늘도 수고 많으셨어요";
-  const owner = app.user.email.toLowerCase() === settings.adminEmail.toLowerCase();
+  const owner = isSchoolOwner(app.user.email, settings.adminEmail, app.people);
 
   const confirm = (title: string, msg: string, ok: string, run: () => void) => setAsk({ title, msg, ok, run });
   const pickedLoc = (id: string) => {
@@ -261,7 +264,15 @@ export function Facility() {
           <button className="ml-2 underline" onClick={app.clearError}>닫기</button>
         </p>
       ) : null}
-        {!app.checkerName && !app.adminMode ? (
+        {nameGateVisible(app.needsRealName, app.checkerName) ? (
+          <section className="card">
+            <h2 className="text-lg font-semibold">{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명을 적어 주세요" : "이름을 확인해 주세요"}</h2>
+            <p className="note">{app.people.some((person) => personHasEmail(person, app.user?.email || ""))
+              ? `구글 계정 이름${app.googleName ? ` (${app.googleName})` : ""}은 학교 기록에 쓰지 않습니다. 담당자 명단의 실명이나, 직접 적은 실명을 씁니다.`
+              : "명단에 있는 선생님이면 이름을 고르고 연락처 뒤 4자리나 PIN으로 확인해 주세요. 명단에 없으면 실명을 적어 주세요. 구글 계정 이름은 학교 기록에 쓰지 않습니다."}</p>
+            <Button className="mt-3" onClick={() => setNameOpen(true)}>{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명 적기" : "이름 확인하기"}</Button>
+          </section>
+        ) : !app.checkerName && !app.adminMode ? (
           <NameGate onPick={() => setNameOpen(true)} />
         ) : app.tab === "home" ? (
           <>
@@ -492,8 +503,11 @@ function NameGate({ onPick }: { onPick: () => void }) {
     <section className="rounded-2xl bg-card p-6 text-center shadow-sm">
       <p className="text-3xl"><Shield size={32} strokeWidth={2} className="mx-auto" aria-hidden /></p>
       <h2 className="mt-2 text-lg font-semibold">안녕하세요, 선생님</h2>
-      <p className="mt-2 text-sm text-muted-foreground">이름과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요.</p>
+      <p className="mt-2 text-sm text-muted-foreground">학교 명단의 실명과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요. 구글 계정 닉네임은 쓰지 않아요.</p>
       <Button className="mt-4" onClick={onPick}>내 점검 시작하기</Button>
+      <p className="note">
+        <button className="linkb" type="button" onClick={() => void app.switchAccount()}>다른 계정으로 로그인</button>
+      </p>
       <p className="note">
         <button className="linkb" type="button" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</button>
       </p>
@@ -501,35 +515,172 @@ function NameGate({ onPick }: { onPick: () => void }) {
   );
 }
 
+function RealNameCard() {
+  const app = useApp();
+  const [realName, setRealName] = useState(app.checkerName);
+  const [msg, setMsg] = useState("");
+  return (
+    <div className="mt-3">
+      <Field label="내 실명">
+        <Input maxLength={40} value={realName} placeholder="예: 김민지" aria-label="내 실명" onChange={(e) => setRealName(e.target.value)} />
+      </Field>
+      <p className="note">구글 계정 이름{app.googleName ? ` (${app.googleName})` : ""}은 점검 기록에 쓰지 않습니다. 여기 적은 실명이 이름 고르기와 공식 기록에 들어갑니다.</p>
+      {msg ? <p className="mt-2 text-sm text-destructive">{msg}</p> : null}
+      <button
+        className="btn ghost mt-2"
+        type="button"
+        onClick={() => {
+          void app.saveRealName(realName).then((ok) => {
+            if (!ok) setMsg("명단에 같은 이름이 있으면 이름 고르기에서 연락처나 PIN으로 확인해 주세요.");
+          }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+        }}
+      >
+        실명 저장
+      </button>
+    </div>
+  );
+}
+
+function AltAccountCard() {
+  const app = useApp();
+  const mine = app.people.find((person) => personHasEmail(person, app.user?.email || ""));
+  const [email, setEmail] = useState("");
+  const [msg, setMsg] = useState("");
+  return (
+    <div className="mt-3">
+      <Field label="내 다른 구글 계정">
+        <Input value={email} placeholder="개인 지메일 또는 학교 계정" aria-label="내 다른 구글 계정" onChange={(e) => setEmail(e.target.value)} />
+      </Field>
+      <p className="note">
+        지금 로그인한 계정은 {app.user?.email || "없음"}입니다.
+        {mine ? ` 연결된 계정: ${personEmails(mine).join(", ")}.` : " 이름 고르기에서 연락처나 PIN으로 확인하면 이 계정이 그 실명에 연결됩니다."}
+        {" "}개인 지메일과 학교 계정을 둘 다 쓰면 여기에 다른 주소를 적어 주세요. 관리자는 그 계정도 시트에 초대합니다.
+      </p>
+      {msg ? <p className="mt-2 text-sm text-destructive">{msg}</p> : null}
+      <button
+        className="btn ghost mt-2"
+        type="button"
+        disabled={Boolean(app.busy) || !validEmail(email) || !mine}
+        onClick={() => {
+          void app.linkAltAccount(email, mine?.name || app.checkerName).then((ok) => {
+            if (ok) setEmail("");
+            else setMsg("계정을 연결하지 못했습니다.");
+          }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "계정을 연결하지 못했습니다."));
+        }}
+      >
+        다른 계정 연결
+      </button>
+    </div>
+  );
+}
+
 function NamePick({ onDone }: { onDone: () => void }) {
   const app = useApp();
   const [name, setName] = useState(app.checkerName);
+  const [pickedIndex, setPickedIndex] = useState(-1);
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
+  const [realName, setRealName] = useState("");
   const people = app.people.filter((p) => p.name);
   const pinMode = app.settings?.authMode === "pin";
+  const linked = Boolean(app.user?.email && app.people.some((person) => personHasEmail(person, app.user?.email || "")));
+  const pointToRoster = (typed: string) => {
+    const real = typed.replace(/\s+/g, " ").trim();
+    const hits = people.flatMap((person, index) => (person.name === real ? [index] : []));
+    if (!hits.length) return false;
+    if (hits.length === 1) {
+      setName(people[hits[0]].name);
+      setPickedIndex(hits[0]);
+      setMsg("명단에 같은 이름이 있습니다. 위에서 이름을 고르고 연락처 뒤 4자리나 PIN으로 확인해 주세요.");
+    } else {
+      setMsg("같은 이름이 여러 명입니다. 위에서 계정이나 연락처까지 보고 내 이름을 고른 뒤 확인해 주세요.");
+    }
+    return true;
+  };
+  const finishVerified = async (person: Person, rowIndex: number) => {
+    const signedIn = app.user?.email || "";
+    const alreadyLinked = Boolean(signedIn && app.people.some((row) => personHasEmail(row, signedIn)));
+    if (signedIn && !alreadyLinked && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
+      const linkedNow = await app.linkVerifiedLogin(rowIndex);
+      if (!linkedNow) {
+        setMsg("계정을 연결하지 못했습니다.");
+        return;
+      }
+    } else if (signedIn && !alreadyLinked) {
+      app.showNotice(ADMIN_LINK_NOTICE);
+    }
+    app.setChecker(person.name);
+    onDone();
+  };
+  if (app.needsRealName && linked) {
+    return (
+      <div>
+        <p className="text-muted-foreground">점검 기록과 이름 고르기에는 학교 서류에 쓸 실명을 씁니다. 구글 계정 이름은 쓰지 않아요.</p>
+        {app.googleName ? <p className="note">구글 계정 이름: {app.googleName}</p> : null}
+        <Field label="실명">
+          <Input className="mt-1" maxLength={40} value={realName} placeholder="예: 김민지" aria-label="실명" onChange={(e) => setRealName(e.target.value)} />
+        </Field>
+        {app.people.some((person) => personHasEmail(person, app.user?.email || "") && person.name === app.googleName) ? (
+          <button className="btn ghost mt-3" type="button" onClick={() => void app.saveRealName(app.googleName).then((ok) => { if (ok) onDone(); })}>이 이름이 실명입니다</button>
+        ) : null}
+        {msg ? <p className="mt-2 text-destructive">{msg}</p> : null}
+        <Button
+          className="mt-3 w-full"
+          onClick={() => {
+            void app.saveRealName(realName).then((ok) => { if (ok) onDone(); else setMsg("실명을 저장하지 못했습니다."); }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+          }}
+        >
+          실명 저장하고 계속하기
+        </Button>
+      </div>
+    );
+  }
   return (
     <div>
-      <p className="text-muted-foreground">한 번 확인하면 이 기기에서 30일 동안 기억해요.</p>
+      <p className="text-muted-foreground">{app.needsRealName ? "명단에 있으면 이름을 고르고 확인해 주세요. 명단에 없으면 아래에 실명을 적어 주세요." : "한 번 확인하면 이 기기에서 30일 동안 기억해요. 이름은 학교 명단의 실명입니다."}</p>
       <div className="mt-3 flex flex-wrap gap-2">
-        {people.map((p) => (
-          <button key={p.name} className={`rounded-full border px-3 py-1 ${name === p.name ? "border-primary bg-accent" : ""}`} onClick={() => setName(p.name)}>
-            {p.name}
+        {people.map((p, index) => (
+          <button key={`${index}|${p.email}|${p.name}|${p.phone}`} className={`chip${pickedIndex === index ? " on" : ""}`} type="button" onClick={() => { setName(p.name); setPickedIndex(index); setMsg(""); }}>
+            {rosterChipLabel(people, index)}
           </button>
         ))}
       </div>
+      {app.needsRealName ? (
+        <div className="mt-3">
+          <Field label="명단에 없으면 실명">
+            <Input maxLength={40} value={realName} placeholder="예: 김민지" aria-label="실명" onChange={(e) => setRealName(e.target.value)} />
+          </Field>
+          <button
+            className="btn ghost mt-2"
+            type="button"
+            onClick={() => {
+              if (pointToRoster(realName)) return;
+              void app.saveRealName(realName).then((ok) => { if (ok) onDone(); else setMsg("실명을 저장하지 못했습니다."); }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+            }}
+          >
+            실명 저장하고 계속하기
+          </button>
+        </div>
+      ) : <RealNameCard />}
       <Input className="mt-3" inputMode="numeric" maxLength={4} placeholder={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} aria-label={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} />
       {msg ? <p className="mt-2 text-destructive">{msg}</p> : null}
       <Button
         className="mt-3 w-full"
         onClick={() => {
-          const person = people.find((p) => p.name === name);
-          if (!person) return setMsg("내 이름을 눌러 주세요");
+          const picked = pickedIndex >= 0 ? pickedIndex : people.findIndex((p) => p.name === name && people.filter((row) => row.name === name).length === 1);
+          const person = rosterRowAt(people, picked);
+          const rowIndex = person ? app.people.indexOf(person) : -1;
+          if (!person || rowIndex < 0) return setMsg("내 이름을 눌러 주세요");
           if (!/^\d{4}$/.test(code)) return setMsg("숫자 4자리를 넣어 주세요");
-          const ok = pinMode ? false : phoneTail(person.phone) === code || (!person.phone && code === "1234");
+          const signedIn = app.user?.email || "";
+          const alreadyLinked = Boolean(signedIn && app.people.some((row) => personHasEmail(row, signedIn)));
+          const ok = pinMode ? false : (Boolean(person.phone) && phoneTail(person.phone) === code) || (!person.phone && code === "1234");
+          const proven = pinMode ? false : Boolean(person.phone) && phoneTail(person.phone) === code;
           if (!ok && pinMode) {
             void verifyPin(person, code, app.demo ? "demo" : app.connection?.spreadsheetId || "").then((good) => {
               if (!good) setMsg("개인 PIN이 맞지 않아요");
+              else if (person.pinHash) void finishVerified(person, rowIndex);
+              else if (!alreadyLinked && !unlinkedProofReady(person, true)) setMsg("개인 PIN이 없는 이름은 관리자가 PIN을 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
               else {
                 app.setChecker(person.name);
                 onDone();
@@ -538,6 +689,11 @@ function NamePick({ onDone }: { onDone: () => void }) {
             return;
           }
           if (!ok) return setMsg(pinMode ? "개인 PIN이 맞지 않아요" : "연락처 뒤 4자리가 맞지 않아요");
+          if (proven) {
+            void finishVerified(person, rowIndex);
+            return;
+          }
+          if (!alreadyLinked && !unlinkedProofReady(person, false)) return setMsg("연락처가 없는 이름은 관리자가 연락처를 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
           app.setChecker(person.name);
           onDone();
         }}
@@ -1071,11 +1227,11 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
     locations: app.locations,
     records: app.records,
     checklists: app.checklists,
-    author: personName(app.user?.name) || personName(app.checkerName) || "",
+    author: personName(app.checkerName) || "",
     officerName: settings.officerName,
     officerTitle: settings.officerTitle,
     today: localDay(new Date().toISOString()),
-  }), [app.checklists, app.checkerName, app.locations, app.records, app.user?.name, settings.officerName, settings.officerTitle, settings.schoolName, ym]);
+  }), [app.checklists, app.checkerName, app.locations, app.records, settings.officerName, settings.officerTitle, settings.schoolName, ym]);
   const body = useMemo(() => buildGian(result, settings.office || "", { monthly }), [monthly, result, settings.office]);
   useEffect(() => {
     let live = true;
@@ -1244,8 +1400,8 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         <h4>{snap.label} 점검 결과</h4>
         <div className="donut">
           <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden>
-            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--gray-bg)" strokeWidth="10" />
-            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--green)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
+            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--chart-track)" strokeWidth="10" />
+            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--chart-ok)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
             <text x="44" y="49" textAnchor="middle" fontSize="17" fontWeight="700" fill="var(--text)">{snap.completionPct}%</text>
           </svg>
           <div className="tx"><b>{snap.checkedPlaces}/{snap.activePlaces}곳</b><small>점검한 활성 장소</small>
@@ -1573,7 +1729,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
         </p>
         {app.people.map((p) => (
           <div key={p.name} className="row">
-            <div className="nm">{p.name}<small>{p.coAdmin ? (p.pinHash ? "PIN 있음" : "처음 비밀번호") : "담당"}</small></div>
+            <div className="nm">{p.name}<small>{[p.email, p.altEmail].filter(Boolean).join(" · ") || "계정 없음"} · {p.coAdmin ? (p.pinHash ? "PIN 있음" : "처음 비밀번호") : "담당"}</small></div>
             <label className="chk"><input type="checkbox" checked={p.coAdmin} disabled={Boolean(app.busy)} onChange={(e) => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, coAdmin: e.target.checked } : row))} /> 공동관리자</label>
             {p.coAdmin ? <button className="mini" type="button" disabled={Boolean(app.busy)} onClick={() => void app.savePeople(app.people.map((row) => row.name === p.name ? { ...row, pinHash: "" } : row))}>PIN 초기화</button> : null}
           </div>
@@ -2004,7 +2160,9 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
         <Field label="안전점검 담당자 이름"><Input maxLength={40} value={officerName} placeholder="예: 김민지" aria-label="안전점검 담당자 이름" onChange={(e) => setOfficerName(e.target.value)} /></Field>
         <Field label="직위"><Input maxLength={20} value={officerTitle} placeholder="예: 보건교사" aria-label="안전점검 담당자 직위" onChange={(e) => setOfficerTitle(e.target.value)} /></Field>
-        <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 로그인한 이름이나 점검한 선생님 이름을 씁니다.</p>
+        <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 점검한 선생님의 실명을 씁니다. 구글 계정 닉네임은 쓰지 않습니다.</p>
+        <RealNameCard />
+        <AltAccountCard />
         <p className="mt-2 text-sm">연도 표시</p>
         <div className="seg">
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>
@@ -2131,7 +2289,7 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       </section>
       <section className="card">
         <h4>선생님 초대</h4>
-        <p className="mt-1 text-xs leading-5 text-muted-foreground">선생님은 점검 시트만 한 번 고릅니다. 사진은 각자 드라이브의 안전점검사진 폴더에 올라가고, 올린 사람과 관리자만 볼 수 있습니다. 예전에 올린 사진은 그대로 보입니다.</p>
+        <p className="mt-1 text-xs leading-5 text-muted-foreground">선생님은 점검 시트만 한 번 고릅니다. 개인 지메일과 학교 계정을 둘 다 쓰면 두 주소를 모두 초대해 주세요. 사진은 각자 드라이브의 안전점검사진 폴더에 올라가고, 올린 사람과 관리자만 볼 수 있습니다. 학교 정책이 외부 공유를 막아 원본 사진을 못 열어도, 시트 사진보기로 이어서 볼 수 있습니다. 예전에 올린 사진은 그대로 보입니다.</p>
         {link ? (
           <>
             <Input className="mt-2" readOnly value={link} aria-label="초대 주소" />
@@ -2142,9 +2300,11 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
           <Input value={emails} placeholder="쉼표로 여러 명" onChange={(e) => setEmails(e.target.value)} />
         </Field>
         <Button className="mt-2" disabled={!emails.split(/[\s,]+/).some((e) => validEmail(e))} onClick={() => void app.shareEmails(emails.split(/[\s,]+/).map((e) => e.trim().toLowerCase()).filter(validEmail))}>초대 보내기</Button>
-        {app.user && !app.user.email.endsWith("@gmail.com") && !app.user.email.endsWith("@googlemail.com") ? (
+        {app.settings && !app.settings.adminEmail.endsWith("@gmail.com") && !app.settings.adminEmail.endsWith("@googlemail.com") ? (
           <Button className="mt-2" variant="outline" onClick={() => void app.shareDomain()}>학교 계정 전체와 공유</Button>
-        ) : null}
+        ) : (
+          <p className="note">개인 지메일 관리자는 학교 전체 공유를 쓸 수 없습니다. 선생님 개인 지메일과 학교 계정을 각각 초대해 주세요.</p>
+        )}
         {hand ? <p className="note">관리자 넘겨받기 주소 <button className="mini" type="button" onClick={() => void navigator.clipboard.writeText(hand)}>복사</button></p> : null}
         <Button className="mt-2" variant="secondary" onClick={() => app.go("handover")}>내가 새 관리자로 복사하기</Button>
         <Button className="mt-2" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.recopyPhotos()}>사진 다시 복사하기</Button>
@@ -2158,7 +2318,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       <section className="card">
         <h4>이 브라우저</h4>
         <p className="note">이 브라우저에서만 학교 연결을 끊어요. 드라이브의 기록은 지우지 않아요.</p>
-        <Button className="mt-3" variant="outline" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</Button>
+        <Button className="mt-3" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.switchAccount()}>다른 계정으로 로그인</Button>
+        <Button className="mt-2" variant="outline" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</Button>
       </section>
       </details>
       <Modal open={confirmClean} title="사진을 휴지통으로 옮길까요?" onClose={() => setConfirmClean(false)}>
