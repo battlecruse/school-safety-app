@@ -12,7 +12,7 @@ import { buildReport, recentMonths } from "@/lib/report";
 import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } from "@/lib/places-import";
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
-import { personEmails, personHasEmail } from "@/lib/accounts";
+import { canAttachLoginEmail, personEmails, personHasEmail } from "@/lib/accounts";
 import { isSchoolOwner } from "@/lib/access";
 import { FIELDS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
@@ -550,14 +550,14 @@ function AltAccountCard() {
       </Field>
       <p className="note">
         지금 로그인한 계정은 {app.user?.email || "없음"}입니다.
-        {mine ? ` 연결된 계정: ${personEmails(mine).join(", ")}.` : " 이름을 한 번 고르면 이 계정이 그 실명에 연결됩니다."}
+        {mine ? ` 연결된 계정: ${personEmails(mine).join(", ")}.` : " 이름 고르기에서 연락처나 PIN으로 확인하면 이 계정이 그 실명에 연결됩니다."}
         {" "}개인 지메일과 학교 계정을 둘 다 쓰면 여기에 다른 주소를 적어 주세요. 관리자는 그 계정도 시트에 초대합니다.
       </p>
       {msg ? <p className="mt-2 text-sm text-destructive">{msg}</p> : null}
       <button
         className="btn ghost mt-2"
         type="button"
-        disabled={Boolean(app.busy) || !validEmail(email)}
+        disabled={Boolean(app.busy) || !validEmail(email) || !mine}
         onClick={() => {
           void app.linkAltAccount(email, mine?.name || app.checkerName).then((ok) => {
             if (ok) setEmail("");
@@ -621,13 +621,16 @@ function NamePick({ onDone }: { onDone: () => void }) {
           const person = people.find((p) => p.name === name);
           if (!person) return setMsg("내 이름을 눌러 주세요");
           if (!/^\d{4}$/.test(code)) return setMsg("숫자 4자리를 넣어 주세요");
-          const ok = pinMode ? false : phoneTail(person.phone) === code || (!person.phone && code === "1234");
+          const ok = pinMode ? false : (Boolean(person.phone) && phoneTail(person.phone) === code) || (!person.phone && code === "1234");
+          const proven = pinMode ? false : Boolean(person.phone) && phoneTail(person.phone) === code;
           if (!ok && pinMode) {
             void verifyPin(person, code, app.demo ? "demo" : app.connection?.spreadsheetId || "").then((good) => {
               if (!good) setMsg("개인 PIN이 맞지 않아요");
               else {
                 app.setChecker(person.name);
-                if (app.user?.email && !personHasEmail(person, app.user.email)) void app.linkAltAccount(app.user.email, person.name);
+                if (person.pinHash && app.user?.email && !personHasEmail(person, app.user.email) && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
+                  void app.linkVerifiedLogin(person.name);
+                }
                 onDone();
               }
             });
@@ -635,7 +638,9 @@ function NamePick({ onDone }: { onDone: () => void }) {
           }
           if (!ok) return setMsg(pinMode ? "개인 PIN이 맞지 않아요" : "연락처 뒤 4자리가 맞지 않아요");
           app.setChecker(person.name);
-          if (app.user?.email && !personHasEmail(person, app.user.email)) void app.linkAltAccount(app.user.email, person.name);
+          if (proven && app.user?.email && !personHasEmail(person, app.user.email) && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
+            void app.linkVerifiedLogin(person.name);
+          }
           onDone();
         }}
       >

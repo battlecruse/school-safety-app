@@ -6,7 +6,7 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
-import { explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
+import { canAttachLoginEmail, explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
 import { cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -2875,6 +2875,14 @@ test("구글 닉네임 대신 학교 실명을 고른다", () => {
     "박서준",
   );
   assert.equal(deputyPlaces[0]?.deputy, "박서준");
+  const otherOwner = renameOwnerByEmail(
+    [{ owner: "배틀쿠르즈", ownerEmail: "other@school.kr", deputy: "", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(otherOwner[0]?.owner, "배틀쿠르즈");
+  assert.equal(otherOwner[0]?.ownerEmail, "other@school.kr");
 });
 
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
@@ -2904,6 +2912,11 @@ test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", as
   assert.equal(personalLogin.name, "김민지");
   assert.equal(personalLogin.needsRealName, false);
   assert.match(explainShareFailure("lee@gmail.com", new Error("shareOutNotAllowed")), /외부 공유/);
+  assert.match(explainShareFailure("lee@gmail.com", new Error("Insufficient Permission")), /Insufficient Permission/);
+  assert.doesNotMatch(explainShareFailure("lee@gmail.com", new Error("Insufficient Permission")), /외부 공유/);
+  assert.equal(canAttachLoginEmail({ email: "safety.admin@gmail.com", coAdmin: false }, "safety.admin@gmail.com"), false);
+  assert.equal(canAttachLoginEmail({ email: "park@happy.school.kr", coAdmin: true }, "safety.admin@gmail.com"), false);
+  assert.equal(canAttachLoginEmail({ email: "lee@happy.school.kr", coAdmin: false }, "safety.admin@gmail.com"), true);
 
   const api = { token: "test-token", fetchImpl };
   const connection = await createSchoolBundle(api, {

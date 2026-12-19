@@ -109,13 +109,16 @@ export function renameOwnerByEmail<T extends { owner: string; ownerEmail: string
   email: string,
   previousName: string,
   nextName: string,
+  emails: string[] = [],
 ) {
-  const key = email.trim().toLowerCase();
+  const keys = new Set([email, ...emails].map((value) => value.trim().toLowerCase()).filter((value) => value.includes("@")));
   const name = cleanRealName(nextName);
   const prev = cleanRealName(previousName);
   return rows.map((row) => {
-    const ownerHit = row.ownerEmail.trim().toLowerCase() === key || Boolean(prev && row.owner === prev);
-    const deputyHit = (row.deputyEmail || "").trim().toLowerCase() === key || Boolean(prev && row.deputy === prev && !(row.deputyEmail || "").trim());
+    const ownerEmail = row.ownerEmail.trim().toLowerCase();
+    const deputyEmail = (row.deputyEmail || "").trim().toLowerCase();
+    const ownerHit = (ownerEmail && keys.has(ownerEmail)) || Boolean(!ownerEmail && prev && row.owner === prev);
+    const deputyHit = (deputyEmail && keys.has(deputyEmail)) || Boolean(prev && row.deputy === prev && !deputyEmail);
     if (!ownerHit && !deputyHit) return row;
     return {
       ...row,

@@ -37,8 +37,19 @@ export function withAltEmail<T extends { email: string; altEmail?: string }>(per
 
 export function explainShareFailure(email: string, error: unknown) {
   const raw = error instanceof Error ? error.message : "공유 실패";
-  if (/shareOutNotAllowed|domainPolicy|cannotShare|external.?shar|sharing.*not.?allowed|insufficient.?permission/i.test(raw)) {
+  if (/shareOutNotAllowed|domainPolicy|cannotShare|external.?shar|sharing.*not.?allowed/i.test(raw)) {
     return `${email}: 학교 공유 정책 때문에 이 계정으로 초대하지 못했습니다. 학교 관리자에게 외부 공유를 허용해 달라고 하거나, 학교 계정으로 초대해 주세요.`;
   }
   return `${email}: ${raw}`;
+}
+
+/** 이름 고르기로 계정을 이어도 되는 사람인지 봅니다. 관리자와 공동관리자는 관리자가 초대한 계정만 씁니다. */
+export function canAttachLoginEmail(
+  person: { email?: string; altEmail?: string; coAdmin?: boolean },
+  adminEmail: string,
+) {
+  if (person.coAdmin) return false;
+  const admin = normalizeEmail(adminEmail);
+  if (admin && personHasEmail(person, admin)) return false;
+  return true;
 }
