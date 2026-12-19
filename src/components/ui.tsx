@@ -49,7 +49,7 @@ export function Input(props: ComponentProps<"input">) {
     <input
       {...props}
       className={cn(
-        "h-11 w-full rounded-xl border border-[var(--ctrl-line)] bg-[var(--input-bg)] px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "h-11 w-full rounded-xl border border-[var(--line-ctrl)] bg-[var(--input-bg)] px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
         props.className,
       )}
     />
@@ -61,7 +61,7 @@ export function TextArea(props: ComponentProps<"textarea">) {
     <textarea
       {...props}
       className={cn(
-        "min-h-24 w-full rounded-xl border border-[var(--ctrl-line)] bg-[var(--input-bg)] px-3 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "min-h-24 w-full rounded-xl border border-[var(--line-ctrl)] bg-[var(--input-bg)] px-3 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
         props.className,
       )}
     />
