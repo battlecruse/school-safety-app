@@ -1341,8 +1341,8 @@ function Dash({ ym, onYm }: { ym: string; onYm: (ym: string) => void }) {
         <h4>{snap.label} 점검 결과</h4>
         <div className="donut">
           <svg width="88" height="88" viewBox="0 0 88 88" aria-hidden>
-            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--gray-bg)" strokeWidth="10" />
-            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--green)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
+            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--chart-track)" strokeWidth="10" />
+            <circle cx="44" cy="44" r="34" fill="none" stroke="var(--chart-ok)" strokeWidth="10" strokeDasharray={`${arc} ${circ}`} strokeLinecap="round" transform="rotate(-90 44 44)" />
             <text x="44" y="49" textAnchor="middle" fontSize="17" fontWeight="700" fill="var(--text)">{snap.completionPct}%</text>
           </svg>
           <div className="tx"><b>{snap.checkedPlaces}/{snap.activePlaces}곳</b><small>점검한 활성 장소</small>

@@ -73,7 +73,7 @@ export function WelcomeView() {
           구글로 로그인
         </Button>
         {app.busy ? <p className="text-center text-sm font-medium text-primary" role="status">{app.busy}</p> : null}
-        <Button className="w-full border border-border bg-card text-foreground" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
+        <Button className="w-full border border-[var(--ctrl-line)] bg-card text-foreground" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
           체험하기
         </Button>
         <p className="py-2 text-center text-sm text-muted-foreground">초대 링크가 있으면 로그인한 뒤 바로 연결됩니다.</p>
