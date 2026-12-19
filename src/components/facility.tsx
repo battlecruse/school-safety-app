@@ -13,6 +13,7 @@ import { applyPlaceDiff, diffPlaces, parseCsv, parsePlaceRows, PLACE_TEMPLATE } 
 import { compressPhoto } from "@/lib/photo";
 import { blankLocation } from "@/lib/school-data";
 import { canAttachLoginEmail, personEmails, personHasEmail } from "@/lib/accounts";
+import { ADMIN_LINK_NOTICE, nameGateVisible, rosterChipLabel, rosterRowAt, unlinkedProofReady } from "@/lib/name-pick";
 import { isSchoolOwner } from "@/lib/access";
 import { FIELDS, type Fault, type Location, type Person } from "@/lib/types";
 import { DeveloperCredit, LegalLinks, QrImage } from "./bits";
@@ -263,7 +264,7 @@ export function Facility() {
           <button className="ml-2 underline" onClick={app.clearError}>닫기</button>
         </p>
       ) : null}
-        {app.needsRealName && !app.checkerName ? (
+        {nameGateVisible(app.needsRealName, app.checkerName) ? (
           <section className="card">
             <h2 className="text-lg font-semibold">{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명을 적어 주세요" : "이름을 확인해 주세요"}</h2>
             <p className="note">{app.people.some((person) => personHasEmail(person, app.user?.email || ""))
@@ -605,6 +606,8 @@ function NamePick({ onDone }: { onDone: () => void }) {
         setMsg("계정을 연결하지 못했습니다.");
         return;
       }
+    } else if (signedIn && !alreadyLinked) {
+      app.showNotice(ADMIN_LINK_NOTICE);
     }
     app.setChecker(person.name);
     onDone();
@@ -638,7 +641,7 @@ function NamePick({ onDone }: { onDone: () => void }) {
       <div className="mt-3 flex flex-wrap gap-2">
         {people.map((p, index) => (
           <button key={`${index}|${p.email}|${p.name}|${p.phone}`} className={`chip${pickedIndex === index ? " on" : ""}`} type="button" onClick={() => { setName(p.name); setPickedIndex(index); setMsg(""); }}>
-            {people.filter((row) => row.name === p.name).length > 1 ? `${p.name} · ${p.email || (p.phone ? `연락처 ${phoneTail(p.phone)}` : "계정 없음")}` : p.name}
+            {rosterChipLabel(people, index)}
           </button>
         ))}
       </div>
@@ -665,7 +668,7 @@ function NamePick({ onDone }: { onDone: () => void }) {
         className="mt-3 w-full"
         onClick={() => {
           const picked = pickedIndex >= 0 ? pickedIndex : people.findIndex((p) => p.name === name && people.filter((row) => row.name === name).length === 1);
-          const person = picked >= 0 ? people[picked] : undefined;
+          const person = rosterRowAt(people, picked);
           const rowIndex = person ? app.people.indexOf(person) : -1;
           if (!person || rowIndex < 0) return setMsg("내 이름을 눌러 주세요");
           if (!/^\d{4}$/.test(code)) return setMsg("숫자 4자리를 넣어 주세요");
@@ -677,7 +680,7 @@ function NamePick({ onDone }: { onDone: () => void }) {
             void verifyPin(person, code, app.demo ? "demo" : app.connection?.spreadsheetId || "").then((good) => {
               if (!good) setMsg("개인 PIN이 맞지 않아요");
               else if (person.pinHash) void finishVerified(person, rowIndex);
-              else if (!alreadyLinked) setMsg("개인 PIN이 없는 이름은 관리자가 PIN을 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
+              else if (!alreadyLinked && !unlinkedProofReady(person, true)) setMsg("개인 PIN이 없는 이름은 관리자가 PIN을 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
               else {
                 app.setChecker(person.name);
                 onDone();
@@ -690,7 +693,7 @@ function NamePick({ onDone }: { onDone: () => void }) {
             void finishVerified(person, rowIndex);
             return;
           }
-          if (!alreadyLinked) return setMsg("연락처가 없는 이름은 관리자가 연락처를 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
+          if (!alreadyLinked && !unlinkedProofReady(person, false)) return setMsg("연락처가 없는 이름은 관리자가 연락처를 넣거나 계정을 초대한 뒤에 확인할 수 있습니다.");
           app.setChecker(person.name);
           onDone();
         }}

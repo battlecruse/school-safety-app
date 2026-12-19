@@ -1036,6 +1036,7 @@ function useSchoolApp(): AppModel {
     copyReport,
     clearError: () => setError(null),
     clearNotice: () => setNotice(null),
+    showNotice: (text) => setNotice(text),
     login,
     enterDemo,
     leaveDemo,

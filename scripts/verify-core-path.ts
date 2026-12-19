@@ -7,6 +7,7 @@ import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from 
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
 import { attachVerifiedLogin, canAttachLoginEmail, explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
+import { ADMIN_LINK_NOTICE, nameGateVisible, rosterChipLabel, rosterRowAt, unlinkedProofReady } from "../src/lib/name-pick";
 import { blocksUnlinkedRosterName, cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -2985,6 +2986,44 @@ test("확인한 로그인은 고른 명단 한 줄에만 붙는다", () => {
   assert.equal(emailLess.people[1]?.email, "new@gmail.com");
   assert.equal(emailLess.people[0]?.email, "");
   assert.equal(personHasEmail(emailLess.people[0]!, "new@gmail.com"), false);
+});
+
+test("이름 고르기의 네 가지 확인 흐름", () => {
+  assert.equal(canAttachLoginEmail({ email: "admin@school.kr", coAdmin: false }, "admin@school.kr"), false);
+  assert.equal(nameGateVisible(true, ""), true);
+  assert.equal(nameGateVisible(true, "김민지"), false);
+  assert.match(ADMIN_LINK_NOTICE, /초대한 뒤/);
+
+  const emailLess = [
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01011112222" },
+    { name: "김민지", email: "", altEmail: "", coAdmin: false, phone: "01033334444" },
+  ];
+  const linked = attachVerifiedLogin(emailLess, {
+    loginEmail: "new@gmail.com",
+    rowIndex: 1,
+    adminEmail: "admin@school.kr",
+  });
+  assert.equal(linked.ok, true);
+  if (!linked.ok) throw new Error("계정 없는 줄을 연결하지 못했습니다.");
+  assert.equal(linked.people[1]?.email, "new@gmail.com");
+  assert.equal(linked.people[0]?.email, "");
+
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "" }, false), false);
+  assert.equal(unlinkedProofReady({ phone: "01011112222", pinHash: "" }, false), true);
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "" }, true), false);
+  assert.equal(unlinkedProofReady({ phone: "", pinHash: "hash" }, true), true);
+  assert.equal(nameGateVisible(true, ""), true);
+  assert.equal(nameGateVisible(true, "이광영"), false);
+
+  const twins = [
+    { name: "김민지", email: "", phone: "01011112222" },
+    { name: "김민지", email: "", phone: "01033334444" },
+  ];
+  assert.equal(rosterRowAt(twins, 0)?.phone, "01011112222");
+  assert.equal(rosterRowAt(twins, 1)?.phone, "01033334444");
+  assert.equal(rosterChipLabel(twins, 0), "김민지 · 연락처 2222");
+  assert.equal(rosterChipLabel(twins, 1), "김민지 · 연락처 4444");
+  assert.notEqual(rosterChipLabel(twins, 0), rosterChipLabel(twins, 1));
 });
 
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {

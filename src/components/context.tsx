@@ -52,6 +52,7 @@ export type AppModel = {
   hasHandover: boolean;
   clearError: () => void;
   clearNotice: () => void;
+  showNotice: (text: string) => void;
   login: () => Promise<void>;
   switchAccount: () => Promise<void>;
   enterDemo: (kind: "gmail" | "workspace") => Promise<void>;
