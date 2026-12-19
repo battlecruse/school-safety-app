@@ -1,3 +1,5 @@
+import { personHasEmail } from "./accounts";
+
 export const REAL_NAME_KEY = "safety.realName.v1";
 
 export type NameSource = "sheet" | "saved" | "google" | "none";
@@ -21,10 +23,10 @@ export function isUsableRealName(value: string) {
   return true;
 }
 
-export function staffNameForEmail(people: { name: string; email: string }[], email: string) {
+export function staffNameForEmail(people: { name: string; email: string; altEmail?: string }[], email: string) {
   const key = email.trim().toLowerCase();
   if (!key.includes("@")) return "";
-  const hit = people.find((person) => person.email.trim().toLowerCase() === key && person.name.trim());
+  const hit = people.find((person) => personHasEmail(person, key) && person.name.trim());
   return hit ? cleanRealName(hit.name) : "";
 }
 
@@ -69,7 +71,7 @@ export function writeSavedRealName(
 export function resolveSchoolIdentity(input: {
   email: string;
   googleName: string;
-  people: { name: string; email: string }[];
+  people: { name: string; email: string; altEmail?: string }[];
   savedName: string;
   personalAccount?: boolean;
 }): SchoolIdentity {
@@ -96,10 +98,10 @@ export function officialName(identity: SchoolIdentity, checkerName = "") {
   return "";
 }
 
-export function renameStaffByEmail<T extends { name: string; email: string }>(people: T[], email: string, nextName: string) {
+export function renameStaffByEmail<T extends { name: string; email: string; altEmail?: string }>(people: T[], email: string, nextName: string) {
   const key = email.trim().toLowerCase();
   const name = cleanRealName(nextName);
-  return people.map((person) => (person.email.trim().toLowerCase() === key ? { ...person, name } : person));
+  return people.map((person) => (personHasEmail(person, key) ? { ...person, name } : person));
 }
 
 export function renameOwnerByEmail<T extends { owner: string; ownerEmail: string; deputy?: string; deputyEmail?: string }>(
@@ -112,8 +114,8 @@ export function renameOwnerByEmail<T extends { owner: string; ownerEmail: string
   const name = cleanRealName(nextName);
   const prev = cleanRealName(previousName);
   return rows.map((row) => {
-    const ownerHit = row.ownerEmail.trim().toLowerCase() === key || (prev && row.owner === prev && !row.ownerEmail);
-    const deputyHit = (row.deputyEmail || "").trim().toLowerCase() === key;
+    const ownerHit = row.ownerEmail.trim().toLowerCase() === key || Boolean(prev && row.owner === prev);
+    const deputyHit = (row.deputyEmail || "").trim().toLowerCase() === key || Boolean(prev && row.deputy === prev && !(row.deputyEmail || "").trim());
     if (!ownerHit && !deputyHit) return row;
     return {
       ...row,

@@ -24,15 +24,28 @@ export const LOGIN_HINT_KEY = "safety.loginHint";
 export const TOKEN_STORE_KEY = "safety.access.v1";
 export const SILENT_AUTH_MS = 5000;
 
-export type AccessTokenRequest = { prompt: "" | "consent"; hint?: string; login_hint?: string };
+export type AccessTokenRequest = { prompt: "" | "consent" | "select_account"; hint?: string; login_hint?: string };
 
 export type TokenRequestPlan =
   | { action: "reuse" }
-  | { action: "request"; prompt: "" | "consent"; hint: string; login_hint: string };
+  | { action: "request"; prompt: "" | "consent" | "select_account"; hint: string; login_hint: string };
 
-/** 유효한 토큰은 그대로 씁니다. 없을 때는 마지막 계정으로 조용히 받고, 동의 화면은 그다음에만 엽니다. */
-export function tokenRequestPlan(input: { tokenValid: boolean; interactive: boolean; loginHint: string }): TokenRequestPlan {
+/**
+ * 유효한 토큰은 그대로 씁니다.
+ * 조용한 갱신은 마지막 계정으로 받고, 로그인 버튼은 계정 선택 창을 엽니다.
+ * 권한만 다시 받을 때는 같은 계정으로 동의 화면을 엽니다.
+ * 도메인(hd)으로 개인 지메일이나 학교 계정을 막지 않습니다.
+ */
+export function tokenRequestPlan(input: {
+  tokenValid: boolean;
+  interactive: boolean;
+  loginHint: string;
+  chooseAccount?: boolean;
+}): TokenRequestPlan {
   if (input.tokenValid) return { action: "reuse" };
+  if (input.interactive && input.chooseAccount) {
+    return { action: "request", prompt: "select_account", hint: "", login_hint: "" };
+  }
   const hint = input.loginHint.trim().toLowerCase();
   const prompt = input.interactive ? "consent" : "";
   return { action: "request", prompt, hint, login_hint: hint };
@@ -541,12 +554,13 @@ function requestFreshToken(plan: Extract<TokenRequestPlan, { action: "request" }
   });
 }
 
-export function getToken(interactive: boolean) {
+export function getToken(interactive: boolean, chooseAccount = false) {
   restoreStoredAccess();
   const plan = tokenRequestPlan({
     tokenValid: Boolean(accessToken && Date.now() < expiry - 60_000),
     interactive,
     loginHint: currentLoginHint(),
+    chooseAccount,
   });
   if (plan.action === "reuse") return Promise.resolve(accessToken);
   const request = requestFreshToken(plan);
@@ -591,21 +605,26 @@ export async function pickDriveFile(token: string, kind: "sheet" | "folder", tit
   const google = window.google;
   if (!google?.picker) throw new Error("구글 파일 선택을 불러오지 못했습니다.");
   return new Promise<string>((resolve, reject) => {
-    const view = new google.picker.DocsView(
-      kind === "sheet" ? google.picker.ViewId.SPREADSHEETS : google.picker.ViewId.FOLDERS,
-    );
+    const viewId = kind === "sheet" ? google.picker.ViewId.SPREADSHEETS : google.picker.ViewId.FOLDERS;
+    const mine = new google.picker.DocsView(viewId);
+    const shared = new google.picker.DocsView(viewId);
+    shared.setOwnedByMe?.(false);
     if (kind === "folder") {
-      view.setSelectFolderEnabled(true);
-      view.setMimeTypes("application/vnd.google-apps.folder");
+      mine.setSelectFolderEnabled(true);
+      shared.setSelectFolderEnabled(true);
+      mine.setMimeTypes("application/vnd.google-apps.folder");
+      shared.setMimeTypes("application/vnd.google-apps.folder");
     } else {
-      view.setMimeTypes("application/vnd.google-apps.spreadsheet");
+      mine.setMimeTypes("application/vnd.google-apps.spreadsheet");
+      shared.setMimeTypes("application/vnd.google-apps.spreadsheet");
     }
     const picker = new google.picker.PickerBuilder()
       .setAppId(appId)
       .setOAuthToken(token)
       .setDeveloperKey(apiKey)
       .setTitle(title || (kind === "sheet" ? "학교안전점검 시트를 선택하세요" : "사진 폴더를 선택하세요"))
-      .addView(view)
+      .addView(mine)
+      .addView(shared)
       .setCallback((data) => {
         if (data.action === google.picker.Action.PICKED && data.docs?.[0]) {
           resolve(data.docs[0].id);

@@ -6,6 +6,7 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
+import { explainShareFailure, personHasEmail, withAltEmail } from "../src/lib/accounts";
 import { cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
@@ -83,6 +84,7 @@ import {
   saveLegal,
   STALE_MESSAGE,
   saveLocations,
+  savePeople,
   ensureChildFolder,
   saveRecords,
   saveReportPdf,
@@ -816,6 +818,9 @@ test("시트가 바쁘거나 로그인이 끊기면 잠깐 기다렸다가 다�
 test("초대받은 선생님은 관리자가 아니고, 새 버전만 업데이트로 알린다", async () => {
   assert.equal(isSchoolOwner("lee@happy.school.kr", "safety.admin@gmail.com"), false);
   assert.equal(isSchoolOwner("Safety.Admin@gmail.com", "safety.admin@gmail.com"), true);
+  assert.equal(isSchoolOwner("kim@hyunduk-e.goept.kr", "safety.admin@gmail.com", [
+    { email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr" },
+  ]), true);
   assert.equal(isSchoolOwner("", ""), false);
   assert.equal(canOpenAdminTab(false), false);
   assert.equal(canOpenAdminTab(true), true);
@@ -2466,6 +2471,15 @@ test("토큰은 유효하면 재사용하고 새로고침에서는 마지막 계
     assert.equal(interactive.prompt, "consent");
     assert.equal(interactive.login_hint, "kim@school.kr");
   }
+  const chooser = tokenRequestPlan({ tokenValid: false, interactive: true, loginHint: hint, chooseAccount: true });
+  assert.equal(chooser.action, "request");
+  if (chooser.action === "request") {
+    assert.equal(chooser.prompt, "select_account");
+    assert.equal(chooser.login_hint, "");
+    assert.equal(chooser.hint, "");
+  }
+  const authSource = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
+  assert.equal(/\bhd\s*:/.test(authSource.slice(authSource.indexOf("initTokenClient"), authSource.indexOf("export function clearToken"))), false);
   assert.equal(LOGIN_SCOPES.some((scope) => scope.includes("calendar")), false);
   assert.equal(SILENT_AUTH_MS <= 5000, true);
   const now = Date.parse("2026-12-14T00:00:00Z");
@@ -2665,6 +2679,14 @@ test("새 사진은 링크 공개 없이 관리자만 읽고 축소본으로도 
     ],
     uploaderEmail: "Teacher@School.kr",
   }), ["admin@school.kr", "co@school.kr"]);
+  assert.deepEqual(photoReaderEmails({
+    adminEmail: "safety.admin@gmail.com",
+    people: [
+      { email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr", coAdmin: false },
+      { email: "co@school.kr", altEmail: "co.personal@gmail.com", coAdmin: true },
+    ],
+    uploaderEmail: "teacher@gmail.com",
+  }).sort(), ["co.personal@gmail.com", "co@school.kr", "kim@hyunduk-e.goept.kr", "safety.admin@gmail.com"]);
   assert.equal(photoNeedsDriveFetch("", "guide/1.1.1-1.webp"), false);
   assert.equal(photoNeedsDriveFetch("ph", "data:image/jpeg;base64,aa"), false);
   assert.equal(photoNeedsDriveFetch("file", "https://drive.google.com/thumbnail?id=file&sz=w1280"), true);
@@ -2846,5 +2868,65 @@ test("구글 닉네임 대신 학교 실명을 고른다", () => {
     "박서준",
   );
   assert.equal(places[0]?.owner, "박서준");
+  const deputyPlaces = renameOwnerByEmail(
+    [{ owner: "김민지", ownerEmail: "kim@school.kr", deputy: "배틀쿠르즈", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(deputyPlaces[0]?.deputy, "박서준");
+});
+
+test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
+  const people = [
+    { name: "김민지", email: "safety.admin@gmail.com", altEmail: "kim@hyunduk-e.goept.kr" },
+  ];
+  assert.equal(staffNameForEmail(people, "kim@hyunduk-e.goept.kr"), "김민지");
+  assert.equal(personHasEmail(people[0], "KIM@HYUNDUK-E.GOEPT.KR"), true);
+  const linked = withAltEmail({ name: "이하은", email: "lee@happy.school.kr" }, "lee.home@gmail.com");
+  assert.equal(linked.altEmail, "lee.home@gmail.com");
+  const schoolLogin = resolveSchoolIdentity({
+    email: "kim@hyunduk-e.goept.kr",
+    googleName: "김민지",
+    people,
+    savedName: "",
+    personalAccount: false,
+  });
+  assert.equal(schoolLogin.name, "김민지");
+  assert.equal(schoolLogin.needsRealName, false);
+  const personalLogin = resolveSchoolIdentity({
+    email: "safety.admin@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(personalLogin.name, "김민지");
+  assert.equal(personalLogin.needsRealName, false);
+  assert.match(explainShareFailure("lee@gmail.com", new Error("shareOutNotAllowed")), /외부 공유/);
+
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "계정초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const loaded = await loadSchool(api, connection.spreadsheetId);
+  const admin = loaded.people.find((person) => person.email === "safety.admin@gmail.com");
+  assert.ok(admin);
+  await savePeople(api, connection.spreadsheetId, [{ ...admin!, altEmail: "kim@hyunduk-e.goept.kr" }]);
+  const again = await loadSchool(api, connection.spreadsheetId);
+  assert.equal(again.people.find((person) => person.email === "safety.admin@gmail.com")?.altEmail, "kim@hyunduk-e.goept.kr");
+  const joined = await rememberStaff(api, connection.spreadsheetId, {
+    name: "김민지",
+    email: "kim@hyunduk-e.goept.kr",
+    fields: "",
+    notify: true,
+    phone: "",
+    coAdmin: false,
+    pinHash: "",
+  });
+  assert.equal(joined.filter((person) => person.name === "김민지").length, 1);
+  assert.equal(joined.find((person) => person.email === "safety.admin@gmail.com")?.altEmail, "kim@hyunduk-e.goept.kr");
 });
 

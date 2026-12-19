@@ -568,7 +568,7 @@ button.rounded-full.bg-primary {
 
 /* 모든 메뉴가 창 오른쪽 끝의 한 스크롤 칸을 씁니다. 내용은 그 안에서 가운데 둡니다. */
 @media (min-width: 900px) {
-  html, body { height: 100%; overflow: hidden; }
+  html, body { height: auto; min-height: 100%; overflow: auto; }
   .app { height: 100dvh; overflow: hidden; }
   .stage { min-width: 0; min-height: 0; overflow: hidden; }
   .stage > .wrap {

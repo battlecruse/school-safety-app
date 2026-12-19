@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Star } from "lucide-react";
 import { FieldMark } from "./field-mark";
+import { personHasEmail } from "@/lib/accounts";
 import { addDays, deputyActive, localDay, locText, placeCycle, todayStamp } from "@/lib/format";
 import { compressPhoto } from "@/lib/photo";
 import { commitScreen, goBack, historyTop, isApplyingHistory, subscribeScreen } from "@/lib/screen-history";
@@ -82,7 +83,7 @@ function ownerIndex(people: Person[], field: string, locId: string, locations: L
   const loc = locations.find((item) => item.id === locId);
   if (loc) {
     const email = (deputyActive(loc) ? loc.deputyEmail : loc.ownerEmail).toLowerCase();
-    const index = people.findIndex((person) => person.email && person.email.toLowerCase() === email);
+    const index = people.findIndex((person) => personHasEmail(person, email));
     if (index >= 0) return index;
   }
   const byField = people.findIndex((person) => person.fields.split(/[,·/\s]+/).includes(field));

@@ -53,12 +53,14 @@ export type AppModel = {
   clearError: () => void;
   clearNotice: () => void;
   login: () => Promise<void>;
+  switchAccount: () => Promise<void>;
   enterDemo: (kind: "gmail" | "workspace") => Promise<void>;
   leaveDemo: () => void;
   logout: () => void;
   disconnect: () => void;
   createSchool: (schoolName: string, pin: string, office?: string, realName?: string) => Promise<void>;
-  saveRealName: (name: string) => Promise<void>;
+  saveRealName: (name: string) => Promise<boolean>;
+  linkAltAccount: (email: string, personName?: string) => Promise<boolean>;
   needsRealName: boolean;
   googleName: string;
   openFound: (school: FoundSchool) => Promise<void>;

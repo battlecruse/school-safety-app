@@ -28,7 +28,7 @@ declare global {
               expires_in?: number;
               scope?: string;
             }) => void;
-          }) => { requestAccessToken: (options: { prompt: "" | "consent"; hint?: string; login_hint?: string }) => void };
+          }) => { requestAccessToken: (options: { prompt: "" | "consent" | "select_account"; hint?: string; login_hint?: string }) => void };
           hasGrantedAllScopes?: (
             tokenResponse: { access_token?: string; scope?: string },
             firstScope: string,
@@ -43,6 +43,7 @@ declare global {
         DocsView: new (viewId: string) => {
           setMimeTypes: (types: string) => unknown;
           setSelectFolderEnabled: (enabled: boolean) => unknown;
+          setOwnedByMe?: (owned: boolean) => unknown;
         };
         PickerBuilder: new () => {
           setAppId: (id: string) => GooglePickerBuilder;

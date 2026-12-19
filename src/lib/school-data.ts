@@ -3,6 +3,7 @@ import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { faultFieldName } from "./fault-field";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
+import { explainShareFailure, personHasEmail } from "./accounts";
 import { photoReaderEmails, sharePhotoReaders } from "./photo-access";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
@@ -80,7 +81,7 @@ const LOC_HEADERS = [
 ];
 const LOC_COL = "S";
 const MENU_HEADERS = ["분야", "번호", "항목", "사용"];
-const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시"];
+const PEOPLE_HEADERS = ["이름", "이메일", "담당분야", "알림받기", "연락처", "공동관리자", "PIN해시", "다른이메일"];
 const RECORD_HEADERS = [
   "기록ID",
   "등록일시",
@@ -319,6 +320,7 @@ function personRow(person: Person): string[] {
     person.phone,
     person.coAdmin ? "Y" : "",
     person.pinHash,
+    person.altEmail || "",
   ];
 }
 
@@ -333,6 +335,7 @@ function parsePeople(rows: string[][]): Person[] {
       phone: cell(row, 4),
       coAdmin: isYes(cell(row, 5)),
       pinHash: cell(row, 6),
+      altEmail: cell(row, 7).toLowerCase(),
     }));
 }
 
@@ -443,7 +446,7 @@ export async function loadSchool(api: Api, spreadsheetId: string): Promise<Schoo
       rangeFor(SHEET_SETTINGS, "A:C"),
       rangeFor(SHEET_LOCATIONS, `A:${LOC_COL}`),
       rangeFor(SHEET_MENU, "A:D"),
-      rangeFor(SHEET_PEOPLE, "A:G"),
+      rangeFor(SHEET_PEOPLE, "A:H"),
       rangeFor(SHEET_RECORDS, `A:${RECORD_COL}`),
       rangeFor(SHEET_LEGAL, "A:H"),
     ])),
@@ -722,7 +725,7 @@ export async function saveLocations(api: Api, spreadsheetId: string, locations: 
 }
 
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
-  await putChangedRows(api, spreadsheetId, SHEET_PEOPLE, "G", PEOPLE_HEADERS, people.map(personRow), (row) => (row[1] || row[0] || "").toLowerCase());
+  await putChangedRows(api, spreadsheetId, SHEET_PEOPLE, "H", PEOPLE_HEADERS, people.map(personRow), (row) => (row[1] || row[0] || "").toLowerCase());
 }
 
 export async function saveRecords(api: Api, spreadsheetId: string, records: Fault[]) {
@@ -839,9 +842,9 @@ async function writeMonth(api: Api, spreadsheetId: string) {
 export async function rememberStaff(api: Api, spreadsheetId: string, person: Person) {
   const snapshot = await loadSchool(api, spreadsheetId);
   const email = person.email.toLowerCase();
-  const exists = snapshot.people.some((row) => row.email === email);
+  const exists = snapshot.people.some((row) => personHasEmail(row, email));
   const next = exists
-    ? snapshot.people.map((row) => (row.email === email ? { ...row, name: person.name || row.name, email } : row))
+    ? snapshot.people.map((row) => (personHasEmail(row, email) ? { ...row, name: person.name || row.name } : row))
     : [...snapshot.people, { ...person, email, coAdmin: false, pinHash: "" }];
   await savePeople(api, spreadsheetId, next);
   return next;
@@ -911,7 +914,7 @@ export async function createSchoolBundle(
       { range: rangeFor(SHEET_SETTINGS, `A1:C${settingsRows(settings).length}`), values: settingsRows(settings) },
       { range: rangeFor(SHEET_LOCATIONS, `A1:${LOC_COL}${locations.length + 1}`), values: [LOC_HEADERS, ...locations.map(locRow)] },
       { range: rangeFor(SHEET_MENU, `A1:D${menu.length + 1}`), values: [MENU_HEADERS, ...menu.map(menuRow)] },
-      { range: rangeFor(SHEET_PEOPLE, "A1:G2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
+      { range: rangeFor(SHEET_PEOPLE, "A1:H2"), values: [PEOPLE_HEADERS, ...people.map(personRow)] },
       { range: rangeFor(SHEET_RECORDS, `A1:${RECORD_COL}1`), values: [RECORD_HEADERS] },
       { range: rangeFor(SHEET_MONTH, "A1:I1"), values: [MONTH_HEADERS] },
       { range: rangeFor(SHEET_LEGAL, `A1:H${legal.length + 1}`), values: [LEGAL_HEADERS, ...legal.map(legalRow)] },
@@ -977,7 +980,7 @@ export async function shareWithEmails(api: Api, connection: Connection, emails: 
         await shareOne(api, id, { type: "user", role: "writer", emailAddress: email }, true);
       } catch (error) {
         const message = error instanceof Error ? error.message : "공유 실패";
-        errors.push(`${email}: ${message}`);
+        errors.push(explainShareFailure(email, error instanceof Error ? error : new Error(message)));
       }
     }
   }
@@ -1119,7 +1122,7 @@ export async function copySchool(
       coAdmin: false,
       pinHash: "",
     },
-    ...old.people.filter((row) => row.email !== admin.email.toLowerCase()),
+    ...old.people.filter((row) => !personHasEmail(row, admin.email)),
   ]);
   const readers = photoReaderEmails({
     adminEmail: old.settings.adminEmail,

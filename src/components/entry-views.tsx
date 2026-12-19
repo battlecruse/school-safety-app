@@ -65,6 +65,9 @@ export function WelcomeView() {
       <p className="mt-2 text-sm leading-6 text-muted-foreground">
         내 장소를 점검하고, 고장을 사진과 함께 신고합니다. 데이터는 학교 관리자의 구글 드라이브에만 저장되고, 이 앱 서버에는 남지 않습니다.
       </p>
+      <p className="mt-2 text-sm leading-6 text-muted-foreground">
+        개인 지메일과 학교 구글 계정 모두 로그인할 수 있습니다. 로그인할 때 계정을 고르면 됩니다.
+      </p>
       <div className="mt-8 space-y-3">
         <Button className="w-full" size="lg" onClick={() => void app.login()} disabled={Boolean(app.busy)}>
           구글로 로그인
@@ -123,6 +126,9 @@ export function ChooseView() {
         </Button>
         <Button className="w-full" variant="secondary" onClick={() => app.go("join")}>
           초대받아 참여
+        </Button>
+        <Button className="w-full" variant="outline" disabled={Boolean(app.busy)} onClick={() => void app.switchAccount()}>
+          다른 계정으로 로그인
         </Button>
         {app.hasInvite ? null : (
           <Button className="w-full" variant="outline" onClick={() => app.go("handover")}>
@@ -222,8 +228,8 @@ export function JoinView() {
       </button>
       <h1 className="mt-3 text-xl font-semibold">초대받아 참여</h1>
       <ol className="mt-3 list-decimal space-y-2 pl-5 text-sm leading-6 text-muted-foreground">
-        <li>관리자가 내 구글 계정을 편집자로 초대합니다. 개인 구글 계정 관리자는 학교 전체 공유 대신 계정으로 초대합니다.</li>
-        <li>점검 시트를 한 번만 고릅니다. 사진 폴더는 고르지 않습니다.</li>
+        <li>관리자가 내 구글 계정을 편집자로 초대합니다. 개인 지메일과 학교 계정을 둘 다 쓰면 두 주소를 모두 초대합니다.</li>
+        <li>점검 시트를 한 번만 고릅니다. 공유받은 파일은 ‘공유문서함’에서 고를 수 있습니다. 사진 폴더는 고르지 않습니다.</li>
         <li>내가 찍은 사진은 내 드라이브의 안전점검사진 폴더에 저장되고, 관리자 시트에 연결됩니다.</li>
       </ol>
       {app.hasInvite ? <p className="mt-4 text-sm">초대 링크를 확인했습니다. 아래 버튼으로 연결하세요.</p> : null}
