@@ -2849,6 +2849,15 @@ test("구글 닉네임 대신 학교 실명을 고른다", () => {
   });
   assert.equal(saved.name, "이하은");
   assert.equal(saved.needsRealName, false);
+  const savedRoster = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "김민지",
+    personalAccount: true,
+  });
+  assert.equal(savedRoster.name, "");
+  assert.equal(savedRoster.needsRealName, true);
 
   const workspaceSame = resolveSchoolIdentity({
     email: "nick@gmail.com",

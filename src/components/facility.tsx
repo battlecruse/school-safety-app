@@ -265,9 +265,11 @@ export function Facility() {
       ) : null}
         {app.needsRealName ? (
           <section className="card">
-            <h2 className="text-lg font-semibold">실명을 적어 주세요</h2>
-            <p className="note">구글 계정 이름{app.googleName ? ` (${app.googleName})` : ""}은 학교 기록에 쓰지 않습니다. 담당자 명단의 실명이나, 직접 적은 실명을 씁니다.</p>
-            <Button className="mt-3" onClick={() => setNameOpen(true)}>실명 적기</Button>
+            <h2 className="text-lg font-semibold">{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명을 적어 주세요" : "이름을 확인해 주세요"}</h2>
+            <p className="note">{app.people.some((person) => personHasEmail(person, app.user?.email || ""))
+              ? `구글 계정 이름${app.googleName ? ` (${app.googleName})` : ""}은 학교 기록에 쓰지 않습니다. 담당자 명단의 실명이나, 직접 적은 실명을 씁니다.`
+              : "명단에 있는 선생님이면 이름을 고르고 연락처 뒤 4자리나 PIN으로 확인해 주세요. 명단에 없으면 실명을 적어 주세요. 구글 계정 이름은 학교 기록에 쓰지 않습니다."}</p>
+            <Button className="mt-3" onClick={() => setNameOpen(true)}>{app.people.some((person) => personHasEmail(person, app.user?.email || "")) ? "실명 적기" : "이름 확인하기"}</Button>
           </section>
         ) : !app.checkerName && !app.adminMode ? (
           <NameGate onPick={() => setNameOpen(true)} />
@@ -528,7 +530,7 @@ function RealNameCard() {
         type="button"
         onClick={() => {
           void app.saveRealName(realName).then((ok) => {
-            if (!ok) setMsg("실명을 저장하지 못했습니다.");
+            if (!ok) setMsg("명단에 같은 이름이 있으면 이름 고르기에서 연락처나 PIN으로 확인해 주세요.");
           }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
         }}
       >
@@ -574,12 +576,44 @@ function AltAccountCard() {
 function NamePick({ onDone }: { onDone: () => void }) {
   const app = useApp();
   const [name, setName] = useState(app.checkerName);
+  const [pickedEmail, setPickedEmail] = useState("");
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
   const [realName, setRealName] = useState("");
   const people = app.people.filter((p) => p.name);
   const pinMode = app.settings?.authMode === "pin";
-  if (app.needsRealName) {
+  const linked = Boolean(app.user?.email && app.people.some((person) => personHasEmail(person, app.user?.email || "")));
+  const pointToRoster = (typed: string) => {
+    const real = typed.replace(/\s+/g, " ").trim();
+    const hits = people.filter((person) => person.name === real);
+    if (!hits.length) return false;
+    if (hits.length === 1) {
+      setName(hits[0].name);
+      setPickedEmail(hits[0].email);
+      setMsg("명단에 같은 이름이 있습니다. 위에서 이름을 고르고 연락처 뒤 4자리나 PIN으로 확인해 주세요.");
+    } else {
+      setMsg("같은 이름이 여러 명입니다. 위에서 이메일까지 보고 내 이름을 고른 뒤 확인해 주세요.");
+    }
+    return true;
+  };
+  const finishVerified = async (person: Person) => {
+    const signedIn = app.user?.email || "";
+    const alreadyLinked = Boolean(signedIn && app.people.some((row) => personHasEmail(row, signedIn)));
+    if (signedIn && !alreadyLinked) {
+      if (!canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
+        setMsg("관리자와 공동관리자 계정은 관리자가 초대한 뒤에 연결됩니다.");
+        return;
+      }
+      const linkedNow = await app.linkVerifiedLogin(person.email);
+      if (!linkedNow) {
+        setMsg("계정을 연결하지 못했습니다.");
+        return;
+      }
+    }
+    app.setChecker(person.name);
+    onDone();
+  };
+  if (app.needsRealName && linked) {
     return (
       <div>
         <p className="text-muted-foreground">점검 기록과 이름 고르기에는 학교 서류에 쓸 실명을 씁니다. 구글 계정 이름은 쓰지 않아요.</p>
@@ -594,7 +628,7 @@ function NamePick({ onDone }: { onDone: () => void }) {
         <Button
           className="mt-3 w-full"
           onClick={() => {
-            void app.saveRealName(realName).then((ok) => { if (ok) onDone(); }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+            void app.saveRealName(realName).then((ok) => { if (ok) onDone(); else setMsg("실명을 저장하지 못했습니다."); }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
           }}
         >
           실명 저장하고 계속하기
@@ -604,21 +638,37 @@ function NamePick({ onDone }: { onDone: () => void }) {
   }
   return (
     <div>
-      <p className="text-muted-foreground">한 번 확인하면 이 기기에서 30일 동안 기억해요. 이름은 학교 명단의 실명입니다.</p>
+      <p className="text-muted-foreground">{app.needsRealName ? "명단에 있으면 이름을 고르고 확인해 주세요. 명단에 없으면 아래에 실명을 적어 주세요." : "한 번 확인하면 이 기기에서 30일 동안 기억해요. 이름은 학교 명단의 실명입니다."}</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {people.map((p) => (
-          <button key={p.name} className={`chip${name === p.name ? " on" : ""}`} type="button" onClick={() => setName(p.name)}>
-            {p.name}
+          <button key={`${p.email}|${p.name}`} className={`chip${pickedEmail === p.email && name === p.name ? " on" : ""}`} type="button" onClick={() => { setName(p.name); setPickedEmail(p.email); setMsg(""); }}>
+            {people.filter((row) => row.name === p.name).length > 1 ? `${p.name} · ${p.email || "계정 없음"}` : p.name}
           </button>
         ))}
       </div>
-      <RealNameCard />
+      {app.needsRealName ? (
+        <div className="mt-3">
+          <Field label="명단에 없으면 실명">
+            <Input maxLength={40} value={realName} placeholder="예: 김민지" aria-label="실명" onChange={(e) => setRealName(e.target.value)} />
+          </Field>
+          <button
+            className="btn ghost mt-2"
+            type="button"
+            onClick={() => {
+              if (pointToRoster(realName)) return;
+              void app.saveRealName(realName).then((ok) => { if (ok) onDone(); else setMsg("실명을 저장하지 못했습니다."); }).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+            }}
+          >
+            실명 저장하고 계속하기
+          </button>
+        </div>
+      ) : <RealNameCard />}
       <Input className="mt-3" inputMode="numeric" maxLength={4} placeholder={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} aria-label={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} />
       {msg ? <p className="mt-2 text-destructive">{msg}</p> : null}
       <Button
         className="mt-3 w-full"
         onClick={() => {
-          const person = people.find((p) => p.name === name);
+          const person = people.find((p) => p.email === pickedEmail && p.name === name) || people.find((p) => p.name === name && people.filter((row) => row.name === name).length === 1);
           if (!person) return setMsg("내 이름을 눌러 주세요");
           if (!/^\d{4}$/.test(code)) return setMsg("숫자 4자리를 넣어 주세요");
           const ok = pinMode ? false : (Boolean(person.phone) && phoneTail(person.phone) === code) || (!person.phone && code === "1234");
@@ -626,21 +676,20 @@ function NamePick({ onDone }: { onDone: () => void }) {
           if (!ok && pinMode) {
             void verifyPin(person, code, app.demo ? "demo" : app.connection?.spreadsheetId || "").then((good) => {
               if (!good) setMsg("개인 PIN이 맞지 않아요");
+              else if (person.pinHash) void finishVerified(person);
               else {
                 app.setChecker(person.name);
-                if (person.pinHash && app.user?.email && !personHasEmail(person, app.user.email) && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
-                  void app.linkVerifiedLogin(person.name);
-                }
                 onDone();
               }
             });
             return;
           }
           if (!ok) return setMsg(pinMode ? "개인 PIN이 맞지 않아요" : "연락처 뒤 4자리가 맞지 않아요");
-          app.setChecker(person.name);
-          if (proven && app.user?.email && !personHasEmail(person, app.user.email) && canAttachLoginEmail(person, app.settings?.adminEmail || "")) {
-            void app.linkVerifiedLogin(person.name);
+          if (proven) {
+            void finishVerified(person);
+            return;
           }
+          app.setChecker(person.name);
           onDone();
         }}
       >

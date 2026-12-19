@@ -84,6 +84,8 @@ export function resolveSchoolIdentity(input: {
     return { name: sheet, source: "sheet", needsRealName: Boolean(input.personalAccount && sameAsGoogle && !confirmed), googleName };
   }
   if (saved && isUsableRealName(saved)) {
+    const rosterHit = input.people.some((person) => cleanRealName(person.name) === saved);
+    if (rosterHit) return { name: "", source: "none", needsRealName: true, googleName };
     return { name: saved, source: "saved", needsRealName: false, googleName };
   }
   return { name: "", source: googleName ? "google" : "none", needsRealName: true, googleName };

@@ -579,12 +579,15 @@ function useSchoolApp(): AppModel {
         const built = await buildDemo(params.get("account") === "workspace" ? "workspace" : "gmail");
         const staffPreview = params.get("as") === "staff";
         const emptyPreview = params.get("as") === "empty";
+        const guestPreview = params.get("as") === "guest";
         const demoAdmin = demoUserForQuery(built.user, params);
         const demoUser = emptyPreview
           ? { email: "gwangyoung@example.com", name: "이광영", hd: "happy.school.kr" }
           : staffPreview
             ? { email: "lee@happy.school.kr", name: "이하은", hd: "happy.school.kr" }
-            : demoAdmin;
+            : guestPreview
+              ? { email: "new.teacher@gmail.com", name: "배틀쿠르즈", hd: "" }
+              : demoAdmin;
         const nick = params.get("demoGoogleName")?.trim() || "";
         const namedUser = nick ? { ...demoUser, name: nick } : demoUser;
         const snapshot = nick && params.get("demoNickSheet") === "1"
@@ -1089,6 +1092,13 @@ function useSchoolApp(): AppModel {
         setError("실명을 두 글자 이상 적어 주세요. 이메일 주소는 이름으로 쓰지 않습니다.");
         return false;
       }
+      const profileNow = bag.current.user;
+      const previousNow = profileNow ? staffNameForEmail(bag.current.people, profileNow.email) : "";
+      const sameNameNow = bag.current.people.filter((person) => person.name === real);
+      if (profileNow && !previousNow && sameNameNow.length > 0) {
+        setError("명단에 같은 이름이 있습니다. 이름 고르기에서 연락처 뒤 4자리나 PIN으로 확인한 뒤 이 계정을 연결해 주세요.");
+        return false;
+      }
       const ok = await guard("실명을 저장하는 중", async () => {
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 로그인해 주세요.");
@@ -1097,12 +1107,6 @@ function useSchoolApp(): AppModel {
           await ensureFresh(token);
         }
         const previous = staffNameForEmail(bag.current.people, profile.email);
-        const sameName = bag.current.people.filter((person) => person.name === real);
-        if (!previous && sameName.length === 1) {
-          try { writeSavedRealName(localStorage, profile.email, real); } catch { /* 이 기기에 남기지 못해도 이름 고르기는 이어 갑니다. */ }
-          setNotice("명단에 같은 이름이 있습니다. 이름 고르기에서 연락처 뒤 4자리나 PIN으로 확인하면 이 계정이 연결됩니다.");
-          return;
-        }
         let peopleNext = previous
           ? renameStaffByEmail(bag.current.people, profile.email, real)
           : [...bag.current.people, { name: real, email: profile.email.toLowerCase(), fields: "", notify: true, phone: "", coAdmin: false, pinHash: "" }];
@@ -1153,9 +1157,10 @@ function useSchoolApp(): AppModel {
         const admin = adminRef.current || isSchoolOwner(profile.email, bag.current.settings?.adminEmail || "", bag.current.people);
         if (!mine && !admin) throw new Error("이름 고르기에서 연락처나 PIN으로 확인한 뒤에 계정을 연결할 수 있습니다.");
         const targetName = (personName || mine?.name || "").trim();
-        const target = bag.current.people.find((person) => person.name === targetName);
-        if (!target) throw new Error("연결할 선생님을 명단에서 찾지 못했습니다.");
-        if (!admin && mine && target.name !== mine.name) throw new Error("지금 로그인한 계정의 선생님에게만 다른 계정을 연결할 수 있습니다.");
+        const matches = bag.current.people.filter((person) => person.name === targetName);
+        if (matches.length !== 1) throw new Error(matches.length ? "같은 이름이 여러 명입니다. 관리자가 계정을 연결해 주세요." : "연결할 선생님을 명단에서 찾지 못했습니다.");
+        const target = matches[0];
+        if (!admin && mine && target.email !== mine.email) throw new Error("지금 로그인한 계정의 선생님에게만 다른 계정을 연결할 수 있습니다.");
         if (!admin && !canAttachLoginEmail(target, bag.current.settings?.adminEmail || "")) {
           throw new Error("관리자와 공동관리자 계정은 관리자가 초대한 주소만 연결됩니다.");
         }
@@ -1169,7 +1174,7 @@ function useSchoolApp(): AppModel {
           const token = await apiToken(false);
           await ensureFresh(token);
         }
-        const next = bag.current.people.map((person) => (person.name === target.name ? withAltEmail(person, key) : person));
+        const next = bag.current.people.map((person) => (person.email === target.email && person.name === target.name ? withAltEmail(person, key) : person));
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);
@@ -1183,24 +1188,26 @@ function useSchoolApp(): AppModel {
         setNotice(`${key} 계정을 ${target.name} 선생님에게 연결했습니다. 이 계정으로 로그인해도 같은 실명으로 점검합니다.`);
       });
     },
-    linkVerifiedLogin: async (personName) => {
+    linkVerifiedLogin: async (personEmail) => {
       return guard("계정을 연결하는 중", async () => {
         const profile = bag.current.user;
         if (!profile) throw new Error("먼저 로그인해 주세요.");
-        const target = bag.current.people.find((person) => person.name === personName);
-        if (!target) throw new Error("연결할 선생님을 명단에서 찾지 못했습니다.");
+        const key = personEmail.trim().toLowerCase();
+        const matches = bag.current.people.filter((person) => person.email.trim().toLowerCase() === key);
+        if (matches.length !== 1) throw new Error("연결할 선생님을 명단에서 한 명으로 찾지 못했습니다.");
+        const target = matches[0];
         if (!canAttachLoginEmail(target, bag.current.settings?.adminEmail || "")) {
           setNotice("관리자와 공동관리자의 다른 계정은 관리자가 초대한 뒤에 연결됩니다.");
           return;
         }
         const taken = findPersonByEmail(bag.current.people, profile.email);
-        if (taken && taken.name !== target.name) throw new Error("이 계정은 이미 다른 선생님에게 연결되어 있습니다.");
+        if (taken && taken.email !== target.email) throw new Error("이 계정은 이미 다른 선생님에게 연결되어 있습니다.");
         if (personHasEmail(target, profile.email)) return;
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await ensureFresh(token);
         }
-        const next = bag.current.people.map((person) => (person.name === target.name ? withAltEmail(person, profile.email) : person));
+        const next = bag.current.people.map((person) => (person.email === target.email && person.name === target.name ? withAltEmail(person, profile.email) : person));
         if (!bag.current.demo && bag.current.connection) {
           const token = await apiToken(false);
           await savePeople({ token }, bag.current.connection.spreadsheetId, next);
