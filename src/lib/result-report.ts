@@ -389,27 +389,29 @@ const SPARSE = [
 const CSS = [
   `/*__FONTS__*/@font-face{font-family:"Noto Sans KR";src:url("__FONT__") format("woff2");font-weight:400;font-style:normal}`,
   `@font-face{font-family:"Noto Sans KR";src:url("__FONT__") format("woff2");font-weight:700;font-style:normal}`,
-  `.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:10pt;color:#1f2937;background:#fff;width:794px;box-sizing:border-box;padding:20px 24px 10px}`,
-  `.report-pdf-sheet h1{font-size:16pt;line-height:1.55;margin:8px 0 6px;padding:0 0 2px;color:#16324f;letter-spacing:-.3px;text-align:center}`,
-  `.report-pdf-sheet .kicker{margin:8px 0 0;font-size:9pt;font-weight:700;letter-spacing:.08em;color:#1b6f8a;text-align:center;line-height:1.5}`,
-  `.report-pdf-sheet .school{display:block;margin:0 0 8px;padding:2px 0 8px;line-height:1.8;text-align:center;font-size:11pt;font-weight:700;color:#16324f}`,
-  `.report-pdf-sheet .bar{height:3px;background:#1b6f8a;margin:0}`,
-  `.report-pdf-sheet .meta{margin:8px 0 0;color:#334155;font-size:9.5pt;line-height:1.7;text-align:center}`,
-  `.report-pdf-sheet h2{font-size:11.5pt;color:#16324f;margin:11px 0 5px;padding:0;border:0;break-after:avoid;page-break-after:avoid}`,
+  `@page{size:A4;margin:16mm 14mm}`,
+  `.report-pdf-sheet{font-family:"Noto Sans KR","Malgun Gothic",sans-serif;font-size:10pt;color:#1c2430;background:#fff;width:794px;box-sizing:border-box;padding:18px 22px 12px}`,
+  `.report-pdf-sheet h1{font-size:16pt;line-height:1.45;margin:10px 0 8px;padding:0 0 2px;color:#1a334d;letter-spacing:-.3px;text-align:center}`,
+  `.report-pdf-sheet .kicker{margin:8px 0 0;font-size:9pt;font-weight:700;letter-spacing:.08em;color:#1f4b7a;text-align:center;line-height:1.5}`,
+  `.report-pdf-sheet .school{display:block;margin:0 0 8px;padding:2px 0 8px;line-height:1.8;text-align:center;font-size:11pt;font-weight:700;color:#1a334d}`,
+  `.report-pdf-sheet .bar{height:2px;background:#1f4b7a;margin:0}`,
+  `.report-pdf-sheet .meta{margin:8px 0 0;color:#3e4c5c;font-size:9.5pt;line-height:1.7;text-align:center}`,
+  `.report-pdf-sheet h2{font-size:12pt;color:#1a334d;margin:14px 0 6px;padding:0;border:0;break-after:avoid;page-break-after:avoid}`,
   `.report-pdf-sheet h2 .sq{display:inline-block;width:8px;height:8px;border:1.5px solid #1b6f8a;margin:0 6px 1px 0;vertical-align:middle}`,
   `.report-pdf-sheet table{border-collapse:collapse;width:100%;margin:0 0 6px;border:1px solid #c5d2e0}`,
-  `.report-pdf-sheet th,.report-pdf-sheet td{border:1px solid #d5deea;padding:5px 6px 7px;font-size:8.5pt;text-align:left;vertical-align:top;word-break:keep-all;line-height:1.45}`,
-  `.report-pdf-sheet th{background:#e4edf5;color:#16324f;font-weight:700;text-align:center;border-color:#c5d2e0;padding-top:7px}`,
+  `.report-pdf-sheet th,.report-pdf-sheet td{border:1px solid #d5deea;padding:6px 6px 7px;font-size:9pt;text-align:left;vertical-align:top;word-break:keep-all;line-height:1.5}`,
+  `.report-pdf-sheet th{background:#e6eef6;color:#1a334d;font-weight:700;text-align:center;border-color:#c5d2e0;padding-top:7px}`,
+  `.report-pdf-sheet tr,.report-pdf-sheet .glance,.report-pdf-sheet .sheetpic,.report-pdf-sheet .cards{break-inside:avoid;page-break-inside:avoid}`,
   `.report-pdf-sheet .nw,.report-pdf-sheet .num{white-space:nowrap}`,
   `.report-pdf-sheet .num{text-align:center}`,
   `.report-pdf-sheet .cards{display:flex;gap:6px;margin:10px 0 0}`,
-  `.report-pdf-sheet .cards div{flex:1;border:1px solid #d5deea;border-top:3px solid #1e3a5f;border-radius:8px;text-align:center;padding:6px 2px;background:#fff}`,
-  `.report-pdf-sheet .cards b{display:block;font-size:15pt;line-height:1.1;color:#1e3a5f}`,
+  `.report-pdf-sheet .cards div{flex:1;border:1px solid #d5deea;border-top:3px solid #1f4b7a;border-radius:8px;text-align:center;padding:8px 2px;background:#fff}`,
+  `.report-pdf-sheet .cards b{display:block;font-size:15pt;line-height:1.1;color:#1a334d}`,
   `.report-pdf-sheet .cards span{font-size:8pt;color:#475569}`,
   `.report-pdf-sheet .cards .ok{border-top-color:#15803d}.report-pdf-sheet .cards .ok b{color:#15803d}`,
   `.report-pdf-sheet .cards .watch{border-top-color:#c2410c}.report-pdf-sheet .cards .watch b{color:#c2410c}`,
   `.report-pdf-sheet .cards .bad{border-top-color:#b91c1c}.report-pdf-sheet .cards .bad b{color:#b91c1c}`,
-  `.report-pdf-sheet .tally{margin:8px 0 2px;padding:7px 12px;background:#f4f7fb;border:1px solid #d5deea;border-radius:8px;font-size:8.5pt;line-height:1.55;color:#16324f}`,
+  `.report-pdf-sheet .tally{margin:8px 0 2px;padding:8px 12px;background:#f4f7fb;border:1px solid #d5deea;border-radius:8px;font-size:9pt;line-height:1.6;color:#1a334d}`,
   `.report-pdf-sheet .badge{display:inline-block;vertical-align:middle;border-radius:999px;padding:1px 7px 7px;font-weight:700;font-size:7.5pt;line-height:1.45;white-space:nowrap;border:1px solid transparent}`,
   `.report-pdf-sheet .badge.ok{color:#166534;background:#dcfce7;border:1px solid #166534}`,
   `.report-pdf-sheet .badge.watch{color:#9a3412;background:#ffedd5;border:1px dashed #9a3412}`,
@@ -426,12 +428,12 @@ const CSS = [
   `.report-pdf-sheet .chip.t{border-color:#c2410c;background:#fff7ed;color:#9a3412}`,
   `.report-pdf-sheet .chip.x{border-color:#b91c1c;background:#fef2f2;color:#991b1b}`,
   `.report-pdf-sheet .chip.b{color:#64748b;background:#f8fafc;border-color:#cbd5e1}`,
-  `.report-pdf-sheet table.finds td,.report-pdf-sheet table.help td{font-size:7.5pt}`,
+  `.report-pdf-sheet table.finds td,.report-pdf-sheet table.help td{font-size:8pt}`,
   `.report-pdf-sheet .pics{white-space:normal;line-height:1.1}`,
   `.report-pdf-sheet .pics figure{display:block;margin:0 0 2px;text-align:center;font-size:7pt;color:#64748b}`,
   `.report-pdf-sheet .pics img{width:28px;height:28px;object-fit:cover;border-radius:3px;border:1px solid #e2e8f0;display:block;margin:0 auto}`,
   `.report-pdf-sheet .sub{display:block;margin-top:2px;font-size:7pt;line-height:1.3;color:#64748b}`,
-  `.report-pdf-sheet .para{margin:0;font-size:9pt;line-height:1.6}`,
+  `.report-pdf-sheet .para{margin:0;font-size:10pt;line-height:1.65}`,
   `.report-pdf-sheet .note{margin:0 0 3px;font-size:9pt;line-height:1.55}`,
   `.report-pdf-sheet .legend{margin:8px 0 0;color:#475569;font-size:8pt;line-height:1.55}`,
   `.report-pdf-sheet .sheetpic{border:1px solid #c5d2e0;margin:0 0 8px}`,
@@ -440,7 +442,10 @@ const CSS = [
   `.report-pdf-sheet .pair td{width:50%;text-align:center;vertical-align:middle;padding:8px;border:0;border-top:1px solid #d5deea;font-size:8pt;color:#475569}`,
   `.report-pdf-sheet .pair img{width:240px;height:150px;object-fit:cover;border:1px solid #e2e8f0;display:block;margin:0 auto 4px}`,
   `.report-pdf-sheet .ph{display:block;width:240px;height:150px;margin:0 auto 4px;border:1px dashed #cbd5e1;background:#f8fafc;line-height:150px;color:#94a3b8}`,
-  `.report-pdf-sheet .gian p{margin:0;font-size:11pt;line-height:1.55;min-height:1.55em;white-space:pre-wrap}`,
+  `.report-pdf-sheet .gian{max-width:36em;margin:8px auto 0}`,
+  `.report-pdf-sheet .gian p{margin:0;font-size:12pt;line-height:1.85;min-height:1.85em;white-space:pre-wrap}`,
+  `.report-pdf-sheet .gian p[data-pdf-block="head"]{margin-top:.7em;font-weight:700}`,
+  `.report-pdf-sheet .gian p[data-pdf-block="head"]:first-child{margin-top:0}`,
 ].join("");
 
 export function reportPhotoSrc(url: string, origin: string) {
@@ -574,7 +579,7 @@ ${heading("미제출 장소")}<p class="para" data-pdf-block>${result.missed.len
 ${album ? `${heading("사진대지")}${album}` : ""}
 ${closing}
 ${heading("범례")}
-<p class="legend" data-pdf-block>◯ 상태 좋음/이상 없음 · △ 보통/관리자 확인 필요 · ✕ 결함/이상 있음</p>
+<p class="legend" data-pdf-block>◯ 이상 없음 · △ 확인 필요 · ✕ 결함 있음</p>
 </body></html>`;
 }
 

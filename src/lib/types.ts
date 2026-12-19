@@ -204,6 +204,8 @@ export const SHEET_MONTH = "월별점검현황";
 export const SHEET_LEGAL = "법정점검일정";
 export const SHEET_AUDIT = "관리기록";
 export const SHEET_CHECKS = "체크리스트";
+/** 점검 사진 축소본. 예전 시트에는 없고, 있을 때만 읽습니다. */
+export const SHEET_PREVIEWS = "사진보기";
 
 export function defaultSettings(partial: Partial<Settings> & Pick<Settings, "schoolName" | "adminEmail">): Settings {
   return {

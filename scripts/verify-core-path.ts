@@ -28,6 +28,10 @@ import { driveDownload, driveGet, driveList, driveUpdateMedia, driveUpload, expl
 import {
   browserDisconnectPlan,
   clearLoginHint,
+  clearToken,
+  dropLegacyAccessToken,
+  hasFreshAccessToken,
+  restoreStoredAccess,
   CONNECTION_KEY,
   demoUserForQuery,
   DRIVE_FILE_SCOPE,
@@ -59,7 +63,11 @@ import {
 } from "../src/lib/auth";
 import {
   appendRecord,
+  assertChecklistCurrent,
+  checklistFingerprint,
   checklistTabMissing,
+  checklistWriteDecision,
+  ChecklistConflictError,
   copySchool,
   createSchoolBundle,
   findSchools,
@@ -69,8 +77,10 @@ import {
   locationGuideArea,
   sheetOutage,
   rememberStaff,
+  saveChecklistEntry,
   saveChecklists,
   saveLegal,
+  STALE_MESSAGE,
   saveLocations,
   ensureChildFolder,
   saveRecords,
@@ -81,6 +91,7 @@ import {
   uploadPhoto,
 } from "../src/lib/school-data";
 import { applyCopiedChecklists, applyCopiedFiles, grantedRetryId, readHandoverResume, writeHandoverResume } from "../src/lib/photo-copy";
+import { loadPhotoPreview, photoNeedsDriveFetch, photoReaderEmails, previewUpsertPlan, savePhotoPreview } from "../src/lib/photo-access";
 import { blankLocation } from "../src/lib/school-data";
 import type { Checklist, Fault, Location } from "../src/lib/types";
 
@@ -413,7 +424,7 @@ test("드라이브에 폴더와 시트를 만들고 기록을 쓰고 다시 읽�
   await saveLocations(api, connection.spreadsheetId, [place]);
   const uploaded = await uploadPhoto(api, connection.photoFolderId, new Blob([new Uint8Array(32)], { type: "image/jpeg" }), "현관.jpg");
   assert.equal(files.get(uploaded.id)?.parents[0], connection.photoFolderId);
-  assert.ok(permissions.some((item) => item.fileId === uploaded.id && item.body.type === "anyone"));
+  assert.equal(permissions.some((item) => item.fileId === uploaded.id && item.body.type === "anyone"), false);
 
   const record: Fault = {
     id: "r1",
@@ -568,6 +579,10 @@ test("넘겨받기는 사진·증빙·보고서를 복사하고, 실패는 예�
   assert.equal(files.get(photo.id)?.trashed, false);
   assert.equal(JSON.stringify(files.get(photo.id)), sourcePhoto);
   assert.equal(files.get(first.beforeId)?.parents[0], handover.connection.photoFolderId);
+  assert.equal(permissions.some((item) => item.fileId === first.beforeId && item.body.type === "anyone"), false);
+  assert.ok(permissions.some((item) => item.fileId === first.beforeId && item.body.type === "user" && item.body.emailAddress === "old@school.kr"));
+  const handedPreview = await loadPhotoPreview(api, handover.connection.spreadsheetId, first.beforeId);
+  assert.equal(handedPreview?.size, 4);
   assert.equal(files.get(first.beforeId)?.appProperties.sourceId, photo.id);
   const evidenceCopy = [...files.values()].find((file) => file.appProperties.sourceId === evidence.id && !file.trashed);
   assert.ok(evidenceCopy);
@@ -2540,4 +2555,210 @@ test("데모 점검은 세션에 남았다가 다시 읽힌다", () => {
   assert.equal(read[0]?.locId, "L1");
   store.set("safety.demo.checklists", "[]");
   assert.equal(readDemoChecklists([{ id: "keep", locId: "L9", ym: "", checker: "", answers: [], fixNote: "", submittedAt: "", status: "임시" }]).length, 0);
+});
+
+test("점검 저장은 다른 장소의 최신 결과를 되돌리지 않고 같은 칸이 바뀌면 알린다", async () => {
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "동시저장초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const sheetId = connection.spreadsheetId;
+  const check = (id: string, locId: string, memo: string, extra: Partial<Checklist> = {}): Checklist => ({
+    id,
+    locId,
+    ym: "2026-12",
+    checker: "김민지",
+    answers: [{ itemId: "1.1.1", mark: "X", memo, photos: [{ id: `${id}-photo`, url: `https://drive.google.com/thumbnail?id=${id}-photo&sz=w1280` }] }],
+    fixNote: "",
+    submittedAt: "2026-12-04T00:00:00.000Z",
+    status: "제출",
+    ...extra,
+  });
+  const gym = check("gym", "L1", "체육관 처음");
+  const library = check("lib", "L2", "도서관 처음");
+  await saveChecklistEntry(api, sheetId, gym, null);
+  await saveChecklistEntry(api, sheetId, library, null);
+  const opened = await loadChecklists(api, sheetId);
+  const gymOpened = opened.find((row) => row.id === "gym");
+  const libraryOpened = opened.find((row) => row.id === "lib");
+  assert.ok(gymOpened && libraryOpened);
+  assert.equal(checklistFingerprint(gymOpened), checklistFingerprint(gym));
+  assert.equal(checklistFingerprint(libraryOpened), checklistFingerprint(library));
+
+  const libraryNext = { ...libraryOpened, checker: "박서준", answers: [{ ...libraryOpened.answers[0], memo: "도서관 최신" }] };
+  await saveChecklistEntry(api, sheetId, libraryNext, libraryOpened);
+  const gymNext = { ...gymOpened, checker: "이하은", answers: [{ ...gymOpened.answers[0], memo: "체육관 제출" }] };
+  const libraryBefore = books.get(sheetId)?.get("체크리스트")?.find((row) => row[0] === "lib")?.slice();
+  await saveChecklistEntry(api, sheetId, gymNext, gymOpened);
+  const libraryAfter = books.get(sheetId)?.get("체크리스트")?.find((row) => row[0] === "lib");
+  assert.deepEqual(libraryAfter, libraryBefore);
+  const mid = await loadChecklists(api, sheetId);
+  assert.equal(mid.find((row) => row.id === "lib")?.answers[0]?.memo, "도서관 최신");
+  assert.equal(mid.find((row) => row.id === "gym")?.answers[0]?.memo, "체육관 제출");
+  assert.equal(mid.find((row) => row.id === "gym")?.checker, "이하은");
+
+  await assert.rejects(
+    () => saveChecklistEntry(api, sheetId, { ...gymOpened, checker: "옛 기기" }, gymOpened),
+    (error: unknown) => error instanceof ChecklistConflictError && error.message === STALE_MESSAGE,
+  );
+  const kept = await loadChecklists(api, sheetId);
+  assert.equal(kept.find((row) => row.id === "gym")?.checker, "이하은");
+  assert.equal(kept.find((row) => row.id === "lib")?.answers[0]?.memo, "도서관 최신");
+  assert.equal(kept.filter((row) => row.locId === "L1" && row.ym === "2026-12" && !row.test).length, 1);
+
+  const january = check("gym-jan", "L1", "다른 달", { ym: "2026-11" });
+  await saveChecklistEntry(api, sheetId, january, null);
+  const trial = check("gym-test", "L1", "시험", { test: true });
+  await saveChecklistEntry(api, sheetId, trial, null);
+  const afterMore = await loadChecklists(api, sheetId);
+  assert.equal(afterMore.find((row) => row.id === "lib")?.answers[0]?.memo, "도서관 최신");
+  assert.equal(afterMore.find((row) => row.id === "gym-test")?.test, true);
+  assert.equal(afterMore.find((row) => row.id === "gym")?.answers[0]?.memo, "체육관 제출");
+
+  await assert.rejects(
+    () => assertChecklistCurrent(api, sheetId, { locId: "L2", ym: "2026-12", test: false }, libraryOpened),
+    (error: unknown) => error instanceof ChecklistConflictError,
+  );
+  const decision = checklistWriteDecision(null, afterMore, check("new-hall", "L9", "새 장소"));
+  assert.equal(decision.action, "write");
+  assert.equal(checklistWriteDecision(null, afterMore, check("dup", "L2", "덮어쓰기")).action, "conflict");
+  const twin = check("lib-dup", "L2", "도서관 중복");
+  await saveChecklists(api, sheetId, [twin]);
+  const withTwin = await loadChecklists(api, sheetId);
+  const libraryNow = withTwin.find((row) => row.id === "lib");
+  const twinNow = withTwin.find((row) => row.id === "lib-dup");
+  assert.ok(libraryNow && twinNow);
+  await assert.rejects(
+    () => saveChecklistEntry(api, sheetId, { ...libraryNow, checker: "한 줄만 알고 저장" }, libraryNow, [libraryNow.id]),
+    (error: unknown) => error instanceof ChecklistConflictError,
+  );
+  const keptTwin = await loadChecklists(api, sheetId);
+  assert.equal(keptTwin.find((row) => row.id === "lib-dup")?.answers[0]?.memo, "도서관 중복");
+  await saveChecklistEntry(
+    api,
+    sheetId,
+    { ...libraryNow, checker: "둘 다 보고 저장" },
+    libraryNow,
+    [libraryNow.id, twinNow.id],
+  );
+  const afterTwin = await loadChecklists(api, sheetId);
+  assert.equal(afterTwin.find((row) => row.id === "lib")?.checker, "둘 다 보고 저장");
+  assert.equal(afterTwin.find((row) => row.id === "lib-dup")?.answers[0]?.memo, "도서관 중복");
+  assert.equal(afterTwin.find((row) => row.id === "gym")?.answers[0]?.memo, "체육관 제출");
+
+  const appSource = readFileSync(new URL("../src/components/app.tsx", import.meta.url), "utf8");
+  const saveSlice = appSource.slice(appSource.indexOf("saveChecklist: async"), appSource.indexOf("trashOld:"));
+  assert.match(saveSlice, /saveChecklistEntry/);
+  assert.equal(saveSlice.includes("saveChecklists("), false);
+});
+
+test("새 사진은 링크 공개 없이 관리자만 읽고 축소본으로도 보인다", async () => {
+  assert.deepEqual(photoReaderEmails({
+    adminEmail: "Admin@School.kr",
+    people: [
+      { email: "co@school.kr", coAdmin: true },
+      { email: "teacher@school.kr", coAdmin: false },
+      { email: "admin@school.kr", coAdmin: true },
+    ],
+    uploaderEmail: "Teacher@School.kr",
+  }), ["admin@school.kr", "co@school.kr"]);
+  assert.equal(photoNeedsDriveFetch("", "guide/1.1.1-1.webp"), false);
+  assert.equal(photoNeedsDriveFetch("ph", "data:image/jpeg;base64,aa"), false);
+  assert.equal(photoNeedsDriveFetch("file", "https://drive.google.com/thumbnail?id=file&sz=w1280"), true);
+
+  const api = { token: "test-token", fetchImpl };
+  const connection = await createSchoolBundle(api, {
+    schoolName: "사진초등학교",
+    admin: { email: "safety.admin@gmail.com", name: "김민지" },
+    pin: "1357",
+  });
+  const uploaded = await uploadPhoto(
+    api,
+    connection.photoFolderId,
+    new Blob([new Uint8Array(32)], { type: "image/jpeg" }),
+    "현관.jpg",
+    ["safety.admin@gmail.com", "co@school.kr"],
+  );
+  const photoPerms = permissions.filter((item) => item.fileId === uploaded.id);
+  assert.equal(photoPerms.some((item) => item.body.type === "anyone"), false);
+  assert.deepEqual(
+    photoPerms.filter((item) => item.body.type === "user").map((item) => item.body.emailAddress).sort(),
+    ["co@school.kr", "safety.admin@gmail.com"],
+  );
+  await savePhotoPreview(api, connection.spreadsheetId, uploaded.id, btoa("hello-photo"));
+  await savePhotoPreview(api, connection.spreadsheetId, "other-photo", btoa("other"));
+  const preview = await loadPhotoPreview(api, connection.spreadsheetId, uploaded.id);
+  assert.equal(preview ? await preview.text() : "", "hello-photo");
+  const other = await loadPhotoPreview(api, connection.spreadsheetId, "other-photo");
+  assert.equal(other ? await other.text() : "", "other");
+  await savePhotoPreview(api, connection.spreadsheetId, uploaded.id, btoa("hello-photo-2"));
+  const updated = await loadPhotoPreview(api, connection.spreadsheetId, uploaded.id);
+  assert.equal(updated ? await updated.text() : "", "hello-photo-2");
+  const otherKept = await loadPhotoPreview(api, connection.spreadsheetId, "other-photo");
+  assert.equal(otherKept ? await otherKept.text() : "", "other");
+  assert.equal(await loadPhotoPreview(api, connection.spreadsheetId, "없는사진"), null);
+  const previewSheet = books.get(connection.spreadsheetId)?.get("사진보기");
+  assert.ok(previewSheet);
+  previewSheet.push(["later-photo", btoa("later")]);
+  assert.equal(await loadPhotoPreview(api, connection.spreadsheetId, "later-photo"), null);
+  const now = Date.now;
+  Date.now = () => now() + 3000;
+  try {
+    const later = await loadPhotoPreview(api, connection.spreadsheetId, "later-photo");
+    assert.equal(later ? await later.text() : "", "later");
+    const still = await loadPhotoPreview(api, connection.spreadsheetId, uploaded.id);
+    assert.equal(still ? await still.text() : "", "hello-photo-2");
+  } finally {
+    Date.now = now;
+  }
+  const plan = previewUpsertPlan([["파일ID", "데이터"], ["keep", "aaa"]], "new", "bbb");
+  assert.equal(plan.action, "append");
+  assert.deepEqual(plan.values, [["new", "bbb"]]);
+  const update = previewUpsertPlan([["파일ID", "데이터"], ["keep", "aaa"], ["old", "ccc"]], "moved", "ccc", "old");
+  assert.equal(update.action, "update");
+  assert.equal(update.action === "update" ? update.row : 0, 3);
+  await savePhotoPreview(api, connection.spreadsheetId, "too-big", "a".repeat(50000));
+  assert.equal(await loadPhotoPreview(api, connection.spreadsheetId, "too-big"), null);
+
+  const school = readFileSync(new URL("../src/lib/school-data.ts", import.meta.url), "utf8");
+  const copy = readFileSync(new URL("../src/lib/photo-copy.ts", import.meta.url), "utf8");
+  assert.equal(school.includes('type: "anyone"'), false);
+  assert.equal(copy.includes('type: "anyone"'), false);
+});
+
+test("접근 토큰은 localStorage에 남기지 않고 예전 값은 지운다", () => {
+  const localStore = new Map<string, string>([[TOKEN_STORE_KEY, JSON.stringify({ accessToken: "old-local", expiry: Date.now() + 600_000, drive: true })]]);
+  const sessionStore = new Map<string, string>();
+  const local = {
+    getItem: (key: string) => localStore.get(key) ?? null,
+    setItem: (key: string, value: string) => { localStore.set(key, value); },
+    removeItem: (key: string) => { localStore.delete(key); },
+  };
+  const session = {
+    getItem: (key: string) => sessionStore.get(key) ?? null,
+    setItem: (key: string, value: string) => { sessionStore.set(key, value); },
+    removeItem: (key: string) => { sessionStore.delete(key); },
+  };
+  Object.defineProperty(globalThis, "localStorage", { value: local, configurable: true });
+  Object.defineProperty(globalThis, "sessionStorage", { value: session, configurable: true });
+  dropLegacyAccessToken();
+  assert.equal(local.getItem(TOKEN_STORE_KEY), null);
+  local.setItem(TOKEN_STORE_KEY, JSON.stringify({ accessToken: "old-local", expiry: Date.now() + 600_000, drive: true }));
+  restoreStoredAccess();
+  assert.equal(local.getItem(TOKEN_STORE_KEY), null);
+  assert.equal(hasFreshAccessToken(), false);
+  session.setItem(TOKEN_STORE_KEY, JSON.stringify({ accessToken: "session-token", expiry: Date.now() + 10 * 60_000, drive: true }));
+  assert.equal(hasFreshAccessToken(), true);
+  assert.equal(local.getItem(TOKEN_STORE_KEY), null);
+  assert.match(session.getItem(TOKEN_STORE_KEY) || "", /session-token/);
+  const auth = readFileSync(new URL("../src/lib/auth.ts", import.meta.url), "utf8");
+  const stores = auth.slice(auth.indexOf("function tokenStorages"), auth.indexOf("function persistTokens"));
+  assert.equal(stores.includes("localStorage"), false);
+  assert.match(stores, /sessionStorage/);
+  clearToken();
+  assert.equal(hasFreshAccessToken(), false);
+  assert.equal(local.getItem(TOKEN_STORE_KEY), null);
+  assert.equal(session.getItem(TOKEN_STORE_KEY), null);
 });

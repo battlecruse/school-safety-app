@@ -6,11 +6,11 @@ import {
   driveGet,
   driveList,
   driveListAll,
-  drivePermission,
   driveUpdateMedia,
   driveUpload,
   type Fetcher,
 } from "./google-rest";
+import { ensureCopiedPhotoPreview, relocatePhotoPreviews, sharePhotoReaders } from "./photo-access";
 import {
   APP_MARKER,
   EVIDENCE_FOLDER_NAME,
@@ -39,6 +39,8 @@ export type CopyFailure = {
 export type CopyOptions = {
   onProgress?: (text: string) => void;
   requestFolderAccess?: () => Promise<string[]>;
+  /** 복사본을 볼 관리자 계정. 링크 공개는 하지 않습니다. */
+  readers?: string[];
 };
 
 export type CopyMap = {
@@ -231,7 +233,6 @@ async function uploadCopy(api: Api, folderId: string, bytes: Blob, name: string,
     },
     typed,
   );
-  await drivePermission(fetchOf(api), api.token, created.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
   return { id: created.id, url: fileUrl(created.id, name), name };
 }
 
@@ -245,7 +246,6 @@ async function tryCopy(api: Api, job: Job, folderId: string): Promise<Copied | n
       parents: [folderId],
       appProperties: props,
     });
-    await drivePermission(fetchOf(api), api.token, copied.id, { type: "anyone", role: "reader" }, false).catch(() => undefined);
     return { id: copied.id, url: fileUrl(copied.id, job.name), name: job.name };
   } catch {
     try {
@@ -518,12 +518,18 @@ export async function copySchoolFiles(
     return item;
   }
 
+  async function keepVisible(job: Job, made: Copied) {
+    if (job.dest !== "photos") return;
+    await ensureCopiedPhotoPreview(api, dest.spreadsheetId, made.id).catch(() => undefined);
+  }
+
   async function one(job: Job) {
     const known = map.copied[job.key];
     if (known?.id) {
       const still = await driveGet(fetchOf(api), api.token, known.id).catch(() => null);
       if (still?.id) {
         if (job.evidenceItem) await folderFor(job);
+        await keepVisible(job, known);
         return known;
       }
       delete map.copied[job.key];
@@ -533,13 +539,16 @@ export async function copySchoolFiles(
     if (existing) {
       map.copied[job.key] = existing;
       mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
+      await keepVisible(job, existing);
       return existing;
     }
     const made = await tryCopy(api, job, folderId);
     if (!made) return null;
+    await sharePhotoReaders(api, made.id, options?.readers || []);
     map.copied[job.key] = made;
     mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
     if (job.evidenceItem) folderByItem.set(job.evidenceItem, folderId);
+    await keepVisible(job, made);
     return made;
   }
 
@@ -580,6 +589,8 @@ export async function copySchoolFiles(
       if (sourceId) taken.add(sourceId);
       const made = sourceId ? await tryCopy(api, { ...job, sourceId }, await folderFor(job)) : await one(job);
       if (!made) continue;
+      if (sourceId) await sharePhotoReaders(api, made.id, options?.readers || []);
+      await keepVisible(job, made);
       map.copied[job.key] = made;
       mapFileId = await saveMap(api, dest.rootFolderId, map, mapFileId).catch(() => mapFileId);
       failed.delete(job.key);
@@ -593,6 +604,12 @@ export async function copySchoolFiles(
     jobs.filter((job) => job.dest === "evidence" && job.evidenceItem && copiedKeys.has(job.key)).map((job) => job.evidenceItem),
   );
   applied.legal = applied.legal.map((item) => (evidenceCopied.has(item.name) ? item : source.snapshot.legal.find((row) => row.name === item.name) || item));
+  await relocatePhotoPreviews(
+    api,
+    source.spreadsheetId || dest.spreadsheetId,
+    dest.spreadsheetId,
+    map.copied,
+  ).catch(() => undefined);
   return {
     records: applied.records,
     legal: applied.legal,

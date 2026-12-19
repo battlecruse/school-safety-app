@@ -177,18 +177,31 @@ let client: { requestAccessToken: (options: AccessTokenRequest) => void } | null
 let tokenRequest = 0;
 let pending: { id: number; resolve: (token: string) => void; reject: (error: Error) => void } | null = null;
 
+/** 예전 버전이 localStorage에 남긴 접근 토큰은 읽지 않고 지웁니다. */
+export function dropLegacyAccessToken(storage: { removeItem(key: string): void } | null = browserLocalStorage()) {
+  if (!storage) return;
+  try { storage.removeItem(TOKEN_STORE_KEY); } catch { /* 지울 수 없어도 토큰은 다시 저장하지 않습니다. */ }
+}
+
+function browserLocalStorage() {
+  try {
+    if (typeof localStorage === "undefined") return null;
+    return localStorage;
+  } catch {
+    return null;
+  }
+}
+
 function tokenStorages(): Array<{ getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }> {
   const found: Array<{ getItem(key: string): string | null; setItem(key: string, value: string): void; removeItem(key: string): void }> = [];
   try {
     if (typeof sessionStorage !== "undefined") found.push(sessionStorage);
   } catch { /* 저장소를 열 수 없으면 메모리만 씁니다. */ }
-  try {
-    if (typeof localStorage !== "undefined") found.push(localStorage);
-  } catch { /* 저장소를 열 수 없으면 메모리만 씁니다. */ }
   return found;
 }
 
 function persistTokens() {
+  dropLegacyAccessToken();
   const raw = JSON.stringify({ accessToken, expiry, drive: driveScopeGranted });
   for (const storage of tokenStorages()) {
     try {
@@ -199,6 +212,7 @@ function persistTokens() {
 }
 
 export function restoreStoredAccess(storages: Array<{ getItem(key: string): string | null }> = tokenStorages(), now = Date.now()) {
+  dropLegacyAccessToken();
   let current: StoredAccess = { accessToken, expiry };
   let drive = Boolean(accessToken && expiry > now + 60_000 && driveScopeGranted);
   for (const storage of storages) {
@@ -219,6 +233,8 @@ export function restoreStoredAccess(storages: Array<{ getItem(key: string): stri
   expiry = current.expiry;
   driveScopeGranted = Boolean(current.accessToken) && drive;
 }
+
+dropLegacyAccessToken();
 
 export function hasFreshAccessToken() {
   restoreStoredAccess();

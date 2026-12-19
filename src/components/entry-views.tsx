@@ -13,7 +13,7 @@ export function LoadingView() {
       <div className="text-center">
         <Logo className="mx-auto" />
         <h1 className="mt-4 text-xl font-semibold">학교 시설 안전점검</h1>
-        <p className="mt-2 text-sm text-muted-foreground">불러오는 중</p>
+        <p className="mt-2 text-sm text-muted-foreground">학교 정보를 불러오고 있어요</p>
       </div>
     </div>
   );
@@ -26,9 +26,9 @@ export function OfflineView() {
         <span className="mx-auto grid size-12 place-items-center rounded-2xl bg-muted">
           <WifiOff className="size-6" aria-hidden />
         </span>
-        <h1 className="mt-4 text-xl font-semibold">인터넷에 연결되지 않았습니다</h1>
+        <h1 className="mt-4 text-xl font-semibold">인터넷이 끊겼어요</h1>
         <p className="mt-2 text-sm leading-6 text-muted-foreground">
-          점검 기록은 학교 관리자의 구글 드라이브에 저장됩니다. 연결한 뒤 다시 열어 주세요.
+          점검 내용은 학교 관리자의 구글 드라이브에 있어요. 연결한 뒤 다시 시도해 주세요.
         </p>
         <Button className="mt-6" onClick={() => window.location.reload()}>
           다시 시도
@@ -70,7 +70,7 @@ export function WelcomeView() {
           구글로 로그인
         </Button>
         {app.busy ? <p className="text-center text-sm font-medium text-primary" role="status">{app.busy}</p> : null}
-        <Button className="w-full" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
+        <Button className="w-full border border-border bg-card text-foreground" size="lg" variant="secondary" onClick={() => void app.enterDemo("gmail")}>
           체험하기
         </Button>
         <p className="py-2 text-center text-sm text-muted-foreground">초대 링크가 있으면 로그인한 뒤 바로 연결됩니다.</p>

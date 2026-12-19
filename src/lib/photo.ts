@@ -239,3 +239,29 @@ export async function compressPhoto(
     decoded.close?.();
   }
 }
+
+/** 시트 한 칸에 넣을 수 있는 축소본입니다. 이미 작으면 그대로 두고, 브라우저가 없으면 만들지 않습니다. */
+export async function sheetPreviewBlob(file: Blob): Promise<Blob | null> {
+  const limit = 30 * 1024;
+  if (file.size > 0 && file.size <= limit && /jpeg|jpg/i.test(file.type)) return file;
+  if (typeof document === "undefined") return null;
+  let decoded: Awaited<ReturnType<typeof decodeOriented>> | null = null;
+  try {
+    decoded = await decodeOriented(file);
+    let side = 480;
+    let quality = 0.55;
+    let fitted = fitSide(decoded.width, decoded.height, side);
+    let blob = await canvasToJpeg(drawCover(decoded.source, decoded.width, decoded.height, fitted.width, fitted.height), quality);
+    while (blob.size > limit && side > 120) {
+      side = Math.round(side * 0.75);
+      quality = Math.max(0.35, Math.round((quality - 0.08) * 100) / 100);
+      fitted = fitSide(decoded.width, decoded.height, side);
+      blob = await canvasToJpeg(drawCover(decoded.source, decoded.width, decoded.height, fitted.width, fitted.height), quality);
+    }
+    return blob.size <= limit ? blob : null;
+  } catch {
+    return null;
+  } finally {
+    decoded?.close?.();
+  }
+}
