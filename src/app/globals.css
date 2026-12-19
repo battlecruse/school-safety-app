@@ -334,9 +334,10 @@ label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: f
 .empty .mini { margin-top: 10px; }
 @media (max-width: 480px) {
   .hd:not(.home) { padding: 6px 10px; }
-  .hd:not(.home) .hd-top { gap: 6px; }
-  .hd:not(.home) .hd-tools { flex-wrap: nowrap; }
-  .hd:not(.home) .hd-act.word { width: 44px; padding: 0; justify-content: center; font-size: 0; gap: 0; }
+  .hd:not(.home) .hd-top { gap: 6px; flex-wrap: wrap; }
+  .hd:not(.home) .hd-tt { flex: 1 1 7.5rem; min-width: 7.5rem; }
+  .hd:not(.home) .hd-tools { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 0; }
+  .hd:not(.home) .hd-act.word { width: auto; min-width: var(--control-h-md); padding: 0 10px; justify-content: center; font-size: 13px; gap: 6px; }
   .hd:not(.home) .hd-act.word svg { width: 18px; height: 18px; }
 }
 
@@ -1053,6 +1054,13 @@ textarea, select, .fld, .srch input {
   color: var(--lv3-tx);
   border-color: var(--lv3-bd);
 }
+.chip.room.ban, button.chip.room.ban {
+  border-color: var(--red-tx);
+  color: var(--red-tx);
+}
+.chip.room.ban.on, button.chip.room.ban.on {
+  border-color: var(--red-tx);
+}
 
 /* KPI cards */
 .flow {
@@ -1101,11 +1109,9 @@ textarea, select, .fld, .srch input {
   color: inherit;
 }
 
-/* Clip stray left-edge artifacts */
-.app, .stage, .page-shell, .filter-stack {
-  overflow-x: clip;
-}
-.stage > .wrap { overflow-x: hidden; }
+/* Keep the left edge tidy without turning wrap into a scroll container.
+   overflow on .stage > .wrap would stop sticky .atabs / .tray below desktop. */
+.page-shell, .filter-stack { max-width: 100%; }
 .prow { margin-left: 0; padding-left: 8px !important; }
 
 .pill, .hd.home .sumchip, .hd.home .yr, .flow div, .dsum div {
@@ -1130,7 +1136,6 @@ textarea, select, .fld, .srch input {
 }
 
 @media (max-width: 480px) {
-  .hd:not(.home) .hd-act.word { width: auto; min-width: var(--control-h-md); padding: 0 10px; font-size: 13px; gap: 6px; }
   .modebadge { padding: 0 10px; font-size: 11px; }
   .filter-lab { font-size: 11px; }
 }
@@ -1140,6 +1145,8 @@ textarea, select, .fld, .srch input {
   .tabs.lv2 button.on, .tabs.atabs button.on { border-color: var(--lv2-bd); color: var(--lv2-tx); }
   .tabs.lv3 button.on { border-color: var(--lv3-bd); color: var(--lv3-tx); }
   .chip.room.on, button.chip.room.on { border-color: var(--lv3-bd); color: var(--lv3-tx); }
+  .chip.room.ban, button.chip.room.ban { border-color: var(--red-tx); color: var(--red-tx); }
+  .chip.room.ban.on, button.chip.room.ban.on { border-color: var(--red-tx); }
   .nav button.on { color: #fff; }
   .btn:not(.ghost):not(.soft):not(.red):not(:disabled),
   .bg-primary,
