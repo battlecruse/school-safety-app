@@ -749,54 +749,74 @@ function findEmailLessPeopleRow(
   return candidates.find((row) => !peoplePhoneKey(row.cells));
 }
 
+function sameIndexPeopleRow(
+  sheetRows: { row: number; cells: string[] }[],
+  used: Set<number>,
+  index: number,
+  cells: string[],
+) {
+  const current = sheetRows[index];
+  if (!current || used.has(current.row)) return undefined;
+  if (peopleNameKey(current.cells) !== peopleNameKey(cells)) return undefined;
+  const sheetEmail = peopleEmailKey(current.cells);
+  const incomingEmail = peopleEmailKey(cells);
+  if (sheetEmail && incomingEmail && sheetEmail !== incomingEmail) return undefined;
+  return current;
+}
+
+/** 다른 기기가 방금 붙인 계정은, 늦게 도착한 빈 이메일 저장이 지우지 않게 합니다. */
+function keepSheetLogin(incoming: string[], sheet: string[]) {
+  if (peopleEmailKey(incoming) || !peopleEmailKey(sheet)) return incoming;
+  const next = incoming.slice();
+  next[1] = sheet[1] || "";
+  if (!(next[7] || "").trim() && (sheet[7] || "").trim()) next[7] = sheet[7];
+  return next;
+}
+
 export async function savePeople(api: Api, spreadsheetId: string, people: Person[]) {
   await ensureHeader(api, spreadsheetId, SHEET_PEOPLE, "H", PEOPLE_HEADERS);
   const grid = await readGrid(api, spreadsheetId, SHEET_PEOPLE, "A:H");
   const sheetRows = grid.flatMap((cells, index) => (index === 0 ? [] : [{ row: index + 1, cells }]));
+  const namedRows = sheetRows.filter((row) => peopleNameKey(row.cells));
   const incoming = people.map(personRow);
   const used = new Set<number>();
   const matched = new Map<number, { row: number; cells: string[] }>();
-  const sameRoster = incoming.length === sheetRows.length
-    && incoming.every((cells, index) => peopleNameKey(cells) === peopleNameKey(sheetRows[index].cells));
+  const aligned = incoming.length === namedRows.length;
 
-  if (sameRoster) {
-    incoming.forEach((_, index) => {
-      const current = sheetRows[index];
-      used.add(current.row);
-      matched.set(index, current);
-    });
-  } else {
-    incoming.forEach((cells, index) => {
-      if (peopleEmailKey(cells)) return;
-      const hit = findEmailLessPeopleRow(sheetRows, used, cells);
-      if (!hit) return;
-      used.add(hit.row);
-      matched.set(index, hit);
-    });
-    incoming.forEach((cells, index) => {
-      const email = peopleEmailKey(cells);
-      if (!email || matched.has(index)) return;
-      const hit = sheetRows.find((row) => !used.has(row.row) && peopleEmailKey(row.cells) === email);
-      if (!hit) return;
-      used.add(hit.row);
-      matched.set(index, hit);
-    });
-    incoming.forEach((cells, index) => {
-      if (!peopleEmailKey(cells) || matched.has(index)) return;
-      const hit = findEmailLessPeopleRow(sheetRows, used, cells);
-      if (!hit) return;
-      used.add(hit.row);
-      matched.set(index, hit);
-    });
-  }
+  incoming.forEach((cells, index) => {
+    const email = peopleEmailKey(cells);
+    if (!email) return;
+    const hit = sheetRows.find((row) => !used.has(row.row) && peopleEmailKey(row.cells) === email);
+    if (!hit) return;
+    used.add(hit.row);
+    matched.set(index, hit);
+  });
+  incoming.forEach((cells, index) => {
+    if (!aligned || matched.has(index)) return;
+    const hit = sameIndexPeopleRow(namedRows, used, index, cells);
+    if (!hit) return;
+    used.add(hit.row);
+    matched.set(index, hit);
+  });
+  incoming.forEach((cells, index) => {
+    if (matched.has(index)) return;
+    const hit = findEmailLessPeopleRow(sheetRows, used, cells);
+    if (!hit) return;
+    used.add(hit.row);
+    matched.set(index, hit);
+  });
 
   const updates: { range: string; values: string[][] }[] = [];
   const appends: string[][] = [];
   incoming.forEach((cells, index) => {
     if (!peopleNameKey(cells) && !peopleEmailKey(cells)) return;
     const current = matched.get(index);
-    if (!current) appends.push(cells);
-    else if (!sameCells(current.cells, cells)) updates.push({ range: rangeFor(SHEET_PEOPLE, `A${current.row}:H${current.row}`), values: [cells] });
+    if (!current) {
+      appends.push(cells);
+      return;
+    }
+    const next = keepSheetLogin(cells, current.cells);
+    if (!sameCells(current.cells, next)) updates.push({ range: rangeFor(SHEET_PEOPLE, `A${current.row}:H${current.row}`), values: [next] });
   });
   if (updates.length) await sheetsValuesBatchUpdate(f(api), api.token, spreadsheetId, updates);
   if (appends.length) await sheetsValuesAppend(f(api), api.token, spreadsheetId, rangeFor(SHEET_PEOPLE, "A1:H1"), appends);

@@ -3095,6 +3095,40 @@ test("계정 없는 명단 줄은 연결해도 같은 줄에 남는다", async (
   assert.equal(hana[0]?.email, "");
   assert.equal(hana[1]?.email, "later@gmail.com");
   assert.equal(afterSamePhone.people.length, beforeSamePhone.people.length);
+
+  const earlierPhone = [
+    { ...blank, name: "최서연", email: "", phone: "01077778888" },
+    { ...blank, name: "최서연", email: "", phone: "01077778888" },
+  ];
+  await savePeople(api, connection.spreadsheetId, [...afterSamePhone.people, ...earlierPhone]);
+  const beforeEarlier = await loadSchool(api, connection.spreadsheetId);
+  const earlierTwin = beforeEarlier.people.findIndex((person) => person.name === "최서연" && !person.email);
+  const linkedEarlier = attachVerifiedLogin(beforeEarlier.people, {
+    loginEmail: "earlier@gmail.com",
+    rowIndex: earlierTwin,
+    adminEmail: "roster.admin@gmail.com",
+  });
+  assert.equal(linkedEarlier.ok, true);
+  if (!linkedEarlier.ok) throw new Error("같은 연락처의 앞쪽 줄을 연결하지 못했습니다.");
+  await savePeople(api, connection.spreadsheetId, [
+    { ...blank, name: "한줄더", email: "extra.row@gmail.com", phone: "" },
+    ...linkedEarlier.people,
+  ]);
+  const afterEarlier = await loadSchool(api, connection.spreadsheetId);
+  const seoyeon = afterEarlier.people.filter((person) => person.name === "최서연");
+  assert.equal(seoyeon.length, 2);
+  assert.equal(seoyeon[0]?.email, "earlier@gmail.com");
+  assert.equal(seoyeon[1]?.email, "");
+  assert.equal(afterEarlier.people.some((person) => person.email === "extra.row@gmail.com"), true);
+
+  const stale = afterEarlier.people.map((person) => (
+    person.email === "earlier@gmail.com" ? { ...person, email: "", pinHash: "kept-pin" } : person
+  ));
+  await savePeople(api, connection.spreadsheetId, stale);
+  const afterStale = await loadSchool(api, connection.spreadsheetId);
+  const kept = afterStale.people.find((person) => person.name === "최서연" && person.pinHash === "kept-pin");
+  assert.equal(kept?.email, "earlier@gmail.com");
+  assert.equal(afterStale.people.filter((person) => person.name === "최서연").length, 2);
 });
 
 test("개인 지메일과 학교 계정은 같은 실명으로 이어진다", async () => {
