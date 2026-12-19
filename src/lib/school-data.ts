@@ -3,7 +3,7 @@ import { answersJson, parseAnswers, type Checklist } from "./checklist";
 import { faultFieldName } from "./fault-field";
 import { menuRows, sampleLegal, sampleLocations } from "./catalog";
 import { hashPin, nid, publicPhotoUrl, seoulDay, seoulStamp } from "./format";
-import { explainShareFailure, personHasEmail } from "./accounts";
+import { explainShareFailure, personHasEmail, splitAccountEmails } from "./accounts";
 import { photoReaderEmails, sharePhotoReaders } from "./photo-access";
 import { copySchoolFiles, type CopyFailure, type CopyOptions } from "./photo-copy";
 import {
@@ -736,17 +736,18 @@ function peoplePhoneKey(row: string[]) {
   return (row[4] || "").replace(/\D/g, "");
 }
 
-/** 계정 없는 줄은 이름만으로 합치지 않고, 연락처가 같거나 같은 이름의 다음 빈 계정 줄에 맞춥니다. */
-function findEmailLessPeopleRow(
-  sheetRows: { row: number; cells: string[] }[],
-  used: Set<number>,
-  cells: string[],
-) {
-  const name = peopleNameKey(cells);
-  const phone = peoplePhoneKey(cells);
-  const candidates = sheetRows.filter((row) => !used.has(row.row) && !peopleEmailKey(row.cells) && peopleNameKey(row.cells) === name);
-  if (phone) return candidates.find((row) => peoplePhoneKey(row.cells) === phone);
-  return candidates.find((row) => !peoplePhoneKey(row.cells));
+function peopleCoAdminKey(row: string[]) {
+  return isYes(row[5] || "");
+}
+
+function peopleAltKey(row: string[]) {
+  return splitAccountEmails(row[7] || "").join(", ");
+}
+
+function samePeopleRole(left: string[], right: string[]) {
+  return peopleNameKey(left) === peopleNameKey(right)
+    && peoplePhoneKey(left) === peoplePhoneKey(right)
+    && peopleCoAdminKey(left) === peopleCoAdminKey(right);
 }
 
 function sameIndexPeopleRow(
@@ -764,12 +765,17 @@ function sameIndexPeopleRow(
   return current;
 }
 
+function mergeAltEmails(sheetAlt: string, incomingAlt: string) {
+  const merged = [...splitAccountEmails(sheetAlt), ...splitAccountEmails(incomingAlt)];
+  return [...new Set(merged)].join(", ");
+}
+
 /** 다른 기기가 방금 붙인 계정은, 늦게 도착한 빈 이메일 저장이 지우지 않게 합니다. */
 function keepSheetLogin(incoming: string[], sheet: string[]) {
-  if (peopleEmailKey(incoming) || !peopleEmailKey(sheet)) return incoming;
+  if (peopleEmailKey(incoming) || (!peopleEmailKey(sheet) && !peopleAltKey(sheet))) return incoming;
   const next = incoming.slice();
-  next[1] = sheet[1] || "";
-  if (!(next[7] || "").trim() && (sheet[7] || "").trim()) next[7] = sheet[7];
+  if (peopleEmailKey(sheet)) next[1] = sheet[1] || "";
+  next[7] = mergeAltEmails(sheet[7] || "", incoming[7] || "");
   return next;
 }
 
@@ -798,12 +804,12 @@ export async function savePeople(api: Api, spreadsheetId: string, people: Person
     used.add(hit.row);
     matched.set(index, hit);
   });
-  incoming.forEach((cells, index) => {
-    if (matched.has(index)) return;
-    const hit = findEmailLessPeopleRow(sheetRows, used, cells);
-    if (!hit) return;
-    used.add(hit.row);
-    matched.set(index, hit);
+  namedRows.forEach((sheetRow) => {
+    if (used.has(sheetRow.row) || peopleEmailKey(sheetRow.cells)) return;
+    const index = incoming.findIndex((cells, row) => !matched.has(row) && samePeopleRole(cells, sheetRow.cells));
+    if (index < 0) return;
+    used.add(sheetRow.row);
+    matched.set(index, sheetRow);
   });
 
   const updates: { range: string; values: string[][] }[] = [];

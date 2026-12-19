@@ -3097,8 +3097,8 @@ test("계정 없는 명단 줄은 연결해도 같은 줄에 남는다", async (
   assert.equal(afterSamePhone.people.length, beforeSamePhone.people.length);
 
   const earlierPhone = [
-    { ...blank, name: "최서연", email: "", phone: "01077778888" },
-    { ...blank, name: "최서연", email: "", phone: "01077778888" },
+    { ...blank, name: "최서연", email: "", phone: "01077778888", coAdmin: false },
+    { ...blank, name: "최서연", email: "", phone: "01077778888", coAdmin: true, pinHash: "other-pin" },
   ];
   await savePeople(api, connection.spreadsheetId, [...afterSamePhone.people, ...earlierPhone]);
   const beforeEarlier = await loadSchool(api, connection.spreadsheetId);
@@ -3118,16 +3118,26 @@ test("계정 없는 명단 줄은 연결해도 같은 줄에 남는다", async (
   const seoyeon = afterEarlier.people.filter((person) => person.name === "최서연");
   assert.equal(seoyeon.length, 2);
   assert.equal(seoyeon[0]?.email, "earlier@gmail.com");
+  assert.equal(seoyeon[0]?.coAdmin, false);
   assert.equal(seoyeon[1]?.email, "");
+  assert.equal(seoyeon[1]?.coAdmin, true);
+  assert.equal(seoyeon[1]?.pinHash, "other-pin");
   assert.equal(afterEarlier.people.some((person) => person.email === "extra.row@gmail.com"), true);
 
-  const stale = afterEarlier.people.map((person) => (
-    person.email === "earlier@gmail.com" ? { ...person, email: "", pinHash: "kept-pin" } : person
+  const withAlt = afterEarlier.people.map((person) => (
+    person.email === "earlier@gmail.com" ? { ...person, altEmail: "kept.alt@gmail.com" } : person
+  ));
+  await savePeople(api, connection.spreadsheetId, withAlt);
+  const stale = withAlt.map((person) => (
+    person.email === "earlier@gmail.com" ? { ...person, email: "", altEmail: "late.alt@gmail.com", pinHash: "kept-pin" } : person
   ));
   await savePeople(api, connection.spreadsheetId, stale);
   const afterStale = await loadSchool(api, connection.spreadsheetId);
   const kept = afterStale.people.find((person) => person.name === "최서연" && person.pinHash === "kept-pin");
   assert.equal(kept?.email, "earlier@gmail.com");
+  assert.equal(kept?.altEmail, "kept.alt@gmail.com, late.alt@gmail.com");
+  assert.equal(kept?.coAdmin, false);
+  assert.equal(afterStale.people.find((person) => person.name === "최서연" && person.coAdmin)?.email, "");
   assert.equal(afterStale.people.filter((person) => person.name === "최서연").length, 2);
 });
 
