@@ -6,6 +6,7 @@ import { hasRemoteUpdate } from "../src/lib/app-version";
 import { DEVELOPER_EMAIL, DEVELOPER_NAME, developerContact, shortVersion } from "../src/lib/appInfo";
 import { withBase } from "../src/lib/base-path";
 import { clampCount, hashPin, normCycle, periodOf, placeCycle, placeDialogTitle, seoulStamp } from "../src/lib/format";
+import { cleanRealName, isUsableRealName, officialName, renameOwnerByEmail, renameStaffByEmail, resolveSchoolIdentity, staffNameForEmail } from "../src/lib/display-name";
 import { appendAdminLog, auditCells } from "../src/lib/school-data";
 import { createLatestSchedule, legalCalendarDate, legalDateDraft, legalDateVerdict } from "../src/lib/legal-date";
 import { runBusyTask } from "../src/lib/busy-guard";
@@ -2762,3 +2763,88 @@ test("접근 토큰은 localStorage에 남기지 않고 예전 값은 지운다"
   assert.equal(local.getItem(TOKEN_STORE_KEY), null);
   assert.equal(session.getItem(TOKEN_STORE_KEY), null);
 });
+
+test("구글 닉네임 대신 학교 실명을 고른다", () => {
+  const people = [
+    { name: "김민지", email: "teacher@gmail.com" },
+    { name: "배틀쿠르즈", email: "nick@gmail.com" },
+  ];
+  assert.equal(staffNameForEmail(people, "teacher@gmail.com"), "김민지");
+  assert.equal(isUsableRealName("김민지"), true);
+  assert.equal(isUsableRealName("a"), false);
+  assert.equal(isUsableRealName("nick@gmail.com"), false);
+  assert.equal(cleanRealName("  김 민지  "), "김 민지");
+
+  const fromSheet = resolveSchoolIdentity({
+    email: "teacher@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(fromSheet.name, "김민지");
+  assert.equal(fromSheet.source, "sheet");
+  assert.equal(fromSheet.needsRealName, false);
+  assert.equal(officialName(fromSheet), "김민지");
+
+  const nicknameOnSheet = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(nicknameOnSheet.name, "배틀쿠르즈");
+  assert.equal(nicknameOnSheet.needsRealName, true);
+  assert.equal(officialName(nicknameOnSheet), "");
+
+  const confirmed = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "배틀쿠르즈",
+    personalAccount: true,
+  });
+  assert.equal(confirmed.needsRealName, false);
+
+  const onlyGoogle = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: true,
+  });
+  assert.equal(onlyGoogle.name, "");
+  assert.equal(onlyGoogle.source, "google");
+  assert.equal(onlyGoogle.needsRealName, true);
+
+  const saved = resolveSchoolIdentity({
+    email: "new@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "이하은",
+    personalAccount: true,
+  });
+  assert.equal(saved.name, "이하은");
+  assert.equal(saved.needsRealName, false);
+
+  const workspaceSame = resolveSchoolIdentity({
+    email: "nick@gmail.com",
+    googleName: "배틀쿠르즈",
+    people,
+    savedName: "",
+    personalAccount: false,
+  });
+  assert.equal(workspaceSame.needsRealName, false);
+
+  const renamed = renameStaffByEmail(people, "nick@gmail.com", "박서준");
+  assert.equal(renamed.find((person) => person.email === "nick@gmail.com")?.name, "박서준");
+  const places = renameOwnerByEmail(
+    [{ owner: "배틀쿠르즈", ownerEmail: "nick@gmail.com", deputy: "", deputyEmail: "" }],
+    "nick@gmail.com",
+    "배틀쿠르즈",
+    "박서준",
+  );
+  assert.equal(places[0]?.owner, "박서준");
+});
+

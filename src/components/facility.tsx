@@ -261,7 +261,13 @@ export function Facility() {
           <button className="ml-2 underline" onClick={app.clearError}>닫기</button>
         </p>
       ) : null}
-        {!app.checkerName && !app.adminMode ? (
+        {app.needsRealName ? (
+          <section className="card">
+            <h2 className="text-lg font-semibold">실명을 적어 주세요</h2>
+            <p className="note">구글 계정 이름{app.googleName ? ` (${app.googleName})` : ""}은 학교 기록에 쓰지 않습니다. 담당자 명단의 실명이나, 직접 적은 실명을 씁니다.</p>
+            <Button className="mt-3" onClick={() => setNameOpen(true)}>실명 적기</Button>
+          </section>
+        ) : !app.checkerName && !app.adminMode ? (
           <NameGate onPick={() => setNameOpen(true)} />
         ) : app.tab === "home" ? (
           <>
@@ -492,7 +498,7 @@ function NameGate({ onPick }: { onPick: () => void }) {
     <section className="rounded-2xl bg-card p-6 text-center shadow-sm">
       <p className="text-3xl"><Shield size={32} strokeWidth={2} className="mx-auto" aria-hidden /></p>
       <h2 className="mt-2 text-lg font-semibold">안녕하세요, 선생님</h2>
-      <p className="mt-2 text-sm text-muted-foreground">이름과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요.</p>
+      <p className="mt-2 text-sm text-muted-foreground">학교 명단의 실명과 휴대폰 뒷자리 4개만 넣으면 내 점검 장소가 바로 나와요. 구글 계정 닉네임은 쓰지 않아요.</p>
       <Button className="mt-4" onClick={onPick}>내 점검 시작하기</Button>
       <p className="note">
         <button className="linkb" type="button" onClick={() => void app.disconnect()}>이 브라우저에서 학교 연결 끊기</button>
@@ -501,23 +507,72 @@ function NameGate({ onPick }: { onPick: () => void }) {
   );
 }
 
+function RealNameCard() {
+  const app = useApp();
+  const [realName, setRealName] = useState(app.checkerName);
+  const [msg, setMsg] = useState("");
+  return (
+    <div className="mt-3">
+      <Field label="내 실명">
+        <Input maxLength={40} value={realName} placeholder="예: 김민지" aria-label="내 실명" onChange={(e) => setRealName(e.target.value)} />
+      </Field>
+      <p className="note">구글 계정 이름{app.googleName ? ` (${app.googleName})` : ""}은 점검 기록에 쓰지 않습니다. 여기 적은 실명이 이름 고르기와 공식 기록에 들어갑니다.</p>
+      {msg ? <p className="mt-2 text-sm text-destructive">{msg}</p> : null}
+      <button
+        className="btn ghost mt-2"
+        type="button"
+        onClick={() => {
+          void app.saveRealName(realName).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+        }}
+      >
+        실명 저장
+      </button>
+    </div>
+  );
+}
+
 function NamePick({ onDone }: { onDone: () => void }) {
   const app = useApp();
   const [name, setName] = useState(app.checkerName);
   const [code, setCode] = useState("");
   const [msg, setMsg] = useState("");
+  const [realName, setRealName] = useState("");
   const people = app.people.filter((p) => p.name);
   const pinMode = app.settings?.authMode === "pin";
+  if (app.needsRealName) {
+    return (
+      <div>
+        <p className="text-muted-foreground">점검 기록과 이름 고르기에는 학교 서류에 쓸 실명을 씁니다. 구글 계정 이름은 쓰지 않아요.</p>
+        {app.googleName ? <p className="note">구글 계정 이름: {app.googleName}</p> : null}
+        <Field label="실명">
+          <Input className="mt-1" maxLength={40} value={realName} placeholder="예: 김민지" aria-label="실명" onChange={(e) => setRealName(e.target.value)} />
+        </Field>
+        {app.people.some((person) => person.email && person.email === app.user?.email && person.name === app.googleName) ? (
+          <button className="btn ghost mt-3" type="button" onClick={() => void app.saveRealName(app.googleName).then(onDone)}>이 이름이 실명입니다</button>
+        ) : null}
+        {msg ? <p className="mt-2 text-destructive">{msg}</p> : null}
+        <Button
+          className="mt-3 w-full"
+          onClick={() => {
+            void app.saveRealName(realName).then(onDone).catch((error: unknown) => setMsg(error instanceof Error ? error.message : "실명을 저장하지 못했습니다."));
+          }}
+        >
+          실명 저장하고 계속하기
+        </Button>
+      </div>
+    );
+  }
   return (
     <div>
-      <p className="text-muted-foreground">한 번 확인하면 이 기기에서 30일 동안 기억해요.</p>
+      <p className="text-muted-foreground">한 번 확인하면 이 기기에서 30일 동안 기억해요. 이름은 학교 명단의 실명입니다.</p>
       <div className="mt-3 flex flex-wrap gap-2">
         {people.map((p) => (
-          <button key={p.name} className={`rounded-full border px-3 py-1 ${name === p.name ? "border-primary bg-accent" : ""}`} onClick={() => setName(p.name)}>
+          <button key={p.name} className={`chip${name === p.name ? " on" : ""}`} type="button" onClick={() => setName(p.name)}>
             {p.name}
           </button>
         ))}
       </div>
+      <RealNameCard />
       <Input className="mt-3" inputMode="numeric" maxLength={4} placeholder={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} aria-label={pinMode ? "개인 PIN" : "연락처 뒤 4자리"} />
       {msg ? <p className="mt-2 text-destructive">{msg}</p> : null}
       <Button
@@ -1071,11 +1126,11 @@ function MonthReportEntry({ ym, label, onClose }: { ym: string; label: string; o
     locations: app.locations,
     records: app.records,
     checklists: app.checklists,
-    author: personName(app.user?.name) || personName(app.checkerName) || "",
+    author: personName(app.checkerName) || "",
     officerName: settings.officerName,
     officerTitle: settings.officerTitle,
     today: localDay(new Date().toISOString()),
-  }), [app.checklists, app.checkerName, app.locations, app.records, app.user?.name, settings.officerName, settings.officerTitle, settings.schoolName, ym]);
+  }), [app.checklists, app.checkerName, app.locations, app.records, settings.officerName, settings.officerTitle, settings.schoolName, ym]);
   const body = useMemo(() => buildGian(result, settings.office || "", { monthly }), [monthly, result, settings.office]);
   useEffect(() => {
     let live = true;
@@ -2004,7 +2059,8 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
         <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
         <Field label="안전점검 담당자 이름"><Input maxLength={40} value={officerName} placeholder="예: 김민지" aria-label="안전점검 담당자 이름" onChange={(e) => setOfficerName(e.target.value)} /></Field>
         <Field label="직위"><Input maxLength={20} value={officerTitle} placeholder="예: 보건교사" aria-label="안전점검 담당자 직위" onChange={(e) => setOfficerTitle(e.target.value)} /></Field>
-        <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 로그인한 이름이나 점검한 선생님 이름을 씁니다.</p>
+        <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 점검한 선생님의 실명을 씁니다. 구글 계정 닉네임은 쓰지 않습니다.</p>
+        <RealNameCard />
         <p className="mt-2 text-sm">연도 표시</p>
         <div className="seg">
           <button type="button" className={yearMode !== "cal" ? "on" : ""} onClick={() => setYearMode("school")}>학년도 (3월 시작)</button>

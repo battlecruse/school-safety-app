@@ -100,7 +100,7 @@ export function ChooseView() {
   const app = useApp();
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
-      <h1 className="text-xl font-semibold">{app.user?.name} 님</h1>
+      <h1 className="text-xl font-semibold">{app.user?.email || "선생님"} 님</h1>
       <p className="mt-2 text-sm leading-6 text-muted-foreground">이 브라우저에 연결된 학교 데이터가 없습니다.</p>
       {app.user ? (
         <div className="mt-4">
@@ -143,6 +143,7 @@ export function SetupView() {
   const app = useApp();
   const [schoolName, setSchoolName] = useState("");
   const [office, setOffice] = useState("");
+  const [realName, setRealName] = useState("");
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
   const email = app.user?.email || "";
@@ -164,16 +165,20 @@ export function SetupView() {
         className="mt-6 space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!schoolName.trim()) {
+          if (!schoolName.trim() || realName.trim().length < 2) {
             return;
           }
           if (!isPin(pin) || pin !== again) return;
-          void app.createSchool(schoolName.trim(), pin, office.trim());
+          void app.createSchool(schoolName.trim(), pin, office.trim(), realName.trim());
         }}
       >
         <Field label="학교 이름">
           <Input value={schoolName} onChange={(event) => setSchoolName(event.target.value)} placeholder="현덕초등학교" required />
         </Field>
+        <Field label="관리자 실명">
+          <Input value={realName} maxLength={40} onChange={(event) => setRealName(event.target.value)} placeholder="예: 김민지" required />
+        </Field>
+        <p className="text-xs leading-5 text-muted-foreground">구글 계정 이름{app.user?.name ? ` (${app.user.name})` : ""}은 쓰지 않습니다. 학교 서류에 쓸 실명을 적어 주세요.</p>
         <Field label="관할 교육지원청">
           <Input value={office} maxLength={60} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(event) => setOffice(event.target.value)} />
         </Field>
@@ -200,7 +205,7 @@ export function SetupView() {
         </Field>
         {pin && again && pin !== again ? <p className="text-sm text-destructive">비밀번호가 서로 다릅니다.</p> : null}
         <p className="text-xs leading-5 text-muted-foreground">이 번호는 관리자 비밀번호예요. 공동관리자 처음 비밀번호는 관리자에게 받으세요.</p>
-        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !schoolName.trim() || !isPin(pin) || pin !== again}>
+        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !schoolName.trim() || realName.trim().length < 2 || !isPin(pin) || pin !== again}>
           드라이브에 만들기
         </Button>
       </form>
@@ -233,6 +238,7 @@ export function HandoverView() {
   const app = useApp();
   const [pin, setPin] = useState("");
   const [again, setAgain] = useState("");
+  const [realName, setRealName] = useState("");
   return (
     <div className="mx-auto w-full max-w-md px-5 py-8">
       <button className="hit44 text-sm text-primary" onClick={() => app.go(app.connection ? "ready" : "choose")}>
@@ -257,10 +263,14 @@ export function HandoverView() {
         className="mt-6 space-y-4"
         onSubmit={(event) => {
           event.preventDefault();
-          if (!isPin(pin) || pin !== again) return;
-          void app.runHandover(pin);
+          if (!isPin(pin) || pin !== again || realName.trim().length < 2) return;
+          void app.runHandover(pin, realName.trim());
         }}
       >
+        <Field label="새 관리자 실명">
+          <Input value={realName} maxLength={40} onChange={(event) => setRealName(event.target.value)} placeholder="예: 김민지" required />
+        </Field>
+        <p className="text-xs leading-5 text-muted-foreground">구글 계정 이름은 쓰지 않습니다. 학교 서류에 쓸 실명을 적어 주세요.</p>
         <Field label="새 비밀번호 4자리">
           <Input
             inputMode="numeric"
@@ -279,7 +289,7 @@ export function HandoverView() {
             required
           />
         </Field>
-        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || !isPin(pin) || pin !== again}>
+        <Button className="w-full" type="submit" disabled={Boolean(app.busy) || realName.trim().length < 2 || !isPin(pin) || pin !== again}>
           내 드라이브로 복사
         </Button>
         {app.connection ? (

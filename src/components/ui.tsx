@@ -15,8 +15,8 @@ const buttonVariants = cva(
       variant: {
         default: "btn",
         secondary: "bg-secondary text-secondary-foreground hover:bg-secondary/80",
-        outline: "border border-border bg-card hover:bg-accent",
-        ghost: "hover:bg-accent",
+        outline: "border border-[var(--ctrl-line)] bg-[var(--ctrl)] text-foreground hover:bg-[var(--hover-fill)]",
+        ghost: "hover:bg-[var(--hover-fill)]",
         destructive: "btn red",
       },
       size: {
@@ -49,7 +49,7 @@ export function Input(props: ComponentProps<"input">) {
     <input
       {...props}
       className={cn(
-        "h-11 w-full rounded-xl border border-border bg-card px-3 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "h-11 w-full rounded-xl border border-[var(--ctrl-line)] bg-[var(--input-bg)] px-3 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
         props.className,
       )}
     />
@@ -61,7 +61,7 @@ export function TextArea(props: ComponentProps<"textarea">) {
     <textarea
       {...props}
       className={cn(
-        "min-h-24 w-full rounded-xl border border-border bg-card px-3 py-2 text-base outline-none focus-visible:ring-2 focus-visible:ring-ring",
+        "min-h-24 w-full rounded-xl border border-[var(--ctrl-line)] bg-[var(--input-bg)] px-3 py-2 text-base text-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring",
         props.className,
       )}
     />
@@ -96,7 +96,7 @@ export function Modal({
           <div className="grab" aria-hidden />
           <div className="flex items-start justify-between gap-3">
             <Dialog.Title className="text-[17px] font-semibold">{title}</Dialog.Title>
-            <Dialog.Close className="xbtn" aria-label="닫기">
+            <Dialog.Close className="xbtn" aria-label="닫기" type="button">
               <X className="size-5" />
             </Dialog.Close>
           </div>

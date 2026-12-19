@@ -57,10 +57,13 @@ export type AppModel = {
   leaveDemo: () => void;
   logout: () => void;
   disconnect: () => void;
-  createSchool: (schoolName: string, pin: string, office?: string) => Promise<void>;
+  createSchool: (schoolName: string, pin: string, office?: string, realName?: string) => Promise<void>;
+  saveRealName: (name: string) => Promise<void>;
+  needsRealName: boolean;
+  googleName: string;
   openFound: (school: FoundSchool) => Promise<void>;
   connectJoin: () => Promise<void>;
-  runHandover: (pin: string) => Promise<void>;
+  runHandover: (pin: string, realName?: string) => Promise<void>;
   recopyPhotos: () => Promise<void>;
   copyReport: string | null;
   go: (phase: Phase) => void;
