@@ -173,7 +173,7 @@ export function Report({
       const st = placeCycle(loc, app.records, app.settings?.checkDay || 4, new Date(), app.checklists);
       const blocked = banned(loc.id);
       return (
-        <button key={loc.id} type="button" className={`chip${wizard.loc?.id === loc.id ? " on" : ""}${blocked ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
+        <button key={loc.id} type="button" className={`chip room${wizard.loc?.id === loc.id ? " on" : ""}${blocked ? " ban" : ""}`} onClick={() => pick({ id: loc.id, type: loc.type, text: locText(loc) })}>
           {full ? locText(loc) : loc.place || locText(loc)}{!full && st.state === "done" ? <span className="ck"> ✓</span> : null}
         </button>
       );

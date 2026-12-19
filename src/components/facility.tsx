@@ -199,11 +199,13 @@ export function Facility() {
                   <small><span className="yr">{yl}</span> 시설 안전점검</small>
                   <b className={settings.schoolName.length > 7 ? "long" : ""}><Shield size={22} strokeWidth={2} aria-hidden /><span>{settings.schoolName} 안전점검</span></b>
                 </div>
-                {app.adminMode ? <button className="hd-act icon" type="button" aria-label="QR·링크" onClick={() => setQrOpen(true)}>QR</button> : null}
-                {app.adminMode ? <span className="modebadge">관리자 모드</span> : null}
-                <button className="hd-act word" type="button" onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>
-                  {app.adminMode ? <><LogOut size={18} aria-hidden /> 나가기</> : <><Lock size={18} aria-hidden /> 관리자</>}
-                </button>
+                <div className="hd-tools">
+                  <ModeBadge admin={app.adminMode} />
+                  {app.adminMode ? <button className="hd-act" type="button" aria-label="QR·링크" onClick={() => setQrOpen(true)}>QR</button> : null}
+                  <button className={`hd-act word${app.adminMode ? " leave" : ""}`} type="button" aria-label={app.adminMode ? "나가기" : "관리자"} onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>
+                    {app.adminMode ? <><LogOut size={18} aria-hidden /> 나가기</> : <><Lock size={18} aria-hidden /> 관리자</>}
+                  </button>
+                </div>
               </div>
               <div className="hello">
                 {!app.adminMode && app.checkerName && mineIds.length ? (
@@ -234,14 +236,21 @@ export function Facility() {
                   <small>{head.small}</small>
                   <b>{head.title}</b>
                 </div>
-                {app.tab === "admin" && app.adminMode ? (
-                  <div className="hd-tools">
-                    <span className="modebadge">관리자 모드</span>
-                    <button className="hd-act icon" type="button" aria-label="사용설명서" onClick={() => setManualOpen(true)}><BookOpen size={20} strokeWidth={2} aria-hidden /></button>
-                    <button className="hd-act icon" type="button" aria-label="점검 안내" onClick={() => setGuideBrowse(true)}><ClipboardList size={20} strokeWidth={2} aria-hidden /></button>
-                    <button className="hd-act word" type="button" aria-label="나가기" onClick={() => app.leaveAdmin()}><LogOut size={18} aria-hidden /> 나가기</button>
-                  </div>
-                ) : null}
+                <div className="hd-tools">
+                  <ModeBadge admin={app.adminMode} />
+                  {app.adminMode ? <button className="hd-act" type="button" aria-label="QR·링크" onClick={() => setQrOpen(true)}>QR</button> : null}
+                  {app.tab === "admin" && app.adminMode ? (
+                    <>
+                      <button className="hd-act icon" type="button" aria-label="사용설명서" onClick={() => setManualOpen(true)}><BookOpen size={18} strokeWidth={2} aria-hidden /></button>
+                      <button className="hd-act icon" type="button" aria-label="점검 안내" onClick={() => setGuideBrowse(true)}><ClipboardList size={18} strokeWidth={2} aria-hidden /></button>
+                    </>
+                  ) : null}
+                  {app.adminMode ? (
+                    <button className="hd-act word leave" type="button" aria-label="나가기" onClick={() => app.leaveAdmin()}><LogOut size={18} aria-hidden /> 나가기</button>
+                  ) : (
+                    <button className="hd-act word" type="button" aria-label="관리자" onClick={() => setPinOpen(true)}><Lock size={18} aria-hidden /> 관리자</button>
+                  )}
+                </div>
               </div>
               {app.tab === "report" && !wizard.done ? (
                 <div className="steps">
@@ -433,6 +442,16 @@ export function Facility() {
         {locEdit ? <LocForm initial={locEdit} adding={locAdding} onClose={() => { if (!isApplyingHistory() && !goBack((screen) => screen.loc)) { setLocEdit(null); setLocAdding(false); } }} /> : null}
       </Modal>
     </div>
+  );
+}
+
+function ModeBadge({ admin }: { admin: boolean }) {
+  return (
+    <span className={`modebadge ${admin ? "admin" : "inspector"}`} role="status">
+      <i className="mode-dot" aria-hidden />
+      {admin ? <Shield size={14} strokeWidth={2.2} aria-hidden /> : null}
+      {admin ? "관리자 모드" : "점검 담당자 모드"}
+    </span>
   );
 }
 
@@ -1019,36 +1038,47 @@ function OpenList({
     all: rows.length,
   };
   return (
-    <div>
-      <div className="tabs" role="tablist" aria-label="처리 상태">
-        {(
-          [
-            ["open", "미조치"],
-            ["done", "완료"],
-            ["all", "전체"],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={statusView === id} className={statusView === id ? "on" : ""} onClick={() => setStatusView(id)}>{label} <span className="n">{statusCounts[id]}</span></button>
-        ))}
-      </div>
-      <div className="tabs fade-end" role="tablist" aria-label="처리 범위">
-        {(
-          [
-            ["all", "전체"],
-            ["mine", "내 담당"],
-            ["over", "조치 기한 지남"],
-            ["new", "접수"],
-            ["rep", "처리 중"],
-            ["urg", "긴급"],
-          ] as const
-        ).map(([id, label]) => (
-          <button key={id} type="button" role="tab" aria-selected={filter === id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>{label} <span className="n">{counts[id]}</span></button>
-        ))}
-      </div>
-      <div className="tabs sm" id="open-methods">
-        {METHOD_FILTERS.map(([id, label]) => (
-          <button key={id || "all"} type="button" className={method === id ? "on" : ""} onClick={() => setMethod(id)}>{label} <span className="n">{methods[id]}</span></button>
-        ))}
+    <div className="page-shell">
+      <div className="filter-stack">
+        <div className="filter-row">
+          <span className="filter-lab">상태</span>
+          <div className="tabs lv1" role="tablist" aria-label="처리 상태">
+            {(
+              [
+                ["open", "미조치"],
+                ["done", "완료"],
+                ["all", "전체"],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={statusView === id} className={statusView === id ? "on" : ""} onClick={() => setStatusView(id)}>{label} <span className="n">{statusCounts[id]}</span></button>
+            ))}
+          </div>
+        </div>
+        <div className="filter-row">
+          <span className="filter-lab">진행·담당</span>
+          <div className="tabs lv2 fade-end" role="tablist" aria-label="처리 범위">
+            {(
+              [
+                ["all", "전체"],
+                ["mine", "내 담당"],
+                ["over", "조치 기한 지남"],
+                ["new", "접수"],
+                ["rep", "처리 중"],
+                ["urg", "긴급"],
+              ] as const
+            ).map(([id, label]) => (
+              <button key={id} type="button" role="tab" aria-selected={filter === id} className={filter === id ? "on" : ""} onClick={() => setFilter(id)}>{label} <span className="n">{counts[id]}</span></button>
+            ))}
+          </div>
+        </div>
+        <div className="filter-row">
+          <span className="filter-lab">처리 구분</span>
+          <div className="tabs lv3" id="open-methods">
+            {METHOD_FILTERS.map(([id, label]) => (
+              <button key={id || "all"} type="button" className={method === id ? "on" : ""} onClick={() => setMethod(id)}>{label} <span className="n">{methods[id]}</span></button>
+            ))}
+          </div>
+        </div>
       </div>
       <div className="olist">
         {list.map((r) => {
@@ -1538,7 +1568,7 @@ function OpsDash({ onOpenUndecided }: { onOpenUndecided: () => void }) {
         </div>
         {view === "place" ? (
           <>
-            <div className="tabs sm" style={{ marginTop: 10 }}>
+            <div className="tabs lv3" style={{ marginTop: 10 }}>
               {filters.map((item) => (
                 <button key={item.id} type="button" className={dfilter === item.id ? "on" : ""} onClick={() => setDfilter(item.id)}>
                   {item.label} {states.filter((row) => item.test(row.st.state)).length}
@@ -1585,9 +1615,9 @@ function OpsDash({ onOpenUndecided }: { onOpenUndecided: () => void }) {
       <div className="card" id="ops-open">
         <h4>조치 현황 <small>접수 → 처리 중 → 완료</small></h4>
         <div className="flow">
-          <div><b>{newN}</b><span className="inl"><Inbox size={18} strokeWidth={2} aria-hidden /> 접수</span></div><i>›</i>
-          <div><b>{repairN}</b><span className="inl"><Wrench size={18} strokeWidth={2} aria-hidden /> 처리 중</span></div><i>›</i>
-          <div className="ok"><b>{doneRepairs}</b><span className="inl"><Check size={18} strokeWidth={2} aria-hidden /> 완료</span><small>{yearLabel(settings.yearMode)}</small></div>
+          <div className="kpi recv"><b>{newN}</b><span className="inl"><Inbox size={18} strokeWidth={2} aria-hidden /> 접수</span><small>지금 들어온 고장</small></div>
+          <div className="kpi work"><b>{repairN}</b><span className="inl"><Wrench size={18} strokeWidth={2} aria-hidden /> 처리 중</span><small>수리·요청 진행</small></div>
+          <div className="kpi done ok"><b>{doneRepairs}</b><span className="inl"><Check size={18} strokeWidth={2} aria-hidden /> 완료</span><small>{yearLabel(settings.yearMode)}</small></div>
         </div>
         <p className="note">자체 수리 {open.filter((row) => methodView(row.method) === "self").length} · 교육청 요청 {open.filter((row) => methodView(row.method) === "office").length} · 미정 {open.filter((row) => methodOpen(row.method)).length}</p>
         {open.length ? open.map((row) => (
@@ -1693,8 +1723,8 @@ function Admin({
 }) {
   const app = useApp();
   return (
-    <div>
-      <div className="tabs atabs">
+    <div className="page-shell">
+      <div className="tabs atabs lv2" role="tablist" aria-label="관리 메뉴">
         <button type="button" className={adm === "dash" ? "on" : ""} onClick={() => setAdm("dash")}><BarChart3 size={18} strokeWidth={2} aria-hidden /> 현황</button>
         <button type="button" className={adm === "places" ? "on" : ""} onClick={() => setAdm("places")}><MapPin size={18} strokeWidth={2} aria-hidden /> 장소·담당자</button>
         <button type="button" className={adm === "set" ? "on" : ""} onClick={() => setAdm("set")}><Settings size={18} strokeWidth={2} aria-hidden /> 설정</button>
@@ -1739,7 +1769,7 @@ function PlacesAdmin({ onEdit, onAdd }: { onEdit: (loc: Location) => void; onAdd
       <section className="card">
         <h4><span className="inl"><MapPin size={18} strokeWidth={2} aria-hidden /> 점검 장소</span> <small>{using}곳 사용 중</small></h4>
         <div className="srch"><input type="search" value={query} placeholder="장소·담당자 검색" aria-label="장소 검색" onChange={(event) => setQuery(event.target.value)} /></div>
-        <div className="tabs sm" style={{ marginTop: 10 }}>
+        <div className="tabs lv3" style={{ marginTop: 10 }}>
           <button type="button" className={activeTab === "on" ? "on" : ""} onClick={() => setActiveTab("on")}>사용 중 {using}</button>
           <button type="button" className={activeTab === "off" ? "on" : ""} onClick={() => setActiveTab("off")}>사용 안 함 {app.locations.length - using}</button>
         </div>
@@ -2156,10 +2186,12 @@ function SettingsAdmin({ onViewAs }: { onViewAs: (name: string) => void }) {
       <details className="fold" {...foldProps("school")}>
         <summary onClick={toggleFold("school")}>① 학교 정보 <small>학교 이름, 교육지원청, 담당자, 연도 표시</small><ChevronDown size={18} /></summary>
       <section className="card">
+        <div className="form-grid">
         <Field label="학교명"><Input maxLength={40} value={school} placeholder="예: 현덕초등학교" onChange={(e) => setSchool(e.target.value)} /></Field>
         <Field label="관할 교육지원청"><Input maxLength={60} value={office} placeholder="경기도평택교육지원청" aria-label="관할 교육지원청" onChange={(e) => setOffice(e.target.value)} /></Field>
         <Field label="안전점검 담당자 이름"><Input maxLength={40} value={officerName} placeholder="예: 김민지" aria-label="안전점검 담당자 이름" onChange={(e) => setOfficerName(e.target.value)} /></Field>
         <Field label="직위"><Input maxLength={20} value={officerTitle} placeholder="예: 보건교사" aria-label="안전점검 담당자 직위" onChange={(e) => setOfficerTitle(e.target.value)} /></Field>
+        </div>
         <p className="note">이름을 적으면 총괄표 작성자와 기안문 담당자에 들어갑니다. 비워 두면 점검한 선생님의 실명을 씁니다. 구글 계정 닉네임은 쓰지 않습니다.</p>
         <RealNameCard />
         <AltAccountCard />
