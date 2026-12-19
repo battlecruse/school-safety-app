@@ -202,7 +202,7 @@ export function Facility() {
                 <div className="hd-tools">
                   <ModeBadge admin={app.adminMode} />
                   {app.adminMode ? <button className="hd-act" type="button" aria-label="QR·링크" onClick={() => setQrOpen(true)}>QR</button> : null}
-                  <button className={`hd-act word${app.adminMode ? " leave" : ""}`} type="button" onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>
+                  <button className={`hd-act word${app.adminMode ? " leave" : ""}`} type="button" aria-label={app.adminMode ? "나가기" : "관리자"} onClick={() => (app.adminMode ? app.leaveAdmin() : setPinOpen(true))}>
                     {app.adminMode ? <><LogOut size={18} aria-hidden /> 나가기</> : <><Lock size={18} aria-hidden /> 관리자</>}
                   </button>
                 </div>
@@ -248,7 +248,7 @@ export function Facility() {
                   {app.adminMode ? (
                     <button className="hd-act word leave" type="button" aria-label="나가기" onClick={() => app.leaveAdmin()}><LogOut size={18} aria-hidden /> 나가기</button>
                   ) : (
-                    <button className="hd-act word" type="button" onClick={() => setPinOpen(true)}><Lock size={18} aria-hidden /> 관리자</button>
+                    <button className="hd-act word" type="button" aria-label="관리자" onClick={() => setPinOpen(true)}><Lock size={18} aria-hidden /> 관리자</button>
                   )}
                 </div>
               </div>

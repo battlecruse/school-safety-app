@@ -333,12 +333,20 @@ button:active, .card:active, .pill:active { transform: scale(0.98); transition: 
 label.chkrow, label:has(> input[type="checkbox"]) { min-height: 44px; display: flex; align-items: center; box-sizing: border-box; }
 .empty .mini { margin-top: 10px; }
 @media (max-width: 480px) {
-  .hd:not(.home) { padding: 6px 10px; }
+  .hd:not(.home) { padding: 6px 8px; }
   .hd:not(.home) .hd-top { gap: 6px; flex-wrap: wrap; }
-  .hd:not(.home) .hd-tt { flex: 1 1 7.5rem; min-width: 7.5rem; }
-  .hd:not(.home) .hd-tools { flex: 1 1 100%; flex-wrap: wrap; justify-content: flex-start; margin-left: 0; }
-  .hd:not(.home) .hd-act.word { width: auto; min-width: var(--control-h-md); padding: 0 10px; justify-content: center; font-size: 13px; gap: 6px; }
-  .hd:not(.home) .hd-act.word svg { width: 18px; height: 18px; }
+  .hd:not(.home) .hd-tt { flex: 1 1 6.5rem; min-width: 6.5rem; }
+  .hd:not(.home) .hd-tools { flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+  .hd .hd-act.word {
+    width: var(--control-h-md);
+    min-width: var(--control-h-md);
+    padding: 0;
+    justify-content: center;
+    font-size: 0;
+    gap: 0;
+  }
+  .hd .hd-act.word svg { width: 18px; height: 18px; }
+  .modebadge { padding: 0 8px; font-size: 11px; gap: 4px; }
 }
 
 @media (prefers-color-scheme: dark) {
@@ -690,8 +698,8 @@ button:disabled, .btn:disabled, .mini:disabled, .btn.ghost:disabled, .btn.soft:d
   --radius-pill: 999px;
   --page-max: 1080px;
 
-  --line-card: rgba(28, 36, 48, 0.12);
-  --line-ctrl: rgba(28, 36, 48, 0.16);
+  --line-card: #8a8278;
+  --line-ctrl: #6b645a;
   --edge: var(--line-card);
   --ctrl-line: var(--line-ctrl);
   --border: var(--line-ctrl);
@@ -738,7 +746,7 @@ button:disabled, .btn:disabled, .mini:disabled, .btn.ghost:disabled, .btn.soft:d
   --kpi-done-tx: #065f46;
 
   --room-bg: #fffcf8;
-  --room-bd: rgba(28, 36, 48, 0.14);
+  --room-bd: #6b645a;
   --room-tx: #1c2430;
   --btn-fill: #1e3a8a;
   --chip-on: #1e3a8a;
@@ -749,13 +757,16 @@ button:disabled, .btn:disabled, .mini:disabled, .btn.ghost:disabled, .btn.soft:d
 
 @media (prefers-color-scheme: dark) {
   :root {
-    --line-card: rgba(255, 255, 255, 0.12);
-    --line-ctrl: rgba(255, 255, 255, 0.18);
+    --line-card: #7d8da3;
+    --line-ctrl: #9aa6b8;
     --edge: var(--line-card);
     --ctrl-line: var(--line-ctrl);
     --border: var(--line-ctrl);
-    --line: rgba(255, 255, 255, 0.12);
-    --line2: rgba(255, 255, 255, 0.18);
+    --line: #7d8da3;
+    --line2: #9aa6b8;
+    --brand: #9ec0e6;
+    --brand-2: #9ec0e6;
+    --accent: #9ec0e6;
 
     --hd-chrome: #222836;
     --hd-chrome-hover: #2c3442;
@@ -799,7 +810,7 @@ button:disabled, .btn:disabled, .mini:disabled, .btn.ghost:disabled, .btn.soft:d
     --kpi-done-tx: #6ee7b7;
 
     --room-bg: #171c27;
-    --room-bd: rgba(255, 255, 255, 0.16);
+    --room-bd: #9aa6b8;
     --room-tx: #f4f6f8;
     --btn-fill: #2563eb;
     --chip-on: #2563eb;
@@ -1136,8 +1147,11 @@ textarea, select, .fld, .srch input {
 }
 
 @media (max-width: 480px) {
-  .modebadge { padding: 0 10px; font-size: 11px; }
   .filter-lab { font-size: 11px; }
+}
+
+@media (prefers-color-scheme: dark) {
+  .updbar button { background: var(--btn-fill); color: #fff; }
 }
 
 @media (prefers-color-scheme: dark) {
